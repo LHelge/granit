@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Granit appearance settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+a{color:#cba6f7}a:hover{color:#cdd6f4}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+</style>
+</helmet>
+<div style="width: 880px; height: 900px; box-sizing: border-box; padding: 40px 56px; background: #1e1e2e; color: #cdd6f4; font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4; display: flex; flex-direction: column; gap: 28px">
+<h1 style="margin: 0; font-size: 22px; font-weight: 700">Appearance</h1>
+
+<section style="display: flex; flex-direction: column; gap: 14px">
+<div style="display: flex; align-items: center; gap: 16px">
+<div style="flex: 1"><div style="font-size: 14px; font-weight: 600">Theme</div><div style="color: #a6adc8; margin-top: 2px">Follow the system, or always use the light or the dark flavour.</div></div>
+<div role="group" aria-label="Theme mode" style="display: flex; padding: 2px; border-radius: 8px; background: #11111b">
+<button style="border: 0; font: inherit; height: 28px; padding: 0 14px; border-radius: 6px; background: #313244; color: #cdd6f4; cursor: pointer">System</button>
+<button style="border: 0; font: inherit; height: 28px; padding: 0 14px; border-radius: 6px; background: none; color: #a6adc8; cursor: pointer">Light</button>
+<button style="border: 0; font: inherit; height: 28px; padding: 0 14px; border-radius: 6px; background: none; color: #a6adc8; cursor: pointer">Dark</button>
+</div>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px">
+<sc-for list="{{ flavours }}" as="f" hint-placeholder-count="4">
+<button aria-label="{{f.name}}" onClick="{{ f.pick }}" style="border: 0; background: none; padding: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 8px">
+<span style="display: flex; height: 104px; border-radius: 10px; overflow: hidden; background: {{f.base}}; box-shadow: 0 0 0 2px {{f.ring}}">
+<span style="width: 34%; background: {{f.mantle}}; display: flex; flex-direction: column; gap: 6px; padding: 12px 8px">
+<span style="height: 6px; width: 70%; border-radius: 3px; background: {{f.s1}}"></span>
+<span style="height: 6px; width: 90%; border-radius: 3px; background: {{f.accent}}"></span>
+<span style="height: 6px; width: 60%; border-radius: 3px; background: {{f.s1}}"></span>
+</span>
+<span style="flex: 1; display: flex; flex-direction: column; gap: 7px; padding: 14px 12px">
+<span style="height: 9px; width: 60%; border-radius: 3px; background: {{f.text}}"></span>
+<span style="height: 5px; width: 95%; border-radius: 3px; background: {{f.s1}}"></span>
+<span style="height: 5px; width: 80%; border-radius: 3px; background: {{f.s1}}"></span>
+<span style="height: 5px; width: 40%; border-radius: 3px; background: {{f.accent}}"></span>
+</span>
+</span>
+<span style="display: flex; align-items: baseline; gap: 6px"><span style="font-weight: 600">{{f.name}}</span><span style="color: #a6adc8; font-size: 12px">{{f.role}}</span></span>
+</button>
+</sc-for>
+</div>
+<div style="color: #a6adc8">Latte is the light flavour. The dark flavour you pick here is the one "System" and "Dark" show.</div>
+</section>
+
+<section style="display: flex; align-items: center; gap: 16px; padding-top: 24px; border-top: 1px solid #313244">
+<div style="flex: 1"><div style="font-size: 14px; font-weight: 600">Accent</div><div style="color: #a6adc8; margin-top: 2px">Links, the selected note, buttons and the caret. Currently {{accentName}}.</div></div>
+<div style="display: grid; grid-template-columns: repeat(7, 24px); gap: 8px">
+<sc-for list="{{ accents }}" as="a" hint-placeholder-count="14">
+<button aria-label="{{a.name}}" onClick="{{ a.pick }}" style="border: 0; padding: 0; width: 24px; height: 24px; border-radius: 12px; cursor: pointer; background: {{a.hex}}; box-shadow: 0 0 0 2px #1e1e2e, 0 0 0 4px {{a.ring}}"></button>
+</sc-for>
+</div>
+</section>
+
+<section style="display: flex; flex-direction: column; gap: 14px; padding-top: 24px; border-top: 1px solid #313244">
+<div><div style="font-size: 14px; font-weight: 600">Note font</div><div style="color: #a6adc8; margin-top: 2px">The text of notes; code in them stays monospace.</div></div>
+<div style="display: flex; gap: 12px">
+<div style="flex: 1; display: flex; flex-direction: column; gap: 6px"><label for="family" style="color: #a6adc8; font-size: 12px">Family</label>
+<select id="family" style="height: 32px; border-radius: 8px; border: 1px solid #45475a; background: #181825; color: #cdd6f4; font: inherit; padding: 0 8px"><option>Sans-serif (theme)</option><option>Monospace (theme)</option><option>Inter</option></select></div>
+<div style="width: 96px; display: flex; flex-direction: column; gap: 6px"><label for="size" style="color: #a6adc8; font-size: 12px">Size</label>
+<input id="size" type="number" value="16" style="height: 32px; box-sizing: border-box; border-radius: 8px; border: 1px solid #45475a; background: #181825; color: #cdd6f4; font: inherit; padding: 0 8px"></div>
+</div>
+<div style="padding: 14px 16px; border-radius: 10px; background: #181825; font-size: 16px; line-height: 1.6">The quick brown fox jumps over the lazy dog. <span style="color: {{accentHex}}">A wiki-link</span> and some more text to judge the measure.</div>
+</section>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const s = this.state || {};
+const dark = s.dark || 'Mocha';
+const accentName = s.accent || 'Mauve';
+const names = ['Rosewater', 'Flamingo', 'Pink', 'Mauve', 'Red', 'Maroon', 'Peach', 'Yellow', 'Green', 'Teal', 'Sky', 'Sapphire', 'Blue', 'Lavender'];
+const hexes = ['#f5e0dc', '#f2cdcd', '#f5c2e7', '#cba6f7', '#f38ba8', '#eba0ac', '#fab387', '#f9e2af', '#a6e3a1', '#94e2d5', '#89dceb', '#74c7ec', '#89b4fa', '#b4befe'];
+const accentHex = hexes[names.indexOf(accentName)];
+const accents = names.map((name, i) => ({ name: name, hex: hexes[i], ring: name === accentName ? hexes[i] : 'transparent', pick: () => this.setState({ accent: name }) }));
+const flavours = [
+{ name: 'Latte', role: 'Light', base: '#eff1f5', mantle: '#e6e9ef', s1: '#bcc0cc', text: '#4c4f69', accent: '#8839ef' },
+{ name: 'Frappé', role: 'Dark', base: '#303446', mantle: '#292c3c', s1: '#51576d', text: '#c6d0f5', accent: '#ca9ee6' },
+{ name: 'Macchiato', role: 'Dark', base: '#24273a', mantle: '#1e2030', s1: '#494d64', text: '#cad3f5', accent: '#c6a0f6' },
+{ name: 'Mocha', role: 'Dark', base: '#1e1e2e', mantle: '#181825', s1: '#45475a', text: '#cdd6f4', accent: '#cba6f7' }
+].map((f) => Object.assign({}, f, {
+ring: f.name === 'Latte' || f.name === dark ? accentHex : '#313244',
+pick: () => { if (f.name !== 'Latte') this.setState({ dark: f.name }); }
+}));
+return { flavours: flavours, accents: accents, accentName: accentName, accentHex: accentHex };
+}
+}
+</script>
+</body>
+</html>
