@@ -48,14 +48,17 @@ use gpui::{
     Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
     Subscription, Task, Window,
 };
-use gpui_kit::component::{ActiveTheme, Theme};
+use gpui_kit::component::{kbd::Kbd, v_flex, ActiveTheme, Icon, IconName, Sizable as _, Theme};
+
 use log::warn;
 use zorite_editor::{EditorEvent, EditorState};
 
+use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::host::Host;
+use crate::ui;
 use find::FindBar;
 use granit_core::markdown::Markdown;
 use granit_types::AttachedNote;
@@ -206,6 +209,11 @@ pub enum NoteViewEvent {
     },
     /// Show or hide the agent chat (the top bar's button).
     ToggleChat,
+    /// The no-note screen's actions: a new note in the cave root, today's
+    /// daily note, and the search panel.
+    NewNote,
+    OpenToday,
+    SearchNotes,
 }
 
 /// A document the editor can open: a note or a note template, by slug.
@@ -1065,6 +1073,70 @@ impl NoteView {
         self.intercept_completion_keys(area, cx)
     }
 
+    /// What the main area shows while no note is open: the three ways to
+    /// get to one, each an action the app already has, with its key where
+    /// one is bound.
+    fn render_no_note(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let action = |id: &'static str,
+                      icon: Icon,
+                      label: &'static str,
+                      key: Option<&'static str>,
+                      event: NoteViewEvent,
+                      cx: &mut Context<Self>| {
+            let key = key.and_then(|key| gpui::Keystroke::parse(key).ok());
+            ui::list_row(id, false, cx)
+                .debug_selector(move || id.to_string())
+                .gap_2()
+                .child(icon.with_size(ui::ICON).text_color(muted))
+                .child(div().flex_1().child(label))
+                .children(key.map(|key| Kbd::new(key).outline()))
+                .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))
+        };
+        v_flex()
+            .flex_1()
+            .items_center()
+            .justify_center()
+            .p_6()
+            .child(
+                v_flex()
+                    .w(px(280.))
+                    .gap_1()
+                    .child(
+                        div()
+                            .pb_2()
+                            .text_center()
+                            .text_color(muted)
+                            .child("No note is open"),
+                    )
+                    .child(action(
+                        "empty-new-note",
+                        Icon::new(AppIcon::FilePlus),
+                        "New note",
+                        None,
+                        NoteViewEvent::NewNote,
+                        cx,
+                    ))
+                    .child(action(
+                        "empty-daily-note",
+                        Icon::new(AppIcon::Calendar),
+                        "Today's daily note",
+                        None,
+                        NoteViewEvent::OpenToday,
+                        cx,
+                    ))
+                    .child(action(
+                        "empty-search",
+                        Icon::new(IconName::Search),
+                        "Search notes",
+                        Some(crate::workspace::SEARCH_NOTES_KEY),
+                        NoteViewEvent::SearchNotes,
+                        cx,
+                    )),
+            )
+    }
+
     /// Tell the view whether the agent chat is shown.
     pub fn set_chat_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
         if self.chat_shown != shown {
@@ -1224,18 +1296,9 @@ impl Render for NoteView {
             .flex_col();
         let (session, folder) = match &self.note {
             Note::Empty => {
-                let muted = theme.muted_foreground;
                 return container
                     .child(self.render_top_bar(None, "", cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_color(muted)
-                            .child("Select a note in the explorer"),
-                    )
+                    .child(self.render_no_note(cx))
                     .into_any_element();
             }
             Note::Failed { message, .. } => {

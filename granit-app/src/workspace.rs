@@ -51,7 +51,7 @@ use granit_types::{RestoreTarget, TodoItem};
 use log::warn;
 
 use crate::agent_ops;
-use crate::assets::AppIcon;
+use crate::assets::{AppIcon, APP_LOGO};
 use crate::backup_ops::{self, BackupEvent, BackupOps, RestoreOutcome, Running};
 use crate::cave_ops;
 use crate::chat::{ChatEvent, ChatPanel};
@@ -223,13 +223,24 @@ impl Workspace {
                     ChatEvent::AttachActiveNote => this.attach_active_note(window, cx),
                 },
             ),
-            cx.subscribe(
+            cx.subscribe_in(
                 &note_view,
-                |this, _, event: &NoteViewEvent, cx| match event {
+                window,
+                |this, _, event: &NoteViewEvent, window, cx| match event {
                     NoteViewEvent::OpenNote { slug, reveal } => {
                         this.open_note_at(slug.clone(), reveal.clone(), cx)
                     }
                     NoteViewEvent::ToggleChat => this.toggle_chat(cx),
+                    // The no-note screen's actions.
+                    NoteViewEvent::NewNote => {
+                        this.pick_tab(SidebarTab::Notes, window, cx);
+                        this.explorer
+                            .update(cx, |explorer, cx| explorer.new_note(None, window, cx));
+                    }
+                    NoteViewEvent::OpenToday => this
+                        .calendar
+                        .update(cx, |calendar, cx| calendar.open_today(cx)),
+                    NoteViewEvent::SearchNotes => this.focus_search(window, cx),
                 },
             ),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
@@ -1279,24 +1290,62 @@ impl Workspace {
                     .h_full()
                     .child(disaster.clone())
                     .into_any_element(),
-                None => match &self.open_error {
-                    Some(err) => message(err.clone(), theme.danger),
-                    None => message(
-                        "Open a folder of markdown notes to start.".into(),
-                        theme.muted_foreground,
-                    ),
-                }
-                .child(
-                    h_flex().gap_2().child(open_button()).child(
-                        Button::new("disaster-restore-main")
-                            .outline()
-                            .label("Restore from backup…")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.show_disaster_restore(window, cx)
-                            })),
-                    ),
-                )
-                .into_any_element(),
+                // The welcome: what Granit opens, and the two ways in. A
+                // cave that failed to open shows its error here.
+                None => v_flex()
+                    .flex_1()
+                    .h_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_3()
+                    .p_6()
+                    .child(gpui::img(APP_LOGO).size(px(72.)).rounded(px(16.)))
+                    .child(
+                        div()
+                            .text_size(px(22.))
+                            .font_weight(gpui::FontWeight::BOLD)
+                            .child(crate::host::PRODUCT_NAME),
+                    )
+                    .child(
+                        div()
+                            .max_w(px(360.))
+                            .text_center()
+                            .text_color(theme.muted_foreground)
+                            .child(
+                                "A cave is a folder of Markdown notes on this computer. \
+                                 Open one to start writing.",
+                            ),
+                    )
+                    .children(self.open_error.clone().map(|error| {
+                        div()
+                            .max_w(px(420.))
+                            .text_center()
+                            .text_color(theme.danger)
+                            .child(error)
+                    }))
+                    .child(
+                        h_flex()
+                            .pt_2()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .debug_selector(|| "open-cave-main".into())
+                                    .child(open_button()),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| "disaster-restore-main".into())
+                                    .child(
+                                        Button::new("disaster-restore-main")
+                                            .outline()
+                                            .label("Restore from backup…")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.show_disaster_restore(window, cx)
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .into_any_element(),
             },
         }
     }

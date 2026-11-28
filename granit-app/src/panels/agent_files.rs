@@ -79,7 +79,7 @@ fn section(kind: AgentDocKind) -> Section {
     match kind {
         AgentDocKind::Skill => Section {
             label: "Skills",
-            empty: "No skills yet",
+            empty: "No skills. Create one to teach the agent a workflow.",
             icon: AppIcon::Brain,
             new_id: "new-skill",
             row_id: "skill",
@@ -89,7 +89,7 @@ fn section(kind: AgentDocKind) -> Section {
         },
         AgentDocKind::Task => Section {
             label: "Tasks",
-            empty: "No tasks yet",
+            empty: "No tasks. Create one to run a prompt with /name in the chat.",
             icon: AppIcon::Zap,
             new_id: "new-task",
             row_id: "task",
@@ -441,6 +441,7 @@ impl AgentFilesPanel {
             .collect();
         let empty = rows.is_empty().then(|| {
             div()
+                .debug_selector(|| super::EMPTY_SELECTOR.into())
                 .px_3()
                 .py_1()
                 .text_size(ui::TEXT_META)

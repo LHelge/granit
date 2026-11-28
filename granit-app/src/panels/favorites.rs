@@ -157,7 +157,11 @@ impl Render for FavoritesPanel {
             .map(|(ix, meta)| self.render_row(ix, meta, cx))
             .collect();
         let list = if rows.is_empty() {
-            empty_message("No favorite notes yet", cx).into_any_element()
+            empty_message(
+                "No favorites. Star a note, above its text, to keep it here.",
+                cx,
+            )
+            .into_any_element()
         } else {
             div()
                 .id("favorites-list")

@@ -369,7 +369,11 @@ impl Render for TemplatesPanel {
             .map(|(ix, meta)| self.render_row(ix, meta, cx))
             .collect();
         let list = if rows.is_empty() {
-            empty_message("No note templates yet", cx).into_any_element()
+            empty_message(
+                "No templates. Create one with the button above to start notes from it.",
+                cx,
+            )
+            .into_any_element()
         } else {
             div()
                 .id("templates-list")
