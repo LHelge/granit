@@ -38,7 +38,7 @@ See the [installation guide](https://granit.lhelge.se/wiki/installation/) for pe
 The app is a native Rust app built on [GPUI](https://www.gpui.rs); a stable Rust toolchain is all it needs. On Linux it also needs the development packages of its window system's libraries (see the [installation guide](https://granit.lhelge.se/wiki/installation/#building-from-source)). Then:
 
 ```sh
-cargo run -p granit-app -- ~/notes   # run the app on a cave
+cargo run -- ~/notes                 # run the app on a cave
 ```
 
 [CLAUDE.md](CLAUDE.md) describes the workspace layout and architecture, and lists every lint and test command CI runs. The backup server has its own [README](backend/README.md).
