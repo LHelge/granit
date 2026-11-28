@@ -18,6 +18,7 @@ use crate::backup_ops::BackupOps;
 use crate::config_ops::ConfigEvents;
 use crate::events::CaveEvents;
 use crate::last_cave::LastCaveStore;
+use crate::updates::{PendingUpdateStore, Updates};
 
 /// Bundle identifier, shared with the Tauri app: config and data
 /// directories are named after it.
@@ -28,7 +29,7 @@ pub const PRODUCT_NAME: &str = "Granit";
 
 /// How the host is set up; [`HostOptions::from_environment`] for the app,
 /// [`HostOptions::default`] (no persistence, no RAG index, no model
-/// listing) for tests.
+/// listing, no updates) for tests.
 #[derive(Clone, Debug, Default)]
 pub struct HostOptions {
     /// Where the last-open cave is remembered. `None` neither reads nor
@@ -44,6 +45,13 @@ pub struct HostOptions {
     /// a provider, such as the default config's local Ollama, whose answer
     /// on a tokio thread GPUI's deterministic test scheduler refuses.
     pub list_models: bool,
+    /// Where an installed update's release notes wait for the next launch.
+    /// `None` neither reads nor writes them.
+    pub pending_update: Option<PendingUpdateStore>,
+    /// Whether the app may update itself ([`crate::updates`]). Even when
+    /// true, a debug build or one outside an updatable install never
+    /// checks; `false` never reaches the release endpoint.
+    pub check_for_updates: bool,
 }
 
 impl HostOptions {
@@ -54,6 +62,8 @@ impl HostOptions {
             last_cave: remember_cave.then(LastCaveStore::in_config_dir).flatten(),
             embedding_models: default_embedding_models(),
             list_models: true,
+            pending_update: PendingUpdateStore::in_config_dir(),
+            check_for_updates: true,
         }
     }
 }
@@ -100,13 +110,13 @@ pub struct Host {
 impl Global for Host {}
 
 impl Host {
-    /// Set up the host, the cave- and config-event emitters and the backup
-    /// state. Call once, after
-    /// `gpui_kit::init`.
+    /// Set up the host, the cave- and config-event emitters, the backup
+    /// and the update state. Call once, after `gpui_kit::init`.
     pub fn init(options: HostOptions, cx: &mut App) {
         CaveEvents::init(cx);
         ConfigEvents::init(cx);
         BackupOps::init(cx);
+        Updates::init(&options, cx);
         cx.set_global(Host {
             core: Arc::new(CoreState::new(AppConfig::default())),
             options,

@@ -39,6 +39,14 @@ hex = "0.4"
 base64 = "0.22"
 uuid = { version = "1", features = ["serde"] }
 percent-encoding = "2"
+# The updater: release signatures (minisign, as Tauri and cargo-packager
+# sign), the macOS `.app.tar.gz`, version comparison, and staging files
+# beside the app for the swap.
+minisign-verify = "0.2.5"
+flate2 = "1.1"
+semver = "1"
+tempfile = "3.27.0"
 
 [dev-dependencies]
-tempfile = "3.27.0"
+# Signs test releases with a key pair made in the test.
+minisign = "0.7.9"
