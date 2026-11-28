@@ -39,14 +39,14 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `web_fetch` | Fetch a webpage and return its content as markdown |
 | `web_search` | Search the web using Brave Search |
 
-`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. Both `create_note` and `update_note` accept an optional `presentation` argument naming one of the cave's presentation templates, so the agent can write a note as slides and make it presentable in one go; the default [[system-prompt]] explains the slide format to the model. See [[presentations]]. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
+`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
 > [!WARNING]
 > In Agent mode the agent can create, edit, move, and delete notes and folders. These actions write to your files. Review what the agent proposes, and keep your cave under version control or backed up if you let the agent make changes unattended.
 
 # Disabling tools
 
-You can prevent specific tools from being registered by listing their names in the `disabled_tools` setting in the cave's agent configuration. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. See [[configuration]] for where this setting lives.
+You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
 
 Note that switching to Ask mode already removes every cave-modifying tool, so `disabled_tools` is mainly for restricting Agent mode further.
 
@@ -54,7 +54,7 @@ Note that switching to Ask mode already removes every cave-modifying tool, so `d
 
 In Ask mode the agent answers from your notes using retrieval-augmented generation. Your notes are embedded into vectors locally, on the CPU, using [fastembed](https://github.com/qdrant/fastembed) — no external service is involved and your note content does not leave your machine for embedding. The resulting vectors are cached in `.granit/embeddings.bin` inside the cave so they do not have to be recomputed on every launch.
 
-When you ask a question, the most similar notes are retrieved and injected into the conversation as context. The `rag_top_n` setting controls how many notes are injected per query. A higher value gives the model more context at the cost of a larger prompt.
+When you ask a question, the most similar notes are retrieved and injected into the conversation as context. The **Embeddings (RAG)** group of the **Agent** settings page turns this on or off (**Note context**), sets how many notes are injected per query (**Notes per message**, the `rag.top_n` key), and picks the embedding model; changing the model embeds every note again. A higher note count gives the model more context at the cost of a larger prompt.
 
 The same index also powers the `semantic_search` tool, which is available in **both** modes whenever retrieval is enabled. In Agent mode, where no context is injected automatically, this is how the model finds notes by meaning on its own initiative; in Ask mode it lets the model dig beyond the automatically injected excerpts. The [[system-prompt|default system prompt]] explains this arrangement to the model, and only when it is actually true.
 

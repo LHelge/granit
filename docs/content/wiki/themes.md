@@ -4,65 +4,41 @@ category: Reference
 tags: [themes, fonts, appearance]
 ---
 
-Granit ships a curated set of UI themes plus per-surface font settings, all stored per cave in
-`.granit/config.yml`. This page lists the available themes, how to switch them, and how to set fonts
-for the editor, reader, and agent chat. For the full configuration reference, see [[configuration]].
+Granit has a light and a dark theme and lets you pick the fonts of your notes and of the agent chat, all stored per cave in `.granit/config.yml` and set on the **Appearance** page of the settings (`Cmd/Ctrl+,`). For the full configuration reference, see [[configuration]].
 
-# Available themes
+# Themes
 
-Each theme has an id (the value written to the `theme` key) and a light or dark color scheme. The
-default is `system`, which follows the operating system's appearance.
-
-| Theme | Id | Variant |
+| Setting | Id | Theme |
 | --- | --- | --- |
-| Follow the system | `system` | Light or dark, as the OS prefers |
-| Default Light | `light` | Light |
-| Default Dark | `dark` | Dark |
-| Catppuccin Latte | `catppuccin-latte` | Light |
-| Catppuccin Frappé | `catppuccin-frappe` | Dark |
-| Catppuccin Macchiato | `catppuccin-macchiato` | Dark |
-| Catppuccin Mocha | `catppuccin-mocha` | Dark |
-| Gruvbox Light | `gruvbox-light` | Light |
-| Gruvbox Dark | `gruvbox-dark` | Dark |
-| Tokyo Night | `tokyo-night` | Dark |
-| Rosé Pine Dawn | `rose-pine-dawn` | Light |
-| Rosé Pine Moon | `rose-pine-moon` | Dark |
-| One Dark | `one-dark` | Dark |
+| Follow the system | `system` | Latte or Frappé, whichever matches the operating system's appearance |
+| Catppuccin Latte (light) | `light` | [Catppuccin](https://catppuccin.com) Latte |
+| Catppuccin Frappé (dark) | `dark` | Catppuccin Frappé |
 
-> [!TIP]
-> With `system`, Catppuccin Mocha is used when the system prefers a dark color scheme.
-
-# Switching themes
-
-The easiest way to change theme is from the in-app settings dialog, which lists every theme above.
-Selecting one updates the `theme` key in the current cave's `.granit/config.yml`.
-
-You can also set it directly in the config file:
+The default is `system`, which also switches the theme when the operating system changes between light and dark. Picking a theme in the settings applies it at once and writes its id to the `theme` key of the current cave's config:
 
 ```yml
-theme: catppuccin-mocha
+theme: dark
 ```
 
-The value is one of the ids from the table. An unknown id follows the system, like `system`. Because the
-theme is stored per cave, different caves can use different themes.
+Because the theme is stored per cave, different caves can use different themes.
+
+> [!NOTE]
+> Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system.
 
 # Fonts
 
-Fonts are configured independently for three surfaces. Each surface has its own `font_family` and
-`font_size` (in pixels), so you can pair, for example, a monospace editor with a serif reader.
+Two surfaces have their own font, each a family and a size in pixels:
 
-| Config key | Surface | Default family | Default size |
-| --- | --- | --- | --- |
-| `markdown_font` | Markdown editor (edit mode) | `monospace` | `14` |
-| `reading_font` | Rendered reader (read mode) | `sans-serif` | `16` |
-| `agent_font` | Agent chat panel | `sans-serif` | `14` |
+| Setting | Config key | Surface | Default family | Default size |
+| --- | --- | --- | --- | --- |
+| Note font | `reading_font` | The note editor | `sans-serif` | `16` |
+| Chat font | `agent_font` | The agent chat panel | `sans-serif` | `14` |
+
+The family picker is searchable and lists the theme's own sans-serif and monospace fonts (stored as `sans-serif` and `monospace`) followed by every font installed on your system, each drawn in its own typeface, with a preview line below. Sizes go from 8 to 48. Code in notes always uses the theme's monospace font.
 
 A font block looks like this:
 
 ```yml
-markdown_font:
-  font_family: "JetBrains Mono"
-  font_size: 14
 reading_font:
   font_family: "Georgia"
   font_size: 16
@@ -71,6 +47,4 @@ agent_font:
   font_size: 14
 ```
 
-`font_family` accepts any CSS font family available on your system (including generic families such
-as `monospace`, `sans-serif`, or `serif`). Like themes, font settings are cave-local. For the
-complete set of configuration keys, see [[configuration]].
+The generic names `serif`, `system-ui` and `ui-sans-serif` show in the theme's sans-serif font, and `ui-monospace` in its monospace font. A `markdown_font` key from earlier versions, which set the font of a separate source editor, is kept in the config but no longer used.

@@ -4,7 +4,7 @@ category: Getting Started
 tags: [basics, cave, ui]
 ---
 
-Granit organizes your notes around a single concept called a cave: a local directory of markdown files that the app opens, reads, and writes. This guide explains what a cave is, how to open your first one, what Granit stores alongside your notes, and how to find your way around the interface. If you have not installed Granit yet, start with [[installation]].
+Granit organizes your notes around a single concept called a cave: a local directory of markdown files that the app opens, reads, and writes. This guide explains what a cave is, how to open your first one, what Granit stores alongside your notes, and how to find your way around the window. If you have not installed Granit yet, start with [[installation]].
 
 # What is a cave?
 
@@ -14,9 +14,9 @@ When Granit opens a directory as a cave, it also manages a small `.granit/` fold
 
 # Opening your first cave
 
-When you launch Granit, use the cave selector to choose a directory. Any folder works — pick an existing collection of markdown notes, or create a new empty directory to start fresh. Granit scans the directory, indexes your notes, and opens the explorer.
+On the first launch Granit asks for a folder. Any folder works — pick an existing collection of markdown notes, or create a new empty directory to start fresh. Granit scans the directory, indexes your notes, and shows them in the sidebar.
 
-Granit remembers the last cave you opened and restores it automatically on the next launch, so you only need to select a cave once.
+Granit remembers the last cave you opened and reopens it on the next launch, so you only need to choose a cave once. To switch caves, use the open-cave button at the top of the sidebar or `Cmd/Ctrl+O`. With no cave open, the main area offers **Open cave…** and **Restore from backup…** (see [[backups#disaster-restore]]).
 
 > [!TIP]
 > Filenames are the identity of your notes in Granit, and they must be unique across the whole cave. Read [[cave-rules]] before you start organizing notes into subfolders.
@@ -30,39 +30,46 @@ The first time Granit opens a directory, it creates a `.granit/` folder for cave
   .granit/
     config.yml
     templates/
+    agent/
 ```
 
-- **`config.yml`** stores this cave's settings: sidebar widths and visibility, theme, fonts, the daily-note folder, an optional daily-note template, and agent/provider settings. See [[configuration]] for the full list of options.
+- **`config.yml`** stores this cave's settings: sidebar and chat panel widths and visibility, theme, fonts, the daily-note folder, an optional daily-note template, backup credentials, and agent/provider settings. See [[configuration]] for the full list of options.
 - **`templates/`** holds reusable note templates in their own flat namespace. See [[templates]] for how to create and use them.
+- **`agent/`** holds the agent's [[system-prompt]], [[skills-and-tasks|skills, and tasks]].
 
 The `.granit/` directory and any other hidden directories are excluded from note scans, so nothing inside them appears as a note. The path of the currently open cave is remembered separately by the app, not inside `config.yml`.
 
-# A quick tour of the interface
+# A quick tour of the window
 
-Granit's window is split into the explorer sidebar on the left, the main reader or editor in the center, and an optional AI agent panel.
+Granit's window is split into the sidebar on the left, the open note in the center, and an optional AI agent chat panel on the right.
 
-## Explorer sidebar
+## Sidebar
 
-The left pane is the [[explorer]], which provides several tabs for navigating your cave:
+The top of the [[explorer|sidebar]] holds the cave name and buttons to open a cave, hide the sidebar, show the chat, list the keyboard shortcuts, show the About dialog, and open the settings. Below them sit a month calendar for [[daily-notes]] and a row of tabs:
 
-- **Tree** — the folder and note hierarchy, with drag-and-drop moves, inline rename, and context-menu actions for notes and folders.
-- **Search** — full-text search across every note in the cave.
-- **Todo** — task-list checkboxes collected from your notes; see [[todos]].
-- **Tags** — notes grouped by the tags declared in their frontmatter.
+- **Notes** — the folder and note tree, with drag-and-drop moves, inline rename, multi-select, and context-menu actions for notes and folders.
+- **Search** — full-text search across every note in the cave (`Cmd/Ctrl+Shift+F`).
+- **Todos** — task-list checkboxes collected from your notes; see [[todos]].
+- **Tags** — the tags declared in note frontmatter, and the notes carrying each.
 - **Favorites** — notes you have marked as favorite.
-- **Templates** — the templates stored in `.granit/templates/`.
+- **Templates** — the note [[templates]] stored in `.granit/templates/`.
+- **Agent files** — the agent's [[skills-and-tasks|skills and tasks]].
 
-A compact daily-note calendar strip sits alongside the tabs for jumping to [[daily-notes]].
+A footer counts the notes in the cave. `Cmd/Ctrl+Shift+E` hides or shows the sidebar.
 
-## Reader and edit mode
+## The note editor
 
-Selecting a note opens it in the rendered reader, which displays your markdown as formatted HTML — headings, lists, tables, code blocks, and resolved [[wiki-links]]. Task-list checkboxes in the reader are interactive and can be toggled directly.
-
-Switching to edit mode replaces the reader with a CodeMirror text editor for writing raw markdown. Edits save automatically as you type, and the editor carries markdown-aware shortcuts for formatting, lists, links, and find/replace — the keyboard icon in the sidebar footer lists them all. For more on the note format, frontmatter, and supported syntax, see [[notes-and-markdown]].
+Selecting a note opens it in a live-preview editor: you write Markdown, and it is formatted as you type — headings, lists, tables, code blocks, task checkboxes, and [[wiki-links]] — with the Markdown markers shown only around the caret. There is no separate reading mode. Edits save automatically, and a plain click on a link follows it. Above the text, the note header shows the title, icon, tags, dates, and backlinks. See [[notes-and-markdown]] for the editor, its shortcuts, and the note format.
 
 ## Agent panel
 
-The [[ai-agent]] panel hosts a streaming chat assistant that can read and modify notes in your cave through a set of tools. You choose the provider and model, and in Ask mode the agent can draw on retrieval over your cave. See [[agent-tools-and-rag]] for what the agent can do and how retrieval works.
+The [[ai-agent]] panel (`Cmd/Ctrl+Shift+A`) hosts a streaming chat assistant that can read and modify notes in your cave through a set of tools. You choose the provider and model, and in Ask mode the agent can draw on retrieval over your cave. See [[agent-tools-and-rag]] for what the agent can do and how retrieval works.
+
+## Settings and shortcuts
+
+The gear button at the top of the sidebar (or `Cmd/Ctrl+,`) shows the settings in the main area, in place of the note: Appearance, Notes, Agent, Providers, and Backup. There is no Save button; a change is saved as you make it. See [[configuration]] for what each setting means.
+
+The keyboard button next to it lists every keyboard shortcut, read from the app itself, so the list is always current.
 
 # Next steps
 

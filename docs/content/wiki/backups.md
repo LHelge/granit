@@ -27,8 +27,10 @@ When you press **Back up now** (in **Settings → Backup**), Granit:
 3. Registers the snapshot with the backup server and uploads the encrypted archive
    directly to its object store via a time-limited upload URL.
 
-Existing snapshots are listed at the bottom of the Backup settings section, newest
-first, with their size and state.
+While it runs, the current stage is shown next to the button. Existing snapshots are listed in the
+**Snapshots** group at the bottom of the Backup page, newest first, with their size and
+state; the list is fetched when the settings open and after each backup, and **Refresh**
+fetches it again.
 
 # Setting up a server
 
@@ -44,13 +46,13 @@ In **Settings → Backup**:
 
 - **Backend URL** — the public origin of your server, e.g. `https://backup.example.com`.
 - **API key** — the token created above.
-- **Encryption passphrase** — set once per cave (minimum 8 characters). Pressing
-  **Set** derives the encryption key and caches it in `.granit/backup.key`, so routine
-  backups never prompt for the passphrase.
+- **Encryption passphrase** — set once per cave (minimum 8 characters), typed twice.
+  Pressing **Set** (**Change** once a key exists) derives the encryption key and caches
+  it in `.granit/backup.key`, so routine backups never prompt for the passphrase.
 
-The URL and API key are saved with the other cave settings (see [[configuration]]) —
-both **Save** and **Back up now** apply them. The passphrase itself is never written
-anywhere.
+The URL and API key are saved with the other cave settings (see [[configuration]]) as you
+type, like every setting; **Back up now** and the other backup actions always use what the
+fields show. The passphrase itself is never written anywhere.
 
 > [!CAUTION]
 > A forgotten passphrase makes your backups permanently unrecoverable. There is no
@@ -66,13 +68,13 @@ use 64 MiB, 3 iterations, and 4 lanes. Unsupported parameters are rejected.
 
 # Restoring a snapshot {#restoring-a-snapshot}
 
-Every complete snapshot in the list (**Settings → Backup**) has a **Restore** action
+Every complete snapshot in the list (**Settings → Backup**) has a **Restore…** action
 with two targets:
 
-- **Restore to new folder** — pick an empty (or new) folder; the snapshot is unpacked
+- **Restore to new folder…** — pick an empty (or new) folder; the snapshot is unpacked
   there and Granit switches to the restored cave. The original cave is untouched.
-- **Replace current cave** — rolls the open cave back to the snapshot, after an
-  explicit confirmation. The restore is downloaded, verified, and unpacked next to the
+- **Replace current cave…** — rolls the open cave back to the snapshot, after you
+  confirm it in a dialog. The restore is downloaded, verified, and unpacked next to the
   cave first, then swapped into place, so a failure at any point — network, wrong
   passphrase, full disk — leaves the current cave exactly as it was. Unsaved edits
   are saved before the restore starts, and the open note cannot be edited until the
@@ -92,16 +94,16 @@ derives everything else from the archive itself.
 ## Restoring on a fresh machine {#disaster-restore}
 
 If the machine is lost, everything needed for recovery is the backend URL, the API key,
-and the passphrase. In Granit's no-cave state (before any cave is opened), the sidebar
-footer offers **Restore a cave from backup…**: enter the backend URL and API key, list
-that key's snapshots, pick one and an empty target folder, and enter the passphrase.
-The restored cave opens when the restore finishes, and future backups from it prompt
-for a passphrase once to rebuild the local key file.
+and the passphrase. With no cave open, as on a fresh install, the main area offers **Restore from backup…**: enter the backend URL and API key
+(used for this restore only, never saved), press **List snapshots**, choose **Restore…**
+on a complete one, pick an empty target folder with **Choose folder…**, enter the
+passphrase, and press **Restore**. The restored cave opens when the restore finishes,
+and future backups from it prompt for a passphrase once to rebuild the local key file.
 
 # Deleting snapshots {#deleting-snapshots}
 
-Each snapshot row has a **Delete** action that opens a confirmation panel below the
-list. Deleting removes both the stored archive and the server's record; pending snapshots — uploads that never
+Each snapshot row has a **Delete** action, which asks for confirmation in a dialog
+first. Deleting removes both the stored archive and the server's record; pending snapshots — uploads that never
 completed — can be deleted too, which is how abandoned uploads are cleaned up.
 
 Deletion is also the only way snapshots actually disappear after a passphrase change:

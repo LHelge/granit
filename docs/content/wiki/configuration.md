@@ -7,12 +7,28 @@ tags: [config, yaml, reference]
 Every cave stores its own settings in a `config.yml` file inside its `.granit/` directory. The
 configuration is **cave-local**: opening a different cave loads a different set of settings, and
 nothing is shared between caves. The only piece of state kept outside the cave is the path of the
-last-open cave, which the app persists separately (via `tauri-plugin-store`) so it can reopen your
-most recent cave on startup — that path is never written into any cave's `config.yml`.
+last-open cave, which the app keeps in its own settings folder so it can reopen your most recent
+cave on startup — that path is never written into any cave's `config.yml`.
 
-Most settings have sensible defaults and can be changed from the in-app settings dialog, so you
-rarely need to edit `config.yml` by hand. This page documents every user-facing key for the times
-you do. Any key you omit falls back to its default, so a minimal config file is valid.
+Most settings have sensible defaults and can be changed in the app's settings, so you rarely need
+to edit `config.yml` by hand. This page documents every user-facing key for the times you do. Any
+key you omit falls back to its default, so a minimal config file is valid.
+
+# The settings
+
+The gear button at the top of the sidebar, or `Cmd/Ctrl+,`, shows the settings in the main area
+in place of the open note; the same key or opening a note closes them. Pages on the left —
+**Appearance**, **Notes**, **Agent**, **Providers**, and **Backup** — group the settings, and a
+search box filters them.
+
+There is no Save button. Switches, pickers, and buttons save at once. Text and number fields save
+when you stop typing for half a second, press Enter, or leave the field, and anything still pending
+is saved when the settings close or another cave opens. If a save fails, the error is shown above
+the pages and the change is kept and retried with the next one.
+
+The provider and model in use, the agent mode, and whether the chat panel is shown are picked in
+the [[ai-agent|chat panel]] rather than the settings, and the sidebar and chat widths by dragging
+their edges.
 
 # Example config
 
@@ -21,11 +37,8 @@ of the configuration.
 
 ```yml
 # Theme and fonts
-theme: catppuccin-mocha
+theme: dark
 
-markdown_font:
-  font_family: "JetBrains Mono"
-  font_size: 14
 reading_font:
   font_family: "Georgia"
   font_size: 16
@@ -84,44 +97,46 @@ agent:
 
 # Theme
 
-`theme` (string, default `"system"`) selects the active UI theme by id; `system` follows the
-operating system's light or dark appearance. See [[themes]] for the full list of available theme
-ids and their light/dark variants.
+`theme` (string, default `"system"`) selects the theme: `light`, `dark`, or `system`, which follows
+the operating system's light or dark appearance. See [[themes]] for the themes and how values from
+earlier versions are read.
 
 # Fonts
 
-Each editing surface has its own font configuration. A font block has two keys:
+The note editor and the chat panel each have their own font. A font block has two keys:
 
-- `font_family` (string) — any CSS font family, e.g. `"JetBrains Mono"` or `"sans-serif"`.
+- `font_family` (string) — an installed font family, e.g. `"JetBrains Mono"`, or `"sans-serif"` /
+  `"monospace"` for the theme's own fonts.
 - `font_size` (number) — size in pixels.
 
 | Key | Surface | Default family | Default size |
 | --- | --- | --- | --- |
-| `markdown_font` | Markdown editor (edit mode) | `monospace` | `14` |
-| `reading_font` | Rendered reader (read mode) | `sans-serif` | `16` |
+| `reading_font` | Note editor | `sans-serif` | `16` |
 | `agent_font` | Agent chat panel | `sans-serif` | `14` |
 
-Per-surface fonts are also covered on the [[themes]] page.
+A `markdown_font` block from earlier versions is kept but not used. Fonts are also covered on the
+[[themes]] page.
 
-# Sidebar panels
+# Sidebar panels {#sidebar-panels}
 
-Two collapsible panels each store their own visibility and width. See [[explorer]] for what the
-left sidebar contains.
+The two side panels each store their own visibility and width, both changed in the app rather
+than in the settings. See [[explorer]] for what the left sidebar contains.
 
-| Key | Panel | Default `visible` | Default `width` |
-| --- | --- | --- | --- |
-| `sidebar` | Left explorer sidebar | `true` | `320` |
-| `agent_panel` | Right agent chat panel | `false` | `320` |
+| Key | Panel | Default `visible` | Default `width` | Width range |
+| --- | --- | --- | --- | --- |
+| `sidebar` | Left explorer sidebar | `true` | `320` | 320–600 |
+| `agent_panel` | Right agent chat panel | `false` | `320` | 240–640 |
 
 Each block has:
 
-- `visible` (boolean) — whether the panel is shown on load.
-- `width` (number) — panel width in pixels. Widths are clamped to the 320–600 range on load.
+- `visible` (boolean) — whether the panel is shown. Hiding or showing a panel saves it.
+- `width` (number) — panel width in pixels, saved when you finish dragging the panel's edge. A
+  width outside the panel's range is shown at the nearest end of it.
 
 # Daily notes
 
-These keys control where daily notes are created and whether they start from a template. See
-[[daily-notes]] for the feature itself.
+These keys control where daily notes are created and whether they start from a template. They are
+on the **Notes** page of the settings; see [[daily-notes]] for the feature itself.
 
 - `daily_note_folder` (string, default `"Daily"`) — folder, relative to the cave root, where daily
   notes are stored.
@@ -130,8 +145,9 @@ These keys control where daily notes are created and whether they start from a t
 
 # Backup
 
-The `backup` block connects the cave to a self-hosted backup server. See [[backups]] for the
-feature, including an important warning about syncing the cave's key file.
+The `backup` block connects the cave to a self-hosted backup server; it is set on the **Backup**
+page of the settings. See [[backups]] for the feature, including an important warning about
+syncing the cave's key file.
 
 - `backup.backend_url` (string, default empty) — public origin of the backup server.
 - `backup.api_key` (string, default empty) — API key created with
@@ -142,7 +158,9 @@ key is cached, in `.granit/backup.key`.
 
 # Agent
 
-The `agent` block configures the integrated AI assistant. See [[ai-agent]] for an overview and
+The `agent` block configures the integrated AI assistant. Providers are edited on the
+**Providers** page of the settings, everything else on the **Agent** page, except the provider,
+model, and mode in use, which the chat panel picks. See [[ai-agent]] for an overview and
 [[agent-tools-and-rag]] for the tools and retrieval behavior.
 
 ## Providers
@@ -170,7 +188,8 @@ providers:
     base_url: "http://localhost:1234/v1"
 ```
 
-At least one provider must be configured.
+At least one provider must be configured; the Providers page says why the agent will not start
+when the list is not valid.
 
 ## Provider and model selection
 
@@ -202,7 +221,8 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
 ## Tools
 
 - `disabled_tools` (list of strings, optional) — names of agent tools that should not be registered.
-  Omit the key to enable every tool. See [[agent-tools-and-rag]] for the available tool names.
+  Omit the key to enable every tool. The **Tools** group of the Agent settings page has a switch
+  per tool. See [[agent-tools-and-rag]] for the available tool names.
 - `tool_config` — per-tool settings:
   - `web_search`:
     - `api_key` (string, optional) — Brave Search API key. Required for the `web_search` tool to
@@ -217,15 +237,13 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
 The `rag` block configures retrieval-augmented generation over your cave. Retrieved context is only
 injected in `ask` mode. See [[agent-tools-and-rag]] for how the vector index is built and updated.
 
-- `enabled` (boolean, default `true`) — whether RAG is active.
-- `top_n` (number, default `5`) — number of similar notes retrieved per query.
+- `enabled` (boolean, default `true`) — whether RAG is active (**Note context** in the settings).
+- `top_n` (number, default `5`) — number of similar notes retrieved per query (**Notes per
+  message**).
 - `embedding_model` (string, optional) — `fastembed` model identifier (for example
   `AllMiniLML6V2`). When omitted (or `null`), the built-in default embedding model is used.
 
 # Keys not written by hand
 
-Some runtime-only fields may appear in IPC responses but are never serialized into a cave's
-`config.yml`:
-
-- `active_cave` — the path of the currently open cave. This is runtime state only; the last-open
-  cave path is persisted separately by the app, outside any cave.
+An `active_cave` key is never written into a cave's `config.yml`: the path of the open cave is
+runtime state, and the last-open cave path is kept by the app, outside any cave.

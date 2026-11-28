@@ -10,11 +10,11 @@ Granit's note model is built on a small set of strict rules about how notes are 
 
 In Granit, a note's filename — without the `.md` extension and without any folder path — is its identity. That stem serves three roles at once:
 
-- It is the note's **title**, shown in the explorer and the reader.
-- It is the note's **slug**, used by wiki-links and internal IPC calls.
+- It is the note's **title**, shown in the explorer and the note header.
+- It is the note's **slug**, used by wiki-links and the agent's tools.
 - It is the key Granit uses to **resolve links** to the note.
 
-Because the title comes from the filename, **frontmatter does not override the displayed title**. To rename a note's title, rename its file. The frontmatter is still used for other metadata such as tags, timestamps, an optional icon, and the `favorite` flag — see [[notes-and-markdown]] for the full frontmatter format.
+Because the title comes from the filename, **frontmatter does not override the displayed title**. Renaming a note — from the title in its header or from the explorer — renames its file. The frontmatter is still used for other metadata such as tags, timestamps, an optional icon, and the `favorite` flag — see [[notes-and-markdown]] for the full frontmatter format.
 
 # Filenames must be globally unique
 
@@ -28,9 +28,11 @@ This is why [[wiki-links]] of the form `[[note]]` resolve by filename across the
 Not every file in the cave directory becomes a note:
 
 - **Hidden directories** (those whose name begins with a dot) are excluded from note scans.
-- **The `.granit/` directory** is excluded as well. It holds the cave's `config.yml`, its `templates/` and `presentations/` folders, and the agent's files under `agent/` (the [[system-prompt]], [[skills-and-tasks|skills, and tasks]]) rather than notes — see [[configuration]] for what lives there.
+- **The `.granit/` directory** is excluded as well. It holds the cave's `config.yml`, its `templates/` folder, and the agent's files under `agent/` (the [[system-prompt]], [[skills-and-tasks|skills, and tasks]]) rather than notes — see [[configuration]] for what lives there.
 
-Templates are deliberately kept outside the note tree in `.granit/templates/` and use their own separate, flat slug namespace, so a template name never collides with a note name. See [[templates]] for details. [[presentations|Presentation templates]] follow the same rule in `.granit/presentations/`.
+Templates are deliberately kept outside the note tree in `.granit/templates/` and use their own separate, flat slug namespace, so a template name never collides with a note name. See [[templates]] for details.
+
+A `.granit/presentations/` folder left by an earlier version of Granit, which could present notes as slides, is no longer used; Granit leaves it as it is.
 
 # Next steps
 

@@ -4,43 +4,49 @@ category: Notes & Writing
 tags: [explorer, sidebar, navigation, search]
 ---
 
-The explorer is the sidebar on the left of the Granit window. It collects several ways to navigate your cave — a file tree, full-text search, tags, favorites, todos, templates, the agent's files, and a calendar — into tabbed views. This page summarizes each tab; several have their own dedicated pages for detail.
+The explorer is the sidebar on the left of the Granit window. Under its row of buttons it shows a month calendar and a row of tabs — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
 
-# File tree
+# Showing, hiding, and resizing
 
-The file tree shows your notes and folders, including nested subfolders. It supports drag-and-drop to move notes and folders, inline rename, and context-menu actions for both notes and folders.
+`Cmd/Ctrl+Shift+E`, or the hide-sidebar button at its top, hides the sidebar; a narrow rail then keeps the show-sidebar and chat buttons at the window's left edge. Drag the sidebar's right edge to resize it, between 320 and 600 pixels. Both its visibility and its width are saved per cave (see [[configuration#sidebar-panels]]).
+
+# Notes
+
+The **Notes** tab shows your notes and folders as a tree, including nested subfolders. Its header has buttons for **New note**, **New note from template** (a list of the cave's [[templates]]), and **New folder**, all in the cave root; right-clicking the empty space below the tree offers the same three.
+
+- **Context menus** — right-click a note to rename or delete it. Right-click a folder for **New note here**, **New note here from template**, **New folder here**, rename, and delete.
+- **Drag and drop** — drag notes and folders onto a folder to move them.
+- **Multi-select** — `Cmd/Ctrl`-click adds or removes a note from the selection without opening it, and `Shift`-click selects the range from the last clicked note. Dragging a selected note moves the whole selection, and the context menu's **Delete N notes** deletes it, without asking first.
+
+A new note opens at once with its name ready to edit.
 
 > [!NOTE]
-> Renaming a note changes its slug, since the filename is the note's identity. Wiki-links resolve by filename, so renames can affect existing links — see [[wiki-links]] and [[cave-rules]].
+> Renaming a note changes its slug, since the filename is the note's identity. Granit rewrites the wiki-links to a renamed note — see [[wiki-links]] and [[cave-rules]].
 
 # Search
 
-The search tab runs a full-text search across the notes in your cave, letting you find notes by their content rather than only by name.
+The **Search** tab runs a full-text search across the notes in your cave as you type. `Cmd/Ctrl+Shift+F` jumps to its search box from anywhere, showing the sidebar if it is hidden. Results list each matching note with its matching lines; clicking a line opens the note with that line at the top.
+
+# Todos
+
+The **Todos** tab gathers the task checkboxes of the whole cave, grouped by note — see [[todos]].
 
 # Tags
 
-The Tags tab indexes the `tags` frontmatter field cave-wide and lets you filter notes by tag. See [[notes-and-markdown]] for how to declare tags in a note's frontmatter.
+The **Tags** tab lists every tag used in the `tags` frontmatter field, with the number of notes carrying it. Click a tag to list its notes below it. See [[notes-and-markdown#frontmatter]] for how to declare tags.
 
-# Favorites
+# Favorites {#favorites}
 
-The Favorites tab lists notes whose frontmatter sets the `favorite` flag, giving you quick access to the notes you return to most.
+The **Favorites** tab lists notes marked as favorite with the star in the note header (the `favorite` frontmatter field), with a count, giving you quick access to the notes you return to most.
+
+# Templates
+
+The **Templates** tab lists the cave's note [[templates]] with their icons. Click one to edit it, or use the buttons to create, rename, and delete templates. A foldable **Template parameters** section lists the variables a template can use.
+
+# Agent files
+
+The **Agent files** tab manages the agent's [[skills-and-tasks|skills and tasks]] in two sections, each with new, rename, and delete buttons, plus a foldable help section on their formats and variables. The [[system-prompt]] is edited in the settings instead.
 
 # Calendar
 
-The calendar lets you browse [[daily-notes]] by date — jump to a previous day's note or see which days already have one.
-
-# Agent
-
-The Agent tab manages the AI agent's files: the [[system-prompt]] and the cave's [[skills-and-tasks|skills and tasks]], with a help panel summarizing their formats and template variables.
-
-# Other tabs
-
-The explorer also surfaces the [[todos|Todo tab]], which aggregates task checkboxes from across the cave, and a Templates tab with two sections: the cave's note [[templates]] on top and its [[presentations|presentation templates]] below, each with its own list and new button.
-
-# Related pages
-
-- [[notes-and-markdown]] — frontmatter fields that drive the Tags and Favorites tabs.
-- [[wiki-links]] — how renaming notes interacts with links.
-- [[todos]] — the aggregated Todo tab.
-- [[daily-notes]] — the calendar tab in depth.
-- [[configuration]] — sidebar width and visibility settings.
+The calendar above the tabs shows a month, weeks starting on Monday. Days that have a [[daily-notes|daily note]] are bold, today is outlined, and the open note's day is filled. Click a day to open or create its note, page between months with the arrows, and click the month's name to return to the current month. The button beside it opens today's note.
