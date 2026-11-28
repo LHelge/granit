@@ -4,7 +4,7 @@ category: Notes & Writing
 tags: [todos, tasks, checkboxes]
 ---
 
-Granit turns Markdown task checkboxes scattered across your notes into a single, cave-wide todo list. Tasks live inline in the notes where they belong, and the Todo tab in the [[explorer]] gathers them so you can see everything outstanding in one place. Toggle a task from the reader and the change is written straight back to its note.
+Granit turns Markdown task checkboxes scattered across your notes into a single, cave-wide todo list. Tasks live inline in the notes where they belong, and the Todos tab in the [[explorer]] gathers them so you can see everything outstanding in one place. Toggle a task in the editor or in the Todos tab and the change is written straight back to its note.
 
 # Task checkboxes
 
@@ -15,18 +15,12 @@ A todo is an ordinary Markdown task-list item:
 - [x] Completed task
 ```
 
-You can write tasks anywhere — in project notes, in [[daily-notes]], or in scratch notes. Granit parses them from the note body; see [[notes-and-markdown]] for how task lists render in the reader.
+You can write tasks anywhere — in project notes, in [[daily-notes]], or in scratch notes. Granit parses them from the note body; see [[notes-and-markdown#task-list-checkboxes]] for how they show in the editor.
 
-# The Todo tab
+# The Todos tab
 
-The Todo tab in the [[explorer]] aggregates task-list items from across the whole cave into one view. Instead of opening each note to check what is left, you get a consolidated list of outstanding and completed tasks drawn from every note.
+The Todos tab in the [[explorer]] aggregates task-list items from across the whole cave, grouped by note. Outstanding tasks come first; completed ones are folded under **Completed**. Click a task to open its note with that line at the top.
 
-# Toggling from the reader
+# Toggling a task
 
-Task checkboxes are interactive in the reader. Checking or unchecking a box updates the underlying Markdown in the note file, so the note, the reader, and the Todo tab stay in sync. Checkboxes in agent-rendered Markdown are disabled and display state only.
-
-# Related pages
-
-- [[notes-and-markdown]] — task-list syntax and interactive checkboxes.
-- [[explorer]] — the Todo tab and the other sidebar views.
-- [[daily-notes]] — capture recurring tasks in each day's note.
+Each task in the Todos tab has its own checkbox. Checking or unchecking it updates the underlying Markdown in the note file — if the note is open with unsaved edits, they are saved first, and the right task is found even when lines have moved. In the editor, click a checkbox or press `Cmd/Ctrl+L` on its line. Either way the note and the Todos tab stay in sync. Checkboxes in the agent chat display state only.

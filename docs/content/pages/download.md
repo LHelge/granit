@@ -24,18 +24,16 @@ Grab the newest build from the [latest release on GitHub](https://github.com/LHe
 | Platform | Artifact |
 |----------|----------|
 | macOS (Apple Silicon) | `.dmg` |
-| Linux | `.AppImage`, `.deb`, or `.rpm` |
-| Windows | `.exe` or `.msi` |
+| Linux (x86_64) | `.AppImage` or `.deb` |
+| Windows (x86_64) | installer |
 
 Download the artifact for your system, then follow the full [[installation]] guide for setup and platform notes.
 
 # Automatic updates
 
-Granit checks GitHub releases on startup and can download and install new versions for you, then offer a restart and show the release notes.
+Granit checks GitHub releases on startup and installs a new version in the background; the next launch runs it and shows its release notes. The About dialog has a **Check for updates** button for checking by hand.
 
 Self-update support depends on how you installed it:
 
-- **macOS (`.dmg`)**, **Linux `.AppImage`**, and **Windows** builds update themselves automatically.
-- **Linux `.deb`** and **`.rpm`** installs do *not* self-update — re-download the latest artifact to upgrade.
-
-A manual update check also lives in the app's About dialog.
+- **macOS** (`.dmg` or Homebrew), **Linux `.AppImage`**, and **Windows** installs update themselves.
+- **Linux `.deb`** installs do *not* self-update — download the latest package to upgrade.

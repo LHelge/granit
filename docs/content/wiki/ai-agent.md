@@ -4,11 +4,25 @@ category: AI Agent
 tags: [agent, providers, configuration]
 ---
 
-Granit includes an integrated AI agent that runs alongside your notes. It connects to a language-model provider of your choice, streams its responses into the chat panel, and can either answer questions about your cave or act on it directly. This page covers choosing a provider, selecting a model, and the difference between the two operating modes. For the tool catalog and retrieval settings, see [[agent-tools-and-rag]].
+Granit includes an integrated AI agent that runs alongside your notes. It connects to a language-model provider of your choice, streams its responses into the chat panel, and can either answer questions about your cave or act on it directly. This page covers the chat panel, choosing a provider and model, and the difference between the two operating modes. For the tool catalog and retrieval settings, see [[agent-tools-and-rag]].
+
+# The chat panel
+
+The chat panel sits on the right of the window. Show or hide it with the chat button at the top of the sidebar or `Cmd/Ctrl+Shift+A`; whether it is shown is saved per cave. Drag its left edge to resize it.
+
+Type a message in the box at the bottom and press Enter (or the send button) to send it. Typing `/` at the start lists your [[skills-and-tasks#tasks|tasks]]. The panel's header picks the provider, and the **New conversation** button starts over with an empty history; the model and mode pickers sit under the input.
+
+Changing the provider, the model, or the mode stops a reply that is still running and clears the conversation, because the agent starts fresh with the new setup.
+
+## Attaching notes
+
+Above the input, the open note is offered as a chip with a `+` button. Attaching it adds the note's current text — including edits not yet saved — and the text selected in the editor at that moment to every message you send, so the agent can work with exactly what you are looking at without being asked to read it. The conversation shows only what you typed.
+
+Attach as many notes as you like, one chip each; remove one with its `×`. Attachments stay until you remove them or open another cave. Templates are never offered.
 
 # Choosing a provider
 
-The agent supports four kinds of providers. You configure one or more of them and pick which is active; each provider entry can be given an optional name to tell similar entries apart.
+The agent supports four kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one in the chat panel's header.
 
 - **Ollama** — a local model server running on your own machine. Free, private, and offline. Defaults to `http://localhost:11434`; set a custom base URL if Ollama runs elsewhere. No API key required.
 - **Anthropic** — Claude models via the Anthropic API. Requires an API key.
@@ -23,11 +37,11 @@ The agent supports four kinds of providers. You configure one or more of them an
 
 # Selecting a model
 
-Once a provider is active, Granit queries it for the list of models it offers and presents them for selection. The choices are therefore dynamic: with Ollama you see the models you have pulled locally, and with a hosted provider you see the models that account can access. If no model is selected, the agent falls back to a provider-specific default.
+Once the chat panel is shown, Granit asks the active provider for the models it offers and lists them in the model picker. The choices are therefore dynamic: with Ollama you see the models you have pulled locally, and with a hosted provider you see the models that account can access. If the provider cannot be reached, the picker says the models are unavailable, with the reason on hover. If no model is selected, the agent falls back to a provider-specific default.
 
 # Ask mode and Agent mode
 
-The agent operates in one of two modes, switchable from the chat panel.
+The agent operates in one of two modes, switched with the mode picker in the chat panel.
 
 - **Ask mode** is for questions about your existing notes. Relevant notes are retrieved from your cave and injected into the conversation as context, so the model can answer from what you have written. Ask mode is read-only — it does not modify your cave.
 - **Agent mode** gives the model the full toolset, so it can create, edit, move, and delete notes and folders, manage daily notes and todos, search, and fetch from the web. No retrieval context is injected automatically in Agent mode; the model gathers what it needs through tools instead, including semantic search over the retrieval index.
@@ -36,12 +50,16 @@ The agent is told which mode it is in, so it will not offer edits it cannot perf
 
 # Making it yours
 
-The agent's behavior is customizable through files in your cave, edited from the Agent tab in the [[explorer]] sidebar:
+The agent's behavior is customizable through files in your cave:
 
-- The [[system-prompt]] is a Tera-templated file holding the agent's standing instructions.
+- The [[system-prompt]] is a Tera-templated file holding the agent's standing instructions, edited on the **Agent** page of the settings.
 - [[skills-and-tasks|Skills]] teach the agent reusable workflows it loads on demand.
 - [[skills-and-tasks#tasks|Tasks]] are reusable prompts you invoke with `/task-name` in the chat.
 
-# Streaming responses
+Skills and tasks are managed from the **Agent files** tab of the [[explorer]] sidebar. The **Agent** settings page also holds the conversation limits (**Max history**, **Max turns**), retrieval, and the tool switches.
 
-The agent streams its output. Text appears incrementally as the model generates it, and in Agent mode each tool call and its result are shown in the chat as they happen, so you can follow what the agent is doing in real time.
+# Streaming responses {#streaming-responses}
+
+The agent streams its output, and the chat formats it as it arrives: headings, lists, tables, and code blocks take shape while the model is still writing. You can select and copy text across messages. Your own messages, each tool call with its result, and errors are set apart as blocks, so in Agent mode you can follow what the agent is doing in real time; when a tool changes notes, the sidebar and the open note follow.
+
+Wiki-links in a reply are clickable: a plain click opens the note, or the heading for an anchor target, while a link to a note that does not exist shows as plain text. Web links open in your browser. Task checkboxes in replies are display only.

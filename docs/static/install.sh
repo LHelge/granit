@@ -9,8 +9,8 @@
 # so it shows up in your application launcher.
 #
 # Re-running the script overwrites the existing binary, so it doubles as an
-# upgrade path. (Granit also self-updates via its built-in Tauri updater once
-# installed, so manual re-runs are rarely needed.)
+# upgrade path. (The AppImage also updates itself once installed, so manual
+# re-runs are rarely needed.)
 #
 # Security note: the project does not yet publish sha256 sums for the AppImage,
 # so this script relies on HTTPS (GitHub + the docs site) for integrity. Once

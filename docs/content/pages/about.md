@@ -9,9 +9,9 @@ Granit is built for personal use. That's the whole design philosophy: a focused 
 
 | Layer | Tech |
 |-------|------|
-| Backend | Tauri 2 (Rust) |
-| Frontend | Leptos 0.8 (Rust → WASM, CSR) |
-| Styling | Tailwind CSS 4 + DaisyUI 5 |
+| Language | Rust |
+| UI | [GPUI](https://www.gpui.rs/) + GPUI Kit |
+| Editor | `zorite-editor` (live-preview Markdown) |
 | Markdown | `pulldown-cmark` |
 | AI | `rig-core` |
 | Errors | `thiserror` |

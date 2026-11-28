@@ -10,16 +10,13 @@ The agent's system prompt — the standing instructions sent with every conversa
 
 Granit seeds `.granit/agent/system.md` with the default prompt the first time a cave is opened, and never overwrites an existing file. If an older cave had a custom prompt in the `system_prompt` config setting, that value is migrated into the file automatically — see [[configuration#agent]].
 
-The file sits under `.granit/`, outside the note tree, so it never appears in the [[explorer]] file tree and is not a [[wiki-links]] target. See [[cave-rules]] for the role of the `.granit/` directory.
+The file sits under `.granit/`, outside the note tree, so it never appears in the [[explorer]] note tree and is not a [[wiki-links]] target. See [[cave-rules]] for the role of the `.granit/` directory.
 
 # Editing the prompt
 
-There are two ways in:
+The prompt is edited in the **System prompt** group of **Settings → Agent**, a text area holding the raw template. It is saved when you pause typing, when you leave the text area, and when the settings close. **Reset to the default prompt** puts the built-in template back (and can be undone in the text area). A saved change applies immediately: the next message you send uses the new prompt, no restart needed, though it also clears the agent's conversation history.
 
-- The **Agent tab** in the [[explorer]] sidebar has a *System prompt* entry that opens the file in the editor.
-- **Settings → Agent → Edit in editor** opens the same file (and *Reset to default* restores the built-in template).
-
-The editor treats the prompt like any other document: edit mode shows the raw template with [[skills-and-tasks#tera-in-the-editor|Tera syntax highlighting and variable completion]], while reading mode shows the *rendered* prompt — the template evaluated with the live context — so you see exactly what the model will receive. Saving applies immediately: the next message you send uses the new prompt, no restart needed.
+If the file cannot be written, the settings show the error and keep your text, and Granit retries it with the next save; until then it does not switch to another cave, so the change is not lost.
 
 > [!NOTE]
 > Edits made outside the app (in another editor) take effect the next time the agent is rebuilt — for example after changing any agent setting or reopening the cave.
@@ -35,7 +32,6 @@ The template is rendered with the following context:
 | `icons` | The note icon IDs the agent may assign |
 | `skills` | The cave's [[skills-and-tasks|skills]], each with `name` and `description` |
 | `rag` | `true` when note context is injected automatically (Ask mode with embeddings enabled) |
-| `presentations` | The slugs of the cave's [[presentations|presentation templates]], for the note tools' `presentation` argument |
 | `today` | Today's date as `YYYY-MM-DD` |
 | `year`, `month`, `day` | Today's date components |
 | `weekday`, `weekday_short` | Weekday name, full and abbreviated |
@@ -65,7 +61,7 @@ Today's date is {{ today }}.
 Because `tools` reflects what is actually registered, a template can state things conditionally and never mislead the model — for example `{% if "semantic_search" in tools %}` only renders its content when the [[agent-tools-and-rag#retrieval-rag|vector index]] is available.
 
 > [!TIP]
-> A template error never breaks the agent: if the file fails to render, Granit falls back to using it as plain text and logs a warning. Reading mode in the editor is an easy way to check that everything renders as intended.
+> A template error never breaks the agent: if the file fails to render, Granit falls back to using it as plain text and logs a warning.
 
 # Related pages
 
