@@ -10,7 +10,7 @@ Granit includes an integrated AI agent that runs alongside your notes. It connec
 
 The chat panel sits on the right of the window. Show or hide it with the chat button at the top right of the note (in the icon rail while the settings are open) or `Cmd/Ctrl+Shift+A`; whether it is shown is saved per cave. Drag its left edge to resize it.
 
-Type a message in the box at the bottom and press Enter (or the send button) to send it. Typing `/` at the start lists your [[skills-and-tasks#tasks|tasks]]. The panel's header picks the provider, and the **New conversation** button starts over with an empty history; the model and mode pickers sit under the input.
+Type a message in the box at the bottom and press Enter (or the send button) to send it; Shift+Enter starts a new line. While a reply is running, the send button becomes a stop button that ends the reply and keeps what has arrived, in the chat and in the agent's memory of the conversation. Typing `/` at the start lists your [[skills-and-tasks#tasks|tasks]]. The panel's header switches between the **Ask** and **Agent** modes, and its **New conversation** button starts over with an empty history; the provider and model pickers sit under the input.
 
 Changing the provider, the model, or the mode stops a reply that is still running and clears the conversation, because the agent starts fresh with the new setup.
 
@@ -22,7 +22,7 @@ Attach as many notes as you like, one chip each; remove one with its `×`. Attac
 
 # Choosing a provider
 
-The agent supports four kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one in the chat panel's header.
+The agent supports four kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one under the chat's input.
 
 - **Ollama** — a local model server running on your own machine. Free, private, and offline. Defaults to `http://localhost:11434`; set a custom base URL if Ollama runs elsewhere. No API key required.
 - **Anthropic** — Claude models via the Anthropic API. Requires an API key.
@@ -60,6 +60,6 @@ Skills and tasks are managed from the **Agent files** tab of the [[explorer]] si
 
 # Streaming responses {#streaming-responses}
 
-The agent streams its output, and the chat formats it as it arrives: headings, lists, tables, and code blocks take shape while the model is still writing. You can select and copy text across messages. Your own messages, each tool call with its result, and errors are set apart as blocks, so in Agent mode you can follow what the agent is doing in real time; when a tool changes notes, the sidebar and the open note follow.
+The agent streams its output, and the chat formats it as it arrives: headings, lists, tables, and code blocks take shape while the model is still writing. You can select and copy text across messages. Your own messages are bubbles on the right, each tool call is one compact line, and errors are set apart as blocks, so in Agent mode you can follow what the agent is doing in real time; when a tool changes notes, the sidebar and the open note follow.
 
 Wiki-links in a reply are clickable: a plain click opens the note, or the heading for an anchor target, while a link to a note that does not exist shows as plain text. Web links open in your browser. Task checkboxes in replies are display only.

@@ -189,6 +189,71 @@ fn changing_the_mode_mid_stream_cancels_the_reply_and_resets_the_agent(cx: &mut 
     app.draw(cx);
 }
 
+/// Click the element with the debug selector `selector`.
+fn click(app: &App, selector: &'static str, cx: &mut TestAppContext) {
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    let bounds = window
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    app.draw(&mut window);
+}
+
+#[gpui::test]
+fn the_header_segments_switch_the_mode(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    // The empty chat draws its hint.
+    app.draw(cx);
+    let mode = |cx: &mut TestAppContext| cx.update(|cx| Host::core(cx).lock_config().agent.mode);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx);
+        chat.on_reply_text("Partial", cx);
+    });
+    app.draw(cx);
+
+    click(&app, "chat-mode-ask", cx);
+    assert_eq!(mode(cx), AgentMode::Ask);
+    assert_eq!(saved_config(&dir).agent.mode, AgentMode::Ask);
+    assert!(
+        !cx.read_entity(&chat, |chat, _| chat.is_streaming()),
+        "a mode change still cancels the reply"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        "",
+        "and clears the chat"
+    );
+
+    click(&app, "chat-mode-agent", cx);
+    assert_eq!(mode(cx), AgentMode::Agent);
+}
+
+#[gpui::test]
+fn the_send_button_stops_a_running_reply(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), generation, cx);
+        chat.on_reply_text("Partial", cx);
+    });
+    app.draw(cx);
+    assert!(cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+
+    click(&app, "chat-send", cx);
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        "Partial",
+        "what arrived is kept"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.recorded().cloned()),
+        Some(("hi".to_string(), "Partial".to_string())),
+        "and the agent remembers the stopped turn"
+    );
+}
+
 #[gpui::test]
 fn sending_without_a_provider_shows_the_error(cx: &mut TestAppContext) {
     let (_dir, app, chat) = start(cx);

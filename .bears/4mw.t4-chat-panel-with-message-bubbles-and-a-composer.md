@@ -1,16 +1,17 @@
 ---
 id: 4mw.t4
 title: Chat panel with message bubbles and a composer
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:23:00.579633857Z"
-updated: "2026-11-28T21:23:00.579633857Z"
+updated: "2026-11-28T22:19:51.552958130Z"
 tags:
   - frontend
   - agent
   - theme
 depends_on:
   - 4mw.xz
+attempts: 1
 ---
 
 ## Summary

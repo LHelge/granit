@@ -156,6 +156,43 @@ pub fn row_actions(group: impl Into<SharedString>, shown: bool) -> gpui::Div {
     }
 }
 
+/// The track of a segmented control, on the inset surface; its children are
+/// [`segment`]s.
+pub fn segmented(cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .p(px(2.))
+        .rounded(RADIUS_CONTROL)
+        .bg(surface_inset(cx.theme()))
+}
+
+/// One choice of a [`segmented`] control: the selected one is raised on the
+/// border colour. The caller adds the click handler.
+pub fn segment(
+    id: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let foreground = theme.foreground;
+    let segment = h_flex()
+        .id(id)
+        .h(px(24.))
+        .px(px(10.))
+        .rounded(RADIUS_ROW)
+        .text_size(TEXT_META)
+        .cursor_pointer()
+        .child(label.into());
+    if selected {
+        segment.bg(theme.border).text_color(foreground)
+    } else {
+        segment
+            .text_color(theme.muted_foreground)
+            .hover(move |segment| segment.text_color(foreground))
+    }
+}
+
 /// A clickable row of a list: [`ROW_HEIGHT`] high, hovered on the inset
 /// surface, and when `selected` on the accent tint with accent text. The
 /// caller adds its children and click handler.
