@@ -48,6 +48,8 @@ pub struct DisasterRestore {
     selected: Option<BackupInfo>,
     /// The folder to restore into.
     target: Option<PathBuf>,
+    /// The folder picker is open.
+    picking_target: bool,
     /// A restore this view asked for is running.
     started: bool,
     error: Option<SharedString>,
@@ -96,6 +98,7 @@ impl DisasterRestore {
             snapshots: None,
             selected: None,
             target: None,
+            picking_target: false,
             started: false,
             error: None,
             focus_handle: cx.focus_handle(),
@@ -185,6 +188,10 @@ impl DisasterRestore {
     }
 
     fn pick_target(&mut self, cx: &mut Context<Self>) {
+        // One folder picker at a time.
+        if std::mem::replace(&mut self.picking_target, true) {
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -200,13 +207,14 @@ impl DisasterRestore {
                     None
                 }
             };
-            if let Some(path) = picked {
-                this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| {
+                this.picking_target = false;
+                if let Some(path) = picked {
                     this.target = Some(path);
                     cx.notify();
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
     }

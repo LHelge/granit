@@ -130,6 +130,8 @@ pub struct BackupPanel {
     passphrase: Entity<InputState>,
     passphrase_confirm: Entity<InputState>,
     setting_passphrase: bool,
+    /// The folder picker of "Restore to new folder" is open.
+    picking_folder: bool,
     passphrase_message: Option<Result<SharedString, SharedString>>,
     backup_message: Option<Result<SharedString, SharedString>>,
     snapshots: Snapshots,
@@ -181,6 +183,7 @@ impl BackupPanel {
             passphrase,
             passphrase_confirm,
             setting_passphrase: false,
+            picking_folder: false,
             passphrase_message: None,
             backup_message: None,
             snapshots: Snapshots::NotLoaded,
@@ -414,6 +417,10 @@ impl BackupPanel {
 
     /// Ask for an empty folder and restore the chosen snapshot into it.
     fn restore_to_new_folder(&mut self, cx: &mut Context<Self>) {
+        // One folder picker at a time.
+        if std::mem::replace(&mut self.picking_folder, true) {
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -429,15 +436,16 @@ impl BackupPanel {
                     None
                 }
             };
-            if let Some(path) = picked {
-                this.update(cx, |this, cx| {
+            this.update(cx, |this, cx| {
+                this.picking_folder = false;
+                if let Some(path) = picked {
                     let target = RestoreTarget::NewDirectory {
                         path: path.display().to_string(),
                     };
                     this.start_restore(target, None, cx)
-                })
-                .ok();
-            }
+                }
+            })
+            .ok();
         })
         .detach();
     }
