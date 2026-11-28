@@ -26,6 +26,9 @@
 //! - [`last_cave`]: the remembered last-open cave path.
 //! - [`updates`]: the self-update and the release notes after one.
 
+// A release build opens no console window on Windows.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod about;
 mod agent_ops;
 mod assets;

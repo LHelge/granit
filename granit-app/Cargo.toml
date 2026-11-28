@@ -53,9 +53,10 @@ tempfile = "3.27.0"
 # after a release build. The release workflow runs it for macOS (signed,
 # notarized `Granit.app` and `Granit_<version>_aarch64.dmg`); on Linux
 # `--formats deb,appimage` makes `granit-app_<version>_amd64.deb` (package
-# `granit`) and `granit-app_<version>_x86_64.AppImage`. The version comes
-# from the workspace. Paths are relative to this directory; the icons and
-# the model stay under `src-tauri/` until the cutover.
+# `granit`) and `granit-app_<version>_x86_64.AppImage`; on Windows
+# `--formats nsis` makes `granit-app_<version>_x64-setup.exe`. The version
+# comes from the workspace. Paths are relative to this directory; the icons
+# and the model stay under `src-tauri/` until the cutover.
 [package.metadata.packager]
 product-name = "Granit"
 identifier = "se.lhelge.granit"
@@ -93,6 +94,35 @@ depends = [
     "libwayland-client0",
     "libvulkan1",
 ]
+
+# The installer installs per user, without admin rights, into
+# `%LOCALAPPDATA%\Granit` (cargo-packager's default install mode, as the
+# Tauri installer's was), with the executable and the resources side by side
+# (`host::bundled_model_dir`). It is unsigned. The publisher is the
+# identifier's second part, `lhelge`, as for the Tauri installer, so both
+# use the same uninstall entry (`HKCU\…\Uninstall\Granit`) and remembered
+# install folder, and this one installs over a Tauri install.
+#
+# Run by the Tauri updater (passive, `/P`), it does not uninstall the Tauri
+# app first, so `preinstall-section` removes what that leaves: the
+# executable the Tauri installer recorded as `MainBinaryName`, its copy of
+# the model under `resources\` and its Start menu shortcut.
+[package.metadata.packager.nsis]
+installer-icon = "../src-tauri/icons/icon.ico"
+preinstall-section = '''
+Section RemoveTauriApp
+  ReadRegStr $R9 SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${If} $R9 != ""
+  ${AndIf} $R9 != "${MAINBINARYNAME}.exe"
+    Delete /REBOOTOK "$INSTDIR\$R9"
+    RMDir /r /REBOOTOK "$INSTDIR\resources\models\all-MiniLM-L6-v2-onnx"
+    RMDir "$INSTDIR\resources\models"
+    RMDir "$INSTDIR\resources"
+    Delete "$SMPROGRAMS\${PRODUCTNAME}.lnk"
+    DeleteRegValue SHCTX "${UNINSTKEY}" "MainBinaryName"
+  ${EndIf}
+SectionEnd
+'''
 
 # `signing-identity` is matched by codesign against the certificate's name,
 # so this picks the one Developer ID certificate of the keychain that

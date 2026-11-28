@@ -88,14 +88,18 @@ const BUNDLED_MODEL: &str = "models/all-MiniLM-L6-v2-onnx";
 
 /// The default embedding model shipped with the packaged app, found from the
 /// executable. cargo-packager puts the resources in `Contents/Resources` of
-/// the macOS bundle (`Granit.app/Contents/MacOS/<exe>`), and in
-/// `usr/lib/<exe>` beside `usr/bin/<exe>` of the `.deb` and the AppImage. `None`
+/// the macOS bundle (`Granit.app/Contents/MacOS/<exe>`), in `usr/lib/<exe>`
+/// beside `usr/bin/<exe>` of the `.deb` and the AppImage, and beside
+/// `<exe>.exe` in the install folder of the Windows (NSIS) installer. `None`
 /// outside a package, e.g. under `cargo run`: the model is then downloaded.
 fn bundled_model_dir(exe: &Path) -> Option<PathBuf> {
-    let prefix = exe.parent()?.parent()?;
-    let macos = prefix.join("Resources");
-    let linux = prefix.join("lib").join(exe.file_name()?);
-    [macos, linux]
+    let dir = exe.parent()?;
+    let mut candidates = vec![dir.to_path_buf()];
+    if let Some(prefix) = dir.parent() {
+        candidates.push(prefix.join("Resources"));
+        candidates.push(prefix.join("lib").join(exe.file_name()?));
+    }
+    candidates
         .into_iter()
         .map(|resources| resources.join(BUNDLED_MODEL))
         .find(|dir| dir.is_dir())
@@ -184,6 +188,21 @@ mod tests {
         assert_eq!(bundled_model_dir(&exe), None);
 
         let model = usr.join("lib/granit-app").join(BUNDLED_MODEL);
+        std::fs::create_dir_all(&model).unwrap();
+        assert_eq!(bundled_model_dir(&exe), Some(model));
+    }
+
+    /// The NSIS installer puts the executable and the resources in one
+    /// folder (`%LOCALAPPDATA%\Granit` by default): `granit-app.exe` and
+    /// `models\…` beside it.
+    #[test]
+    fn the_bundled_model_is_found_in_the_windows_install_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let install = dir.path().join("AppData/Local/Granit");
+        let exe = install.join("granit-app.exe");
+        assert_eq!(bundled_model_dir(&exe), None);
+
+        let model = install.join(BUNDLED_MODEL);
         std::fs::create_dir_all(&model).unwrap();
         assert_eq!(bundled_model_dir(&exe), Some(model));
     }

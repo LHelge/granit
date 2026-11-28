@@ -10,9 +10,9 @@ jobs:
   check:
     uses: ./.github/workflows/ci.yml
 
-  # The changelog must exist before the build: tauri-action bakes the
-  # release body into the updater manifest (latest.json "notes"), which is
-  # what the app shows as release notes after an automatic update.
+  # The changelog is the release body and the updater manifest's notes
+  # (latest.json "notes"), which is what the app shows as release notes
+  # after an automatic update.
   changelog:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -82,91 +82,222 @@ jobs:
           # "unknown/unknown" entry on the GHCR package page.
           provenance: false
 
-  # The Tauri app, for Windows and Linux until the GPUI app is packaged for
-  # them too (Bears zem.nb). macOS is built by `build-macos` below.
-  build:
-    needs: [check, changelog]
+  # Create the draft release for v<version> before anything is built, so a
+  # run that would replace the files of a published release (a manual run
+  # with an unbumped version) stops here, before the macOS minutes. A draft
+  # left by an earlier, failed run is reused with its files removed, so no
+  # stale package (a second .AppImage, which the install script would
+  # pick) survives into the release.
+  draft:
+    needs: changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ubuntu-latest
-            args: ''
-          - platform: windows-latest
-            args: ''
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
 
-    runs-on: ${{ matrix.platform }}
-    # Typically 16-22 min (Windows slowest); a hung build must not run to
-    # the 6 h default.
+    steps:
+      - uses: actions/checkout@v6
+
+      # `publish` un-drafts the release of the pushed tag, so on a tag push
+      # the tag must name the version that is built. The runner image's
+      # cargo is enough to read it.
+      - name: Read version
+        id: version
+        run: |
+          set -euo pipefail
+          VERSION=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "granit-app") | .version')
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+            echo "::error title=Tag does not match the version::The tag $GITHUB_REF_NAME is not v$VERSION, the workspace version."
+            exit 1
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      # The tag's releases, drafts included, from `gh release list`, so that
+      # "no release yet" is an empty list rather than an error to tell
+      # apart from others.
+      - name: Create or reuse the draft release
+        env:
+          TAG: v${{ steps.version.outputs.version }}
+          NOTES: ${{ needs.changelog.outputs.body }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$NOTES" > notes.md
+          drafts=$(gh release list --limit 100 --json tagName,isDraft \
+            --jq "[.[] | select(.tagName == \"$TAG\") | .isDraft]")
+          if jq -e 'any(. == false)' <<<"$drafts" > /dev/null; then
+            echo "::error title=Release already published::$TAG is already published, and this run would replace its files. Bump the version to release again."
+            exit 1
+          elif jq -e 'length > 0' <<<"$drafts" > /dev/null; then
+            echo "Reusing the draft release $TAG"
+            gh release edit "$TAG" --title "Granit $TAG" --notes-file notes.md
+            for asset in $(gh release view "$TAG" --json assets --jq '.assets[].name'); do
+              gh release delete-asset "$TAG" "$asset" --yes
+            done
+          else
+            gh release create "$TAG" --draft --title "Granit $TAG" --notes-file notes.md --target "$GITHUB_SHA"
+          fi
+
+  # The Linux packages: a .deb and an AppImage of the GPUI app (granit-app),
+  # from `[package.metadata.packager]` in granit-app/Cargo.toml, each with
+  # its updater signature. Built on Ubuntu, whose package names the .deb's
+  # `Depends` use.
+  build-linux:
+    needs: [check, draft]
+    runs-on: ubuntu-latest
+    # A hung build must not run to the 6 h default.
     timeout-minutes: 60
 
     steps:
       - uses: actions/checkout@v6
 
-      # Bounded for the same reason as in ci.yml: an unreachable Ubuntu
-      # mirror stalls apt for a long time instead of failing.
+      # GPUI's libraries, as in ci.yml, and bounded for the same reason: an
+      # unreachable Ubuntu mirror stalls apt for a long time instead of
+      # failing.
       - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-latest'
         timeout-minutes: 5
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
-
-      # The linuxdeploy build tauri pins predates the excludelist entries for
-      # libwayland, so the AppImage ships Ubuntu's libwayland-* and the host
-      # EGL stack dlopens them, aborting with EGL_BAD_PARAMETER on rolling
-      # distros (Arch/Hyprland reproduced). tauri-bundler only downloads
-      # linuxdeploy-plugin-gtk.sh when it is absent from its tool cache, so we
-      # pre-seed a patched copy that strips libwayland from the AppDir before
-      # packaging and signing. Drop this once tauri updates its linuxdeploy.
-      - name: Patch AppImage gtk plugin to exclude libwayland
-        if: matrix.platform == 'ubuntu-latest'
-        run: |
-          mkdir -p ~/.cache/tauri
-          curl -fsSL https://raw.githubusercontent.com/tauri-apps/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh -o ~/.cache/tauri/linuxdeploy-plugin-gtk.sh
-          cat >> ~/.cache/tauri/linuxdeploy-plugin-gtk.sh <<'PATCH'
-
-          # granit patch: never ship libwayland — bundled copies break host EGL
-          # display creation (EGL_BAD_PARAMETER) on hosts newer than the runner.
-          echo "granit patch: removing bundled libwayland from AppDir"
-          rm -f "$APPDIR"/usr/lib/libwayland-*.so*
-          PATCH
-          chmod +x ~/.cache/tauri/linuxdeploy-plugin-gtk.sh
+          sudo apt-get install -y libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
+            libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
 
-      - name: Install trunk
-        uses: taiki-e/install-action@trunk
+      - name: Install cargo-packager
+        run: cargo install --locked cargo-packager@0.11.8
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
+      - name: Build
+        run: cargo build --release -p granit-app
 
-      - name: Install npm dependencies
-        run: npm ci
-
-      - uses: tauri-apps/tauri-action@v0
+      # Without the updater key cargo-packager writes no signatures, which
+      # fails the verify step. linuxdeploy strips what it puts in the
+      # AppImage; its strip only fails on libraries with `.relr.dyn`
+      # sections (Arch's, hence NO_STRIP there), and the Tauri AppImage went
+      # through the same linuxdeploy on this runner, so no NO_STRIP here.
+      - name: Package and sign
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo packager --release -p granit-app --formats deb,appimage
+
+      # GPUI dlopens Wayland and the Vulkan loader, so the AppImage must not
+      # carry its own: a bundled libwayland breaks the host's EGL/Vulkan
+      # stack on distros newer than the runner (as the Tauri AppImage's did).
+      - name: Verify packages
+        working-directory: target/release
+        run: |
+          set -euo pipefail
+          deb=$(ls granit-app_*_amd64.deb)
+          appimage=$(ls granit-app_*_x86_64.AppImage)
+          for file in "$deb" "$appimage"; do
+            test -s "$file.sig" || { echo "::error::$file has no updater signature"; exit 1; }
+          done
+          ls -l granit-app_*
+          dpkg-deb -I "$deb"
+          "./$appimage" --appimage-extract > /dev/null
+          echo "Libraries in the AppImage:"
+          find squashfs-root -name '*.so*' | sort
+          if find squashfs-root -name 'libwayland-*' | grep -q .; then
+            echo "::error title=AppImage bundles libwayland::The AppImage carries its own libwayland, which breaks Wayland on newer hosts."
+            exit 1
+          fi
+          test -d squashfs-root/usr/lib/granit-app/models/all-MiniLM-L6-v2-onnx
+          du -sh "$deb" "$appimage"
+
+      - name: Upload packages
+        uses: actions/upload-artifact@v4
         with:
-          tagName: v__VERSION__
-          releaseName: 'Granit v__VERSION__'
-          releaseBody: ${{ needs.changelog.outputs.body }}
-          releaseDraft: true
-          prerelease: false
-          args: ${{ matrix.args }}
+          name: linux
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            target/release/granit-app_*_amd64.deb
+            target/release/granit-app_*_amd64.deb.sig
+            target/release/granit-app_*_x86_64.AppImage
+            target/release/granit-app_*_x86_64.AppImage.sig
+
+  # The Windows installer: cargo-packager's NSIS installer of the GPUI app,
+  # per user and unsigned (as the Tauri one was), with its updater
+  # signature. A release build of GPUI compiles its HLSL shaders with the
+  # Windows SDK's fxc.exe, which the runner image has.
+  build-windows:
+    needs: [check, draft]
+    runs-on: windows-latest
+    # The slowest build, and the first one starts with a cold cache; a hung
+    # build must still not run to the 6 h default.
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+
+      - name: Install cargo-packager
+        run: cargo install --locked cargo-packager@0.11.8
+
+      - name: Build
+        run: cargo build --release -p granit-app
+
+      # cargo-packager downloads NSIS itself.
+      - name: Package and sign
+        env:
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: cargo packager --release -p granit-app --formats nsis
+
+      - name: Verify installer
+        working-directory: target/release
+        run: |
+          set -euo pipefail
+          file=$(ls granit-app_*_x64-setup.exe)
+          test -s "$file.sig" || { echo "::error::$file has no updater signature"; exit 1; }
+          ls -l granit-app_*
+          du -sh granit-app.exe "$file"
+
+      # Install silently on the runner, as a user would (no admin), and
+      # check the layout the app relies on: the executable with the
+      # embedding model beside it (`host::bundled_model_dir`). PowerShell,
+      # because Git Bash would rewrite the `/S` switch into a path.
+      - name: Install and check the layout
+        shell: pwsh
+        working-directory: target/release
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Get-ChildItem granit-app_*_x64-setup.exe).FullName
+          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The installer exited with $($process.ExitCode)" }
+          $dir = Join-Path $env:LOCALAPPDATA 'Granit'
+          Get-ChildItem -Recurse $dir | ForEach-Object { $_.FullName }
+          foreach ($path in 'granit-app.exe', 'uninstall.exe', 'models\all-MiniLM-L6-v2-onnx\tokenizer.json') {
+            if (-not (Test-Path (Join-Path $dir $path))) { throw "Not installed: $dir\$path" }
+          }
+          reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Granit'
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          if-no-files-found: error
+          retention-days: 3
+          path: |
+            target/release/granit-app_*_x64-setup.exe
+            target/release/granit-app_*_x64-setup.exe.sig
 
   # The macOS app is the GPUI one (granit-app), packaged by cargo-packager
   # from `[package.metadata.packager]` in granit-app/Cargo.toml: it builds
@@ -176,13 +307,11 @@ jobs:
   # Tauri updater of installed apps expects. The job then notarizes the dmg
   # itself, with a time limit.
   build-macos:
-    needs: check
+    needs: [check, draft]
     runs-on: macos-latest
     # macOS minutes bill at 10x on private repos, so a hung build must not
     # run to the 6 h default.
     timeout-minutes: 60
-    outputs:
-      version: ${{ steps.version.outputs.version }}
     env:
       TARGET: aarch64-apple-darwin
 
@@ -199,13 +328,6 @@ jobs:
 
       - name: Install cargo-packager
         run: cargo install --locked cargo-packager@0.11.8
-
-      - name: Read version
-        id: version
-        run: |
-          VERSION=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(.name == "granit-app") | .version')
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
       # The deployment target matches `minimum-system-version` of the
       # packager config.
@@ -291,46 +413,90 @@ jobs:
             target/${{ env.TARGET }}/release/Granit.app.tar.gz
             target/${{ env.TARGET }}/release/Granit.app.tar.gz.sig
 
-  # Attach the macOS packages to the draft release that the Tauri build
-  # created, and add macOS to its updater manifest (latest.json), which
-  # tauri-action wrote for the platforms it built. The archive keeps the
+  # Attach every platform's files to the draft release and write the
+  # updater manifest (latest.json, the Tauri v2 updater format) from their
+  # signatures. The GPUI app reads the `<os>-<arch>` keys; installed Tauri
+  # apps look up `<os>-<arch>-<how it was installed>` first, so those point
+  # them at the GPUI app too: the AppImage replaces itself, the .deb
+  # upgrades the `granit` package, the NSIS installer installs into the
+  # Tauri app's folder. Tauri apps installed from the .rpm (no longer built)
+  # or the .msi fall back to the bare keys. The macOS archive keeps the
   # asset name earlier releases used.
-  release-macos:
-    needs: [build, build-macos]
+  release:
+    needs: [changelog, draft, build-macos, build-linux, build-windows]
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
     env:
       GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
-      TAG: v${{ needs.build-macos.outputs.version }}
-      ARCHIVE: Granit_aarch64.app.tar.gz
+      VERSION: ${{ needs.draft.outputs.version }}
+      TAG: v${{ needs.draft.outputs.version }}
 
     steps:
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
-          name: macos
+          path: dist
+          merge-multiple: true
 
-      - name: Upload to the release
-        run: |
-          mv Granit.app.tar.gz "$ARCHIVE"
-          mv Granit.app.tar.gz.sig "$ARCHIVE.sig"
-          gh release upload "$TAG" Granit_*_aarch64.dmg "$ARCHIVE" "$ARCHIVE.sig" --clobber
-
-      - name: Add macOS to the updater manifest
+      - name: Write the updater manifest
+        working-directory: dist
+        env:
+          NOTES: ${{ needs.changelog.outputs.body }}
         run: |
           set -euo pipefail
-          gh release download "$TAG" --pattern latest.json
-          jq --arg signature "$(cat "$ARCHIVE.sig")" \
-            --arg url "https://github.com/$GH_REPO/releases/download/$TAG/$ARCHIVE" \
-            '.platforms["darwin-aarch64"] = {signature: $signature, url: $url}
-             | .platforms["darwin-aarch64-app"] = .platforms["darwin-aarch64"]' \
-            latest.json > latest.new.json
-          mv latest.new.json latest.json
-          jq '.platforms | keys' latest.json
-          gh release upload "$TAG" latest.json --clobber
+          mv Granit.app.tar.gz Granit_aarch64.app.tar.gz
+          mv Granit.app.tar.gz.sig Granit_aarch64.app.tar.gz.sig
+          jq -n \
+            --arg version "$VERSION" \
+            --arg notes "$NOTES" \
+            --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg base "https://github.com/$GH_REPO/releases/download/$TAG" \
+            --arg app Granit_aarch64.app.tar.gz \
+            --arg appimage "granit-app_${VERSION}_x86_64.AppImage" \
+            --arg deb "granit-app_${VERSION}_amd64.deb" \
+            --arg nsis "granit-app_${VERSION}_x64-setup.exe" \
+            --rawfile app_sig Granit_aarch64.app.tar.gz.sig \
+            --rawfile appimage_sig "granit-app_${VERSION}_x86_64.AppImage.sig" \
+            --rawfile deb_sig "granit-app_${VERSION}_amd64.deb.sig" \
+            --rawfile nsis_sig "granit-app_${VERSION}_x64-setup.exe.sig" \
+            'def platform($asset; $sig): {signature: ($sig | rtrimstr("\n")), url: "\($base)/\($asset)"};
+             {
+               version: $version,
+               notes: $notes,
+               pub_date: $pub_date,
+               platforms: {
+                 "darwin-aarch64": platform($app; $app_sig),
+                 "darwin-aarch64-app": platform($app; $app_sig),
+                 "linux-x86_64": platform($appimage; $appimage_sig),
+                 "linux-x86_64-appimage": platform($appimage; $appimage_sig),
+                 "linux-x86_64-deb": platform($deb; $deb_sig),
+                 "windows-x86_64": platform($nsis; $nsis_sig),
+                 "windows-x86_64-nsis": platform($nsis; $nsis_sig)
+               }
+             }' > latest.json
+          jq '.platforms | map_values(.url)' latest.json
+
+      # `--clobber` only matters when this job is re-run: the draft job
+      # emptied a reused draft. The draft check keeps a release published
+      # since then from being changed.
+      - name: Upload to the release
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          if [[ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" != true ]]; then
+            echo "::error title=Release already published::$TAG is no longer a draft; its files are left as they are."
+            exit 1
+          fi
+          gh release upload "$TAG" --clobber \
+            "Granit_${VERSION}_aarch64.dmg" Granit_aarch64.app.tar.gz Granit_aarch64.app.tar.gz.sig \
+            "granit-app_${VERSION}_amd64.deb" "granit-app_${VERSION}_amd64.deb.sig" \
+            "granit-app_${VERSION}_x86_64.AppImage" "granit-app_${VERSION}_x86_64.AppImage.sig" \
+            "granit-app_${VERSION}_x64-setup.exe" "granit-app_${VERSION}_x64-setup.exe.sig" \
+            latest.json
+          gh release view "$TAG" --json assets --jq '.assets[].name'
 
   # Un-draft the release; the body was already set from the changelog job.
   # The updater endpoint (releases/latest/download/latest.json) only
@@ -339,7 +505,7 @@ jobs:
   # with the draft left to inspect: nothing is published, and the docs and
   # the Homebrew cask, which need this job, are skipped with it.
   publish:
-    needs: [build, release-macos]
+    needs: release
     if: ${{ !(startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
