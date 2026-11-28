@@ -231,73 +231,10 @@ jobs:
   # Windows SDK's fxc.exe, which the runner image has.
   build-windows:
     needs: [check, draft]
-    runs-on: windows-latest
-    # The slowest build, and the first one starts with a cold cache; a hung
-    # build must still not run to the 6 h default.
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-
-      - name: Install cargo-packager
-        run: cargo install --locked cargo-packager@0.11.8
-
-      - name: Build
-        run: cargo build --release -p granit-app
-
-      # cargo-packager downloads NSIS itself.
-      - name: Package and sign
-        env:
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo packager --release -p granit-app --formats nsis
-
-      - name: Verify installer
-        working-directory: target/release
-        run: |
-          set -euo pipefail
-          file=$(ls granit-app_*_x64-setup.exe)
-          test -s "$file.sig" || { echo "::error::$file has no updater signature"; exit 1; }
-          ls -l granit-app_*
-          du -sh granit-app.exe "$file"
-
-      # Install silently on the runner, as a user would (no admin), and
-      # check the layout the app relies on: the executable with the
-      # embedding model beside it (`host::bundled_model_dir`). PowerShell,
-      # because Git Bash would rewrite the `/S` switch into a path.
-      - name: Install and check the layout
-        shell: pwsh
-        working-directory: target/release
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = (Get-ChildItem granit-app_*_x64-setup.exe).FullName
-          $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "The installer exited with $($process.ExitCode)" }
-          $dir = Join-Path $env:LOCALAPPDATA 'Granit'
-          Get-ChildItem -Recurse $dir | ForEach-Object { $_.FullName }
-          foreach ($path in 'granit-app.exe', 'uninstall.exe', 'models\all-MiniLM-L6-v2-onnx\tokenizer.json') {
-            if (-not (Test-Path (Join-Path $dir $path))) { throw "Not installed: $dir\$path" }
-          }
-          reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Granit'
-
-      - name: Upload installer
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          if-no-files-found: error
-          retention-days: 3
-          path: |
-            target/release/granit-app_*_x64-setup.exe
-            target/release/granit-app_*_x64-setup.exe.sig
+    uses: ./.github/workflows/windows-build.yml
+    secrets:
+      sign_private_key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      sign_private_key_password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   # The macOS app is the GPUI one (granit-app), packaged by cargo-packager
   # from `[package.metadata.packager]` in granit-app/Cargo.toml: it builds

@@ -12,7 +12,15 @@ on:
     branches: [main]
     paths-ignore:
       - '.bears/**'
+  # Started by hand it can also build the Windows installer of the branch
+  # (the `windows` artifact of the run), to try on a Windows machine before
+  # a release: gh workflow run ci.yml --ref <branch> -f windows_installer=true
   workflow_dispatch:
+    inputs:
+      windows_installer:
+        description: Also build the Windows installer
+        type: boolean
+        default: false
   workflow_call:
 
 jobs:
@@ -121,3 +129,12 @@ jobs:
 
       - name: Run tests
         run: cargo test -p granit-api -p granit-server
+
+  # Only when started by hand with "windows_installer" ticked; a release
+  # calls the same workflow itself.
+  windows-installer:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_installer == true }}
+    uses: ./.github/workflows/windows-build.yml
+    secrets:
+      sign_private_key: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      sign_private_key_password: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
