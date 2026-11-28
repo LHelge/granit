@@ -40,20 +40,20 @@ Then look for, in this order of importance:
   folders; filename and anchor uniqueness across the whole cave; stale in-memory indexes
   (slug map, backlinks, anchors, templates, the vector index) after a create, rename or
   delete; a mutex held across an `.await` or taken twice; a cave switch or agent reset
-  mid-stream; frontend signals that go stale after a backend-side mutation; unhandled
+  mid-stream; a view that does not refresh after a `CaveEvent` or `ConfigEvent`; unhandled
   errors, `unwrap` on user data. Trace the code; do not trust names.
 - **The rules of `CLAUDE.md`** (where this list and `CLAUDE.md` differ, `CLAUDE.md` wins).
   Among the ones most often missed: logic or derived data in
-  the frontend that belongs in a backend command; a `#[tauri::command]` not registered in
-  `generate_handler!` or called without an `ipc.rs` wrapper; `anyhow` instead of the
-  module's `thiserror` enum; `active_cave` serialised into cave YAML; a scan that does not
-  skip hidden directories and `.granit/`; frontmatter overriding the title; raw HTML not
-  sanitised; a `class` prop on `Icon`; hand-rolled styling where a DaisyUI class exists; a
+  `granit-app` that belongs in `granit-core`; a cave or config write that bypasses
+  `cave_ops` / `config_ops`; `anyhow` instead of the module's `thiserror` enum;
+  `active_cave` serialised into cave YAML; a scan that does not skip hidden directories
+  and `.granit/`; frontmatter overriding the title; raw HTML not sanitised; a key binding
+  with `secondary-` instead of per-OS constants, or a new action without a doc comment; a
   speculative abstraction or a deferred feature built early.
 - **Backup server**, when touched: a migration without its reversible down file, an edit
   to a merged migration, `.sqlx/` that does not match the queries, a non-additive API
   change between `granit-api` and its clients.
-- **Tests.** Backend behaviour is tested in `cargo test -p granit` next to the code it
+- **Tests.** Core behaviour is tested in `cargo test -p granit-core` next to the code it
   covers, including the failure cases (missing note, duplicate name, path outside the
   cave). Tests that assert nothing, or that cannot fail, count as missing.
 - **Documentation.** A change to features, configuration or behaviour updates `CLAUDE.md`
@@ -66,9 +66,8 @@ Then look for, in this order of importance:
   secrets or API keys, TODO comments.
 
 Do not report style that `cargo fmt` and clippy accept, or preferences where the code
-follows the existing pattern. The repository owner knows the frontend least: for Leptos,
-Tailwind and DaisyUI code be thorough, and say plainly what the user will see when a
-finding there is real.
+follows the existing pattern. The repository owner knows the UI least: for GPUI and GPUI Kit
+code be thorough, and say plainly what the user will see when a finding there is real.
 
 ## An epic review
 

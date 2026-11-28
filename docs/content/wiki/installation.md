@@ -90,7 +90,7 @@ Running the app on Linux needs a Vulkan driver, as above. Then, from a clone of 
 cargo run --release -p granit-app
 ```
 
-The binary lands in `target/release/`. To open a particular folder as a cave, pass its path; a cave opened this way is not remembered as the last-open one:
+The binary lands in `target/release/granit`. To open a particular folder as a cave, pass its path; a cave opened this way is not remembered as the last-open one:
 
 ```sh
 cargo run --release -p granit-app -- ~/notes

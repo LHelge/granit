@@ -75,7 +75,7 @@ impl Server {
     }
 }
 
-/// A release key pair: the public key as `tauri.conf.json` holds it, and a
+/// A release key pair: the public key as `granit.key.pub` holds it, and a
 /// signer producing the `.sig` files' content.
 struct Keys(minisign::KeyPair);
 
@@ -371,17 +371,14 @@ fn prereleases_compare_as_semver() {
 }
 
 #[test]
-fn the_release_key_is_the_tauri_apps() {
+fn the_release_key_is_the_published_one() {
     // The key must decode, and must stay the one existing installs trust.
     let decoded = decode_base64_text(PUBLIC_KEY).unwrap();
     PublicKey::decode(&decoded).unwrap();
-    let conf = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../src-tauri/tauri.conf.json"),
-    )
-    .unwrap();
-    let conf: serde_json::Value = serde_json::from_str(&conf).unwrap();
-    assert_eq!(conf["plugins"]["updater"]["pubkey"], PUBLIC_KEY);
-    assert_eq!(conf["plugins"]["updater"]["endpoints"][0], MANIFEST_URL);
+    let published =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../granit.key.pub"))
+            .unwrap();
+    assert_eq!(published.trim(), PUBLIC_KEY);
 }
 
 #[test]

@@ -16,8 +16,7 @@ use std::time::Duration;
 
 use crate::events::AgentDocKind;
 
-/// Quiet period after the last edit before the debounced save runs (the
-/// web frontend's holdoff).
+/// Quiet period after the last edit before the debounced save runs.
 pub const AUTOSAVE_DELAY: Duration = Duration::from_secs(2);
 
 /// What the user should see about the open note's save state.

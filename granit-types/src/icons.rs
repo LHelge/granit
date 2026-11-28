@@ -8,7 +8,7 @@ pub struct NoteIconEntry {
     pub label: &'static str,
     /// Extra search terms (space-separated, lowercase) for fuzzy matching.
     pub tags: &'static str,
-    /// SVG icon data for rendering via `leptos_icons`.
+    /// SVG icon data (the app builds `note-icons/<id>.svg` from it).
     pub icon: &'static IconData,
 }
 

@@ -1,11 +1,11 @@
-//! The backup and restore flows, shared by both hosts.
+//! The backup and restore flows a host runs.
 //!
 //! A host takes an [`OperationTicket`] from [`CoreState::backup_guard`]
 //! (backups and restores never overlap: a backup snapshotting a
 //! half-restored cave, or a restore swapping directories mid-pack, would
 //! corrupt either result), then runs [`backup_now`] or [`restore_backup`]
 //! on a tokio runtime with a progress callback, and reports the outcome its
-//! own way (Tauri events, GPUI entity updates). Opening a restored cave is
+//! own way (GPUI entity updates in the app). Opening a restored cave is
 //! the host's open-cave path, so [`restore_backup`] returns the cave to open
 //! instead of opening it.
 //!

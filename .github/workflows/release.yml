@@ -353,7 +353,7 @@ jobs:
 
   # Attach every platform's files to the draft release and write the
   # updater manifest (latest.json, the Tauri v2 updater format) from their
-  # signatures. The GPUI app reads the `<os>-<arch>` keys; installed Tauri
+  # signatures. The app reads the `<os>-<arch>` keys; installed Tauri
   # apps look up `<os>-<arch>-<how it was installed>` first, so those point
   # them at the GPUI app too: the AppImage replaces itself, the .deb
   # upgrades the `granit` package, the NSIS installer installs into the

@@ -1,9 +1,8 @@
 //! Wire types for the Granit backup backend REST API.
 //!
-//! Shared between the desktop app (`granit`) and the backup server
-//! (`granit-server`). This crate must stay wasm-compatible: the frontend
-//! (`granit-ui`) links it to render backup listings, so dependencies are
-//! limited to serde-adjacent crates.
+//! Shared between the desktop app (through `granit-core`) and the backup
+//! server (`granit-server`), so dependencies are limited to serde-adjacent
+//! crates.
 //!
 //! All endpoints live under `/api/v1` and authenticate with
 //! `Authorization: Bearer grnt_<token>`. Errors are returned as

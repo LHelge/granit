@@ -22,18 +22,12 @@ impl BackupConfig {
     }
 }
 
-/// Coarse progress stage of a running backup, sent with `backup:progress`.
+/// Coarse progress stage of a running backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackupStage {
     Packing,
     Encrypting,
     Uploading,
-}
-
-/// Payload of the `backup:progress` event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct BackupProgress {
-    pub stage: BackupStage,
 }
 
 /// Where a restore unpacks the snapshot, chosen by the user.
@@ -48,18 +42,12 @@ pub enum RestoreTarget {
     CurrentCave,
 }
 
-/// Coarse progress stage of a running restore, sent with `restore:progress`.
+/// Coarse progress stage of a running restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RestoreStage {
     Downloading,
     Decrypting,
     Unpacking,
-}
-
-/// Payload of the `restore:progress` event.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct RestoreProgress {
-    pub stage: RestoreStage,
 }
 
 #[cfg(test)]
@@ -82,16 +70,6 @@ mod tests {
     }
 
     #[test]
-    fn progress_round_trips() {
-        let progress = BackupProgress {
-            stage: BackupStage::Encrypting,
-        };
-        let json = serde_json::to_string(&progress).unwrap();
-        let back: BackupProgress = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, progress);
-    }
-
-    #[test]
     fn restore_target_round_trips() {
         let new_dir = RestoreTarget::NewDirectory {
             path: "/tmp/restored".into(),
@@ -109,15 +87,5 @@ mod tests {
             serde_json::from_str::<RestoreTarget>(&json).unwrap(),
             RestoreTarget::CurrentCave
         );
-    }
-
-    #[test]
-    fn restore_progress_round_trips() {
-        let progress = RestoreProgress {
-            stage: RestoreStage::Downloading,
-        };
-        let json = serde_json::to_string(&progress).unwrap();
-        let back: RestoreProgress = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, progress);
     }
 }

@@ -1,8 +1,9 @@
-//! Self-update of the packaged app, replacing `tauri-plugin-updater`.
+//! Self-update of the packaged app, which replaced the Tauri app's
+//! `tauri-plugin-updater`.
 //!
 //! The app reads the manifest the Tauri updater reads, `latest.json` of the
 //! latest GitHub release ([`MANIFEST_URL`]), so old Tauri installs and the
-//! GPUI app update from the same release:
+//! app update from the same release:
 //!
 //! ```json
 //! { "version": "1.2.3", "notes": "…", "pub_date": "…",
@@ -11,7 +12,7 @@
 //!
 //! Unknown fields and platform keys are ignored. Only a strictly newer
 //! version installs ([`Updater::check`]). The download is verified with the
-//! release key ([`PUBLIC_KEY`], the minisign key of `tauri.conf.json`): the
+//! release key ([`PUBLIC_KEY`], the minisign key in `granit.key.pub`): the
 //! signature is base64 of a minisign signature box made over the file, as
 //! cargo-packager and Tauri write it. Then the install is replaced
 //! ([`Install`]):
@@ -46,13 +47,16 @@ use serde::{Deserialize, Serialize};
 
 pub use install::{launch_installer, replace_app_image, replace_bundle, stage_installer};
 
-/// The manifest of the latest release, as the Tauri app's
-/// `plugins.updater.endpoints` names it.
+/// The manifest of the latest release, the endpoint installed Tauri apps
+/// also check (their `plugins.updater.endpoints`), so it must not move.
 pub const MANIFEST_URL: &str =
     "https://github.com/LHelge/granit/releases/latest/download/latest.json";
 
-/// The release signing key: base64 of the minisign public key file, as
-/// `plugins.updater.pubkey` in `src-tauri/tauri.conf.json` has it.
+/// The release signing key: base64 of the minisign public key file
+/// `granit.key.pub` at the repository root. It is the key the Tauri app's
+/// updater was configured with (`plugins.updater.pubkey`), so installed
+/// Tauri apps and this app trust the same signatures; the release workflow
+/// signs with its private half (the `TAURI_SIGNING_PRIVATE_KEY` secrets).
 pub const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc0M0FBREE5Qzc0NkFCODgKUldTSXEwYkhxYTA2ZFBoYnZNMDhNRUFCeXAwaUtOK0tGa2pManQvZWdMZkhwR2lCdzlRZGpCZG4K";
 
 /// The release notes shown when an update came without any.

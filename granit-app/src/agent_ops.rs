@@ -1,10 +1,9 @@
 //! Agent settings and prompts of the UI, on top of the core.
 //!
-//! The counterpart of the Tauri commands in `src-tauri/src/commands/config.rs`
-//! (`select_provider`, `select_model`, `select_mode`, `list_models`) and
-//! `commands/cave.rs` (`list_tasks`, `render_task`): each selection changes
-//! the cave's config, saves it to `.granit/config.yml` and resets the agent,
-//! so the next message builds a new one (with empty history).
+//! Selecting the provider, model and mode, listing models, and the `/task`
+//! prompts: each selection changes the cave's config, saves it to
+//! `.granit/config.yml` and resets the agent, so the next message builds a
+//! new one (with empty history).
 
 use gpui::App;
 use granit_types::{AgentDocInfo, AgentMode, AppConfig, ProviderConfig};

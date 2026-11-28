@@ -1,7 +1,7 @@
 //! Catppuccin Latte (light) and Frappé (dark), following the OS appearance.
 //!
-//! The palette is taken from the matching `@plugin "daisyui/theme"` blocks in
-//! the web frontend's `styles.css`, mapped onto GPUI Kit's theme keys:
+//! The palette was taken from the matching `@plugin "daisyui/theme"` blocks of
+//! the former Tauri app's stylesheet, mapped onto GPUI Kit's theme keys:
 //! `base-100` is the window background, `base-200` the sidebar and secondary
 //! surfaces, `base-300` the accent (hover) surface, `neutral` the borders and
 //! `neutral-content` the muted text. Code-block token colors follow the

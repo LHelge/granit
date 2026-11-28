@@ -37,14 +37,14 @@ call returns.
    - **One task = one commit = one release-note line.** Release notes are generated from
      commit messages, so a task is a user-visible change (or a clearly named internal one),
      and its title reads like the changelog entry it will become.
-   - **Layer order** for a feature: `granit-types` → backend module (`cave/`, `agent/`,
-     `backup/`, `markdown/`) → `#[tauri::command]` in `generate_handler!` → `src/app/ipc.rs`
-     wrapper → Leptos component. Split along that order only where a layer is substantial
+   - **Layer order** for a feature: `granit-types` → `granit-core` module (`cave/`,
+     `agent/`, `backup/`, `markdown/`) → `granit-app` operation (`cave_ops`, `config_ops`,
+     `backup_ops`) → GPUI view. Split along that order only where a layer is substantial
      on its own; a small feature is one task through all layers.
    - **Tests and docs belong to the task** that changes the behaviour: its `CLAUDE.md` and
      `docs/content/wiki/` updates are acceptance criteria, not a separate task.
-   - **Tasks that touch the same shared seam** (the IPC surface, `Cargo.toml`/`Cargo.lock`,
-     `package.json`, the JS bundles, migrations) are serialized with dependencies, since
+   - **Tasks that touch the same shared seam** (`granit-types`, the app's `cave_ops` /
+     `config_ops` / `events`, `Cargo.toml`/`Cargo.lock`, migrations) are serialized with dependencies, since
      only one can run at a time.
    - **Tag** each task by area: `backend`, `frontend`, `agent`, `editor`, `docs`, `ci`,
      `theme`. Tag work only the user can do (accounts, secrets, manual testing on a device)

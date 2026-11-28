@@ -53,9 +53,9 @@ pub struct RenderedDocument {
 /// Metadata for a document (note or template) in the cave.
 ///
 /// Intentionally kept separate from [`Document`] (full content). `list_notes`
-/// returns many `DocumentMeta` at once for the sidebar/tree — sending full body
-/// content for every document would be expensive in both I/O and IPC payload
-/// size, and grows linearly with cave size. Frontmatter is parsed (just the
+/// returns many `DocumentMeta` at once for the sidebar/tree — reading full body
+/// content for every document would be expensive in I/O and memory, and
+/// grows linearly with cave size. Frontmatter is parsed (just the
 /// small header block) to populate fields like `icon`; the body is discarded.
 ///
 /// Use [`Document`] when the editor needs the body, or [`RenderedDocument`]
