@@ -15,9 +15,11 @@ use granit_core::cave::DocumentMeta;
 use super::{tree_model::ItemKind, ClickKind, Entry, Explorer};
 use crate::assets::note_icon_path;
 use crate::cave_ops::parent_of;
+use crate::ui;
 
 const INDENT: f32 = 14.;
-const ICON_WIDTH: f32 = 14.;
+/// The width the chevron takes, kept free on note rows.
+const CHEVRON_WIDTH: f32 = 12.;
 
 /// The payload of a row being dragged: its entry, or every note of the
 /// multi-selection it belongs to.
@@ -37,7 +39,7 @@ impl Render for DragPreview {
             .px_2()
             .py_1()
             .rounded_md()
-            .text_sm()
+            .text_size(ui::TEXT_UI)
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
             .border_1()
@@ -115,7 +117,7 @@ fn render_row(
             .text_color(theme.muted_foreground)
             .into_any_element()
     } else {
-        div().w(px(ICON_WIDTH)).flex_none().into_any_element()
+        div().w(px(CHEVRON_WIDTH)).flex_none().into_any_element()
     };
 
     let decoration = note_decoration(meta.as_ref());
@@ -125,11 +127,13 @@ fn render_row(
         } else {
             IconName::Folder
         };
-        Icon::new(name).small().text_color(theme.muted_foreground)
+        Icon::new(name)
+            .with_size(ui::ICON)
+            .text_color(theme.muted_foreground)
     } else {
         Icon::default()
             .path(decoration.icon)
-            .small()
+            .with_size(ui::ICON)
             .text_color(theme.primary)
     };
     let star = (!is_folder && decoration.favorite)
@@ -150,6 +154,10 @@ fn render_row(
     };
 
     let row = ListItem::new(ix)
+        .h(ui::ROW_HEIGHT)
+        .py_0()
+        .rounded(ui::RADIUS_ROW)
+        .text_size(ui::TEXT_UI)
         .pl(px(6. + INDENT * entry.depth() as f32))
         // The notes of a multi-selection besides the open one (which the
         // tree highlights as its selected row).

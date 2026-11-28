@@ -29,6 +29,7 @@ use super::{error_line, PanelEvent};
 use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::events::{CaveEvent, CaveEvents};
+use crate::ui;
 
 /// The height of a day cell.
 const CELL_HEIGHT: gpui::Pixels = px(22.);
@@ -202,7 +203,7 @@ impl CalendarPanel {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_xs()
+                .text_size(ui::TEXT_META)
         };
         let heading = h_flex()
             .text_color(theme.muted_foreground)

@@ -49,6 +49,7 @@ mod runtime;
 mod settings;
 mod shortcuts;
 mod theme;
+mod ui;
 mod updates;
 mod workspace;
 

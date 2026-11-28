@@ -7,18 +7,18 @@
 //! once shown again).
 
 use gpui::{
-    div, prelude::FluentBuilder as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    Window,
+    div, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
+use super::{empty_message, error_line, PanelEvent};
 use crate::assets::note_icon_path;
 use crate::cave_ops;
 use crate::events::CaveEvents;
+use crate::ui;
 
 pub struct FavoritesPanel {
     favorites: Vec<DocumentMeta>,
@@ -116,16 +116,14 @@ impl FavoritesPanel {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(theme.muted_foreground)
-                            .child("Favorites"),
+                        h_flex()
+                            .h(ui::ROW_HEIGHT)
+                            .child(ui::section_label("Favorites", cx)),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(ui::TEXT_META)
                             .text_color(theme.muted_foreground.opacity(0.7))
                             .child("Quick access to starred notes"),
                     ),
@@ -135,7 +133,7 @@ impl FavoritesPanel {
                     .flex_none()
                     .px_1p5()
                     .rounded_md()
-                    .text_xs()
+                    .text_size(ui::TEXT_META)
                     .bg(theme.warning.opacity(0.15))
                     .text_color(theme.warning)
                     .child(self.favorites.len().to_string()),
@@ -152,18 +150,7 @@ impl FavoritesPanel {
         let slug = meta.slug.clone();
         let active = self.active.as_deref() == Some(slug.as_str());
         let open_slug = slug.clone();
-        h_flex()
-            .id(("favorite", ix))
-            .h(ROW_HEIGHT)
-            .px_2()
-            .gap_1()
-            .rounded_md()
-            .text_sm()
-            .cursor_pointer()
-            .when(active, |row| {
-                row.bg(theme.accent).text_color(theme.accent_foreground)
-            })
-            .when(!active, |row| row.hover(|row| row.bg(theme.muted)))
+        ui::list_row(("favorite", ix), active, cx)
             .child(
                 Icon::default()
                     .path(note_icon_path(meta.icon.as_deref()))

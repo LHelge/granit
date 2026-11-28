@@ -21,6 +21,7 @@ use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
+use crate::ui;
 
 /// One row of the tags list.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +75,11 @@ impl ListDelegate for TagRows {
     ) -> Option<ListItem> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let item = ListItem::new(ix.row).h(ROW_HEIGHT).px_2().py_0().text_sm();
+        let item = ListItem::new(ix.row)
+            .h(ROW_HEIGHT)
+            .px_2()
+            .py_0()
+            .text_size(ui::TEXT_UI);
         Some(match self.rows.get(ix.row)? {
             TagRow::Tag {
                 name,
@@ -101,7 +106,12 @@ impl ListDelegate for TagRows {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(name.clone()),
                     )
-                    .child(div().text_xs().text_color(muted).child(count.to_string())),
+                    .child(
+                        div()
+                            .text_size(ui::TEXT_META)
+                            .text_color(muted)
+                            .child(count.to_string()),
+                    ),
             ),
             TagRow::Note { slug, icon } => item.child(
                 h_flex()

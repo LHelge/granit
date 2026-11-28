@@ -25,12 +25,11 @@ use gpui::{
     Modifiers, ParentElement, Render, SharedString, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     tree::{tree, TreeEntry, TreeEvent, TreeState},
-    ActiveTheme, Icon, Sizable,
+    ActiveTheme, Icon,
 };
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
@@ -38,6 +37,7 @@ use log::warn;
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
 use crate::events::{CaveEvent, CaveEvents};
+use crate::ui;
 use tree_model::{
     ancestor_folders, build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs,
     ItemKind, TreeNode,
@@ -759,46 +759,29 @@ impl Explorer {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         h_flex()
             .flex_none()
-            .px_3()
-            .py_1()
-            .gap_1()
+            .h(ui::ROW_HEIGHT)
+            .pl_3()
+            .pr_2()
+            .child(ui::section_label("Notes", cx))
             .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_sm()
-                    .text_color(theme.muted_foreground)
-                    .child("Notes"),
-            )
-            .child(
-                Button::new("new-note")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::FilePlus)
-                    .tooltip("New note")
+                ui::icon_button("new-note", AppIcon::FilePlus, "New note")
                     .on_click(cx.listener(|this, _, window, cx| this.new_note(None, window, cx))),
             )
             .child({
                 let this = cx.entity().downgrade();
-                Button::new("new-note-from-template")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::NotepadTextDashed)
-                    .tooltip("New note from template")
-                    .dropdown_menu(move |menu, _, cx| {
-                        Self::template_items(this.clone(), None, menu, cx)
-                    })
+                ui::icon_button(
+                    "new-note-from-template",
+                    AppIcon::NotepadTextDashed,
+                    "New note from template",
+                )
+                .dropdown_menu(move |menu, _, cx| {
+                    Self::template_items(this.clone(), None, menu, cx)
+                })
             })
             .child(
-                Button::new("new-folder")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::FolderPlus)
-                    .tooltip("New folder")
+                ui::icon_button("new-folder", AppIcon::FolderPlus, "New folder")
                     .on_click(cx.listener(|this, _, window, cx| this.new_folder(None, window, cx))),
             )
     }
@@ -823,7 +806,7 @@ impl Render for Explorer {
         let body = if self.notes.is_empty() && self.tree.read(cx).entry(0).is_none() {
             div()
                 .p_3()
-                .text_sm()
+                .text_size(ui::TEXT_UI)
                 .text_color(muted)
                 .child("No notes yet")
                 .into_any_element()
@@ -859,7 +842,7 @@ impl Render for Explorer {
                     .flex_none()
                     .px_3()
                     .py_2()
-                    .text_sm()
+                    .text_size(ui::TEXT_UI)
                     .text_color(danger)
                     .child(error)
             }))

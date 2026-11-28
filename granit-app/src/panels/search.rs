@@ -26,6 +26,7 @@ use super::{empty_message, PanelEvent, ROW_HEIGHT};
 use crate::events::CaveEvents;
 use crate::host::Host;
 use crate::note_view::Reveal;
+use crate::ui;
 
 /// How long typing must pause before the query runs.
 pub const SEARCH_DELAY: Duration = Duration::from_millis(150);
@@ -146,7 +147,11 @@ impl ListDelegate for SearchRows {
     ) -> Option<ListItem> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let item = ListItem::new(ix.row).h(ROW_HEIGHT).px_2().py_0().text_sm();
+        let item = ListItem::new(ix.row)
+            .h(ROW_HEIGHT)
+            .px_2()
+            .py_0()
+            .text_size(ui::TEXT_UI);
         Some(match self.rows.get(ix.row)? {
             SearchRow::Note { slug, matches, .. } => item.child(
                 h_flex()
@@ -160,12 +165,17 @@ impl ListDelegate for SearchRows {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(slug.clone()),
                     )
-                    .child(div().text_xs().text_color(muted).child(matches.to_string())),
+                    .child(
+                        div()
+                            .text_size(ui::TEXT_META)
+                            .text_color(muted)
+                            .child(matches.to_string()),
+                    ),
             ),
             SearchRow::Line { text, .. } => item.child(
                 div()
                     .pl_5()
-                    .text_xs()
+                    .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .truncate()
                     .child(text.clone()),

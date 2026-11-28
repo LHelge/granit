@@ -26,13 +26,16 @@ pub mod todos;
 #[cfg(test)]
 mod tests;
 
-use gpui::{div, px, App, IntoElement, ParentElement as _, Pixels, SharedString, Styled as _};
+use gpui::{div, App, IntoElement, ParentElement as _, SharedString, Styled as _};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use granit_types::TodoItem;
 
 use crate::assets::AppIcon;
 use crate::events::AgentDocKind;
 use crate::note_view::Reveal;
+use crate::ui;
+/// The height of every list row: GPUI Kit's list needs rows of one height.
+pub(crate) use crate::ui::ROW_HEIGHT;
 
 pub use agent_files::AgentFilesPanel;
 pub use calendar::CalendarPanel;
@@ -114,14 +117,11 @@ impl SidebarTab {
     }
 }
 
-/// The height of every list row: GPUI Kit's list needs rows of one height.
-pub(crate) const ROW_HEIGHT: Pixels = px(26.);
-
 /// What an empty list shows instead of rows.
 pub(crate) fn empty_message(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
         .p_3()
-        .text_sm()
+        .text_size(ui::TEXT_UI)
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
@@ -133,7 +133,7 @@ pub(crate) fn error_line(error: Option<SharedString>, cx: &App) -> Option<impl I
             .flex_none()
             .px_3()
             .py_2()
-            .text_sm()
+            .text_size(ui::TEXT_UI)
             .text_color(cx.theme().danger)
             .child(error)
     })

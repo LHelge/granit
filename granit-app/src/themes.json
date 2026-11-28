@@ -25,6 +25,8 @@
         "popover.foreground": "#4c4f69",
 
         "link": "#8839ef",
+        "list.active.background": "#8839ef29",
+        "list.hover.background": "#dce0e8",
         "info.background": "#1e66f5",
         "info.foreground": "#eff1f5",
         "success.background": "#40a02b",
@@ -105,6 +107,8 @@
         "popover.foreground": "#c6d0f5",
 
         "link": "#ca9ee6",
+        "list.active.background": "#ca9ee629",
+        "list.hover.background": "#232634",
         "info.background": "#8caaee",
         "info.foreground": "#232634",
         "success.background": "#a6d189",
@@ -185,6 +189,8 @@
         "popover.foreground": "#cad3f5",
 
         "link": "#c6a0f6",
+        "list.active.background": "#c6a0f629",
+        "list.hover.background": "#181926",
         "info.background": "#8aadf4",
         "info.foreground": "#181926",
         "success.background": "#a6da95",
@@ -265,6 +271,8 @@
         "popover.foreground": "#cdd6f4",
 
         "link": "#cba6f7",
+        "list.active.background": "#cba6f729",
+        "list.hover.background": "#11111b",
         "info.background": "#89b4fa",
         "info.foreground": "#11111b",
         "success.background": "#a6e3a1",
