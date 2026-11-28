@@ -3,7 +3,7 @@ members = ["granit-core", "granit-app", "granit-types", "granit-api", "backend"]
 resolver = "2"
 
 [workspace.package]
-version = "0.11.0"
+version = "0.11.1"
 license = "MIT OR Apache-2.0"
 
 # Release binaries ship without their symbol table: about 21 MB less for the
