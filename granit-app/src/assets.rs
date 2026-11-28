@@ -50,10 +50,12 @@ pub enum AppIcon {
     MessageSquareWarning,
     TriangleAlert,
     OctagonAlert,
+    ArrowUp,
+    Square,
 }
 
 impl AppIcon {
-    const ALL: [AppIcon; 27] = [
+    const ALL: [AppIcon; 29] = [
         AppIcon::FilePlus,
         AppIcon::FolderPlus,
         AppIcon::PanelRight,
@@ -81,6 +83,8 @@ impl AppIcon {
         AppIcon::MessageSquareWarning,
         AppIcon::TriangleAlert,
         AppIcon::OctagonAlert,
+        AppIcon::ArrowUp,
+        AppIcon::Square,
     ];
 
     fn name(self) -> &'static str {
@@ -112,6 +116,8 @@ impl AppIcon {
             AppIcon::MessageSquareWarning => "message-square-warning",
             AppIcon::TriangleAlert => "triangle-alert",
             AppIcon::OctagonAlert => "octagon-alert",
+            AppIcon::ArrowUp => "arrow-up",
+            AppIcon::Square => "square",
         }
     }
 
@@ -144,6 +150,8 @@ impl AppIcon {
             AppIcon::MessageSquareWarning => icondata_lu::LuMessageSquareWarning,
             AppIcon::TriangleAlert => icondata_lu::LuTriangleAlert,
             AppIcon::OctagonAlert => icondata_lu::LuOctagonAlert,
+            AppIcon::ArrowUp => icondata_lu::LuArrowUp,
+            AppIcon::Square => icondata_lu::LuSquare,
         }
     }
 }

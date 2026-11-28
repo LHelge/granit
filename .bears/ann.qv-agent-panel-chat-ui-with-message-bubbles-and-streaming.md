@@ -1,10 +1,10 @@
 ---
 id: ann.qv
 title: Agent panel chat UI with message bubbles and streaming
-status: in_progress
+status: done
 priority: P1
 created: "2026-03-27T21:34:06.144233731Z"
-updated: "2026-03-28T23:01:49.576516624Z"
+updated: "2026-11-28T22:19:51.573619596Z"
 tags:
   - frontend
 depends_on:

@@ -55,6 +55,7 @@ use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::resize::PanelResize;
 use crate::runtime;
+use crate::ui;
 use links::{classify, LinkTarget, LinkTargets};
 use tasks::{matching_tasks, parse_task_invocation};
 use transcript::{Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
@@ -76,6 +77,15 @@ pub enum ChatEvent {
 /// The narrowest and widest the panel gets, whatever the config says.
 const MIN_WIDTH: f32 = 240.;
 const MAX_WIDTH: f32 = 640.;
+/// The height of the panel's header, as the sidebar's and the note's.
+const HEADER_HEIGHT: gpui::Pixels = px(44.);
+/// What the empty chat shows, and a few things to ask.
+const EMPTY_HINT: &str = "Ask about your notes";
+const EXAMPLE_PROMPTS: [&str; 3] = [
+    "What did I write about last week?",
+    "Summarize the open note",
+    "Which todos are still open?",
+];
 
 /// The note open in the main area, offered as an attachment.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +93,14 @@ struct ActiveNote {
     slug: String,
     /// Its frontmatter icon id.
     icon: Option<String>,
+}
+
+/// A message sent to the agent and the reply text that has arrived so far.
+struct Exchange {
+    message: String,
+    reply: String,
+    /// The agent generation the message was sent to.
+    generation: u64,
 }
 
 pub struct ChatPanel {
@@ -106,6 +124,12 @@ pub struct ChatPanel {
     models_for: Option<ProviderConfig>,
     /// The running reply; dropping it cancels the stream.
     stream: Option<Task<()>>,
+    /// The exchange of the running reply, so a reply the user stops can
+    /// still be recorded with what arrived of it.
+    running: Option<Exchange>,
+    /// The exchange last recorded in the agent's history, for tests.
+    #[cfg(test)]
+    recorded: Option<(String, String)>,
     /// The note open in the main area.
     active_note: Option<ActiveNote>,
     /// Notes attached to every message sent, as they were when attached.
@@ -137,7 +161,7 @@ impl ChatPanel {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
                 .submit_on_enter(true)
-                .placeholder("Message… (/ for tasks)")
+                .placeholder("Ask about your notes, or / for a task")
         });
         let subscriptions =
             vec![
@@ -178,6 +202,9 @@ impl ChatPanel {
             resize: PanelResize::new("chat-panel-edge", HandleEdge::Leading, MIN_WIDTH, MAX_WIDTH),
             #[cfg(test)]
             last_prompt: None,
+            running: None,
+            #[cfg(test)]
+            recorded: None,
             #[cfg(test)]
             drawn_font: None,
             #[cfg(test)]
@@ -228,12 +255,50 @@ impl ChatPanel {
         if self.stream.take().is_none() {
             return;
         }
+        self.running = None;
         #[cfg(test)]
         {
             self.stopped_in = Some(Host::cave_path(cx));
         }
         let pushed = self.transcript.finish_reply();
         self.push_view(pushed, cx);
+    }
+
+    /// The stop button: end the running reply and keep what arrived of it,
+    /// in the chat and in the agent's history, so the conversation can go
+    /// on from there.
+    pub fn stop_by_user(&mut self, cx: &mut Context<Self>) {
+        let running = self.running.take();
+        self.stop_reply(cx);
+        if let Some(exchange) = running {
+            self.record(&exchange.message, &exchange.reply, exchange.generation, cx);
+        }
+        // Whatever the tools did before the stop, the views catch up.
+        CaveEvents::emit(CaveEvent::NotesChanged, cx);
+        cx.notify();
+    }
+
+    /// Record an exchange in the agent's history, unless the agent was
+    /// reset since the message was sent or no reply text arrived.
+    fn record(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
+        let core = Host::core(cx);
+        if core.agent_generation() != generation || reply.is_empty() {
+            return;
+        }
+        #[cfg(test)]
+        {
+            self.recorded = Some((message.to_string(), reply.to_string()));
+        }
+        let mut agent = core.lock_agent();
+        if let Some(agent) = agent.as_mut() {
+            agent.record_exchange(message, reply);
+        }
+    }
+
+    /// The exchange last recorded in the agent's history, for tests.
+    #[cfg(test)]
+    pub fn recorded(&self) -> Option<&(String, String)> {
+        self.recorded.as_ref()
     }
 
     /// The font family and size the panel was last drawn with.
@@ -461,6 +526,11 @@ impl ChatPanel {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        self.running = Some(Exchange {
+            message: message.clone(),
+            reply: String::new(),
+            generation,
+        });
         let task = cx.spawn(async move |this, cx| {
             let mut stream = match runtime::spawn_abortable(open).await {
                 Ok(Ok(stream)) => stream,
@@ -524,6 +594,9 @@ impl ChatPanel {
     }
 
     fn on_reply_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if let Some(running) = &mut self.running {
+            running.reply.push_str(text);
+        }
         let pushed = self.transcript.push_reply(text);
         self.push_view(pushed, cx);
     }
@@ -536,17 +609,10 @@ impl ChatPanel {
     /// The reply is complete.
     fn finish(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
         self.stream = None;
+        self.running = None;
         let pushed = self.transcript.finish_reply();
         self.push_view(pushed, cx);
-        let core = Host::core(cx);
-        {
-            let mut agent = core.lock_agent();
-            if core.agent_generation() == generation && !reply.is_empty() {
-                if let Some(agent) = agent.as_mut() {
-                    agent.record_exchange(message, reply);
-                }
-            }
-        }
+        self.record(message, reply, generation, cx);
         // Whatever the tools did, the views catch up once more at the end.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
         cx.notify();
@@ -556,6 +622,7 @@ impl ChatPanel {
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
         warn!("The agent reply failed: {message}");
         self.stream = None;
+        self.running = None;
         self.show_error(message, cx);
     }
 
@@ -718,35 +785,45 @@ impl ChatPanel {
         let extensions = MarkdownExtensions::default()
             .parser_revision(1)
             .raw_html(false)
+            // A user message is a bubble at the right, 85 % of the
+            // transcript wide whatever its length: the Kit gives a surface
+            // the full width (it cannot hug its text), which is capped here
+            // and pushed right by the auto margin.
             .block_surface(USER_SURFACE, |_, cx| {
                 let theme = cx.theme();
                 div()
-                    .ml_6()
+                    .ml_auto()
+                    .max_w(gpui::relative(0.85))
                     .px_3()
                     .py_2()
-                    .rounded_lg()
-                    .bg(theme.secondary)
-                    .text_color(theme.secondary_foreground)
+                    .rounded(px(12.))
+                    .rounded_br(px(4.))
+                    .bg(theme.border)
+                    .text_color(theme.foreground)
             })
+            // A tool call is one muted line; a long argument is cut off.
             .block_surface(TOOL_SURFACE, |_, cx| {
                 let theme = cx.theme();
                 h_flex()
-                    .gap_1p5()
-                    .text_xs()
+                    .gap_2()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(ui::TEXT_META)
                     .text_color(theme.muted_foreground)
-                    .child(Icon::new(AppIcon::Wrench).xsmall())
+                    .child(Icon::new(AppIcon::Wrench).with_size(px(14.)))
             })
+            // An error keeps its full text.
             .block_surface(ERROR_SURFACE, |_, cx| {
                 let theme = cx.theme();
                 h_flex()
+                    .items_start()
                     .gap_2()
                     .px_3()
                     .py_2()
-                    .rounded_lg()
-                    .border_1()
-                    .border_color(theme.danger)
+                    .rounded(ui::RADIUS_CARD)
+                    .bg(theme.danger.opacity(0.12))
                     .text_color(theme.danger)
-                    .child(Icon::new(AppIcon::CircleAlert).small())
+                    .child(Icon::new(AppIcon::CircleAlert).with_size(ui::ICON))
             });
         #[cfg(test)]
         let extensions = {
@@ -762,14 +839,21 @@ impl ChatPanel {
     fn render_conversation(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let theme = cx.theme();
         if self.transcript.is_empty() {
-            return div()
+            return v_flex()
                 .flex_1()
                 .min_h_0()
+                .items_center()
+                .justify_center()
+                .gap_1()
                 .p_4()
                 .text_center()
-                .italic()
                 .text_color(theme.muted_foreground)
-                .child("Ask me anything about your notes…")
+                .child(div().mb_1().text_color(theme.foreground).child(EMPTY_HINT))
+                .children(
+                    EXAMPLE_PROMPTS
+                        .iter()
+                        .map(|prompt| div().text_size(ui::TEXT_META).child(*prompt)),
+                )
                 .into_any_element();
         }
         let links = self.links.clone();
@@ -791,13 +875,49 @@ impl ChatPanel {
         div()
             .flex_1()
             .min_h_0()
-            .px_3()
-            .py_2()
+            .px(px(14.))
+            .py_3()
             .child(view.size_full())
             .into_any_element()
     }
 
+    /// The panel's title, the Ask/Agent mode and "New conversation".
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let mode = Host::core(cx).lock_config().agent.mode;
+        let segment = |id: &'static str, item: AgentMode, cx: &mut Context<Self>| {
+            ui::segment(id, item.label(), item == mode, cx)
+                .debug_selector(move || id.to_string())
+                .on_click(cx.listener(move |this, _, _, cx| this.select_mode(item, cx)))
+        };
+        h_flex()
+            .flex_none()
+            .h(HEADER_HEIGHT)
+            .pl(px(14.))
+            .pr_2()
+            .gap_2()
+            .font_family(cx.theme().font_family.clone())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_size(px(14.))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Agent"),
+            )
+            .child(
+                ui::segmented(cx)
+                    .child(segment("chat-mode-ask", AgentMode::Ask, cx))
+                    .child(segment("chat-mode-agent", AgentMode::Agent, cx)),
+            )
+            .child(
+                ui::icon_button("chat-new", AppIcon::SquarePen, "New conversation")
+                    .on_click(cx.listener(|this, _, _, cx| this.new_conversation(cx))),
+            )
+    }
+
+    /// The provider dropdown of the composer's footer.
+    fn render_provider_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let core = Host::core(cx);
         let (providers, selected) = {
             let config = core.lock_config();
@@ -814,46 +934,28 @@ impl ChatPanel {
             .cloned()
             .unwrap_or_else(|| "No provider".into());
         let this = cx.entity().downgrade();
-        h_flex()
-            .flex_none()
-            .px_2()
-            .py_1()
-            .gap_1()
-            .child(
-                Button::new("chat-provider")
-                    .ghost()
-                    .xsmall()
-                    .label(label)
-                    .dropdown_caret(true)
-                    .disabled(providers.is_empty())
-                    .dropdown_menu(move |menu, _, _| {
-                        providers
-                            .iter()
-                            .enumerate()
-                            .fold(menu, |menu, (index, name)| {
-                                let this = this.clone();
-                                menu.item(
-                                    PopupMenuItem::new(name.clone())
-                                        .checked(index == selected)
-                                        .on_click(move |_, _, cx| {
-                                            this.update(cx, |this, cx| {
-                                                this.select_provider(index, cx)
-                                            })
-                                            .ok();
-                                        }),
-                                )
-                            })
-                    }),
-            )
-            .child(div().flex_1())
-            .child(
-                Button::new("chat-new")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::SquarePen)
-                    .tooltip("New conversation")
-                    .on_click(cx.listener(|this, _, _, cx| this.new_conversation(cx))),
-            )
+        Button::new("chat-provider")
+            .ghost()
+            .xsmall()
+            .label(label)
+            .dropdown_caret(true)
+            .disabled(providers.is_empty())
+            .dropdown_menu(move |menu, _, _| {
+                providers
+                    .iter()
+                    .enumerate()
+                    .fold(menu, |menu, (index, name)| {
+                        let this = this.clone();
+                        menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(index == selected)
+                                .on_click(move |_, _, cx| {
+                                    this.update(cx, |this, cx| this.select_provider(index, cx))
+                                        .ok();
+                                }),
+                        )
+                    })
+            })
     }
 
     fn render_task_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
@@ -871,41 +973,39 @@ impl ChatPanel {
                 .p_1()
                 .max_h(px(200.))
                 .overflow_y_scroll()
-                .rounded_md()
+                .rounded(ui::RADIUS_CONTROL)
                 .border_1()
                 .border_color(theme.border)
                 .bg(theme.popover)
-                .text_sm()
+                .text_color(theme.popover_foreground)
+                .font_family(theme.font_family.clone())
                 .children(tasks.into_iter().enumerate().map(|(ix, task)| {
                     let name = task.name.clone();
-                    h_flex()
-                        .id(SharedString::from(format!("chat-task-{ix}")))
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded_sm()
-                        .cursor_pointer()
-                        .when(ix == highlight, |row| row.bg(theme.accent))
-                        .hover(|row| row.bg(theme.accent))
-                        .child(
+                    ui::list_row(
+                        SharedString::from(format!("chat-task-{ix}")),
+                        ix == highlight,
+                        cx,
+                    )
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(theme.mono_font_family.clone())
+                            .child(SharedString::from(format!("/{}", task.name))),
+                    )
+                    .when(!task.description.is_empty(), |row| {
+                        row.child(
                             div()
-                                .flex_none()
-                                .font_family(theme.mono_font_family.clone())
-                                .child(SharedString::from(format!("/{}", task.name))),
+                                .min_w_0()
+                                .truncate()
+                                .text_size(ui::TEXT_META)
+                                .text_color(theme.muted_foreground)
+                                .child(SharedString::from(task.description.clone())),
                         )
-                        .when(!task.description.is_empty(), |row| {
-                            row.child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(theme.muted_foreground)
-                                    .child(SharedString::from(task.description.clone())),
-                            )
-                        })
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.complete_task(&name, window, cx);
-                        }))
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.complete_task(&name, window, cx);
+                    }))
                 })),
         )
     }
@@ -928,22 +1028,19 @@ impl ChatPanel {
                 .id(id)
                 .max_w_full()
                 .min_w_0()
+                .h(px(22.))
                 .gap_1()
-                .pl_1p5()
-                .rounded_md()
-                .border_1()
-                .text_xs()
+                .pl_2()
+                .pr(px(2.))
+                .rounded(ui::RADIUS_ROW)
+                .text_size(ui::TEXT_META)
         };
         let attached = self.attached.iter().enumerate().map(|(ix, note)| {
             let slug = note.slug.clone();
             chip(format!("chat-attached-{ix}").into())
-                .border_color(theme.primary)
-                .bg(theme.secondary)
-                .child(
-                    Icon::new(IconName::FileText)
-                        .xsmall()
-                        .text_color(theme.primary),
-                )
+                .bg(ui::accent_tint(theme))
+                .text_color(theme.primary)
+                .child(Icon::new(IconName::FileText).xsmall())
                 .child(
                     div()
                         .min_w_0()
@@ -976,13 +1073,14 @@ impl ChatPanel {
         });
         let offered = offered.map(|active| {
             chip("chat-offered".into())
-                .border_color(theme.border)
+                .border_1()
+                .border_dashed()
+                .border_color(theme.muted_foreground.opacity(0.5))
                 .text_color(theme.muted_foreground)
                 .child(
                     Icon::default()
                         .path(note_icon_path(active.icon.as_deref()))
-                        .xsmall()
-                        .text_color(theme.primary),
+                        .xsmall(),
                 )
                 .child(
                     div()
@@ -1005,8 +1103,8 @@ impl ChatPanel {
             h_flex()
                 .flex_wrap()
                 .gap_1p5()
-                .px_2()
-                .pt_2()
+                .pb_1p5()
+                .font_family(theme.font_family.clone())
                 .children(attached)
                 .children(offered),
         )
@@ -1014,10 +1112,7 @@ impl ChatPanel {
 
     fn render_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let core = Host::core(cx);
-        let (selected_model, mode) = {
-            let config = core.lock_config();
-            (config.agent.selected_model.clone(), config.agent.mode)
-        };
+        let selected_model = core.lock_config().agent.selected_model.clone();
         let model_label: SharedString = if self.models_loading {
             "Loading models…".into()
         } else if self.models.is_empty() {
@@ -1064,43 +1159,38 @@ impl ChatPanel {
                         })
                 }
             });
-        let mode_button = Button::new("chat-mode")
-            .ghost()
-            .xsmall()
-            .label(mode.label())
-            .dropdown_caret(true)
-            .dropdown_menu(move |menu, _, _| {
-                [AgentMode::Agent, AgentMode::Ask]
-                    .into_iter()
-                    .fold(menu, |menu, item| {
-                        let this = this.clone();
-                        menu.item(
-                            PopupMenuItem::new(item.label())
-                                .checked(item == mode)
-                                .on_click(move |_, _, cx| {
-                                    this.update(cx, |this, cx| this.select_mode(item, cx)).ok();
-                                }),
-                        )
-                    })
-            });
-        let send = Button::new("chat-send")
-            .ghost()
-            .xsmall()
-            .icon(AppIcon::Send)
-            .tooltip("Send message")
-            .loading(self.is_streaming())
-            .disabled(!self.can_send(cx))
-            .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)));
+        // One accent button: it sends, and stops the reply while one runs.
+        let send = if self.is_streaming() {
+            Button::new("chat-stop")
+                .primary()
+                .icon(AppIcon::Square)
+                .size(ui::ICON_BUTTON)
+                .rounded(ui::RADIUS_CONTROL)
+                .tooltip("Stop the reply")
+                .on_click(cx.listener(|this, _, _, cx| this.stop_by_user(cx)))
+        } else {
+            Button::new("chat-send")
+                .primary()
+                .icon(AppIcon::ArrowUp)
+                .size(ui::ICON_BUTTON)
+                .rounded(ui::RADIUS_CONTROL)
+                .tooltip("Send message")
+                .disabled(!self.can_send(cx))
+                .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
+        };
+        let provider_button = self.render_provider_picker(cx);
         let attachments = self.render_attachments(cx);
         let theme = cx.theme();
+        // The composer: one card on the page surface inside the panel.
         v_flex()
             .flex_none()
             .mx_3()
             .mb_3()
-            .rounded_lg()
+            .p_2()
+            .rounded(px(12.))
             .border_1()
-            .border_color(theme.input)
-            .bg(theme.background)
+            .border_color(theme.border)
+            .bg(ui::surface_page(theme))
             .children(attachments)
             .child(
                 Textarea::new(&self.input)
@@ -1109,13 +1199,27 @@ impl ChatPanel {
             )
             .child(
                 h_flex()
-                    .px_1()
-                    .pb_1()
+                    .pt_1()
                     .gap_1()
-                    .child(model_button)
-                    .child(mode_button)
-                    .child(div().flex_1())
-                    .child(send),
+                    .font_family(theme.font_family.clone())
+                    // The pickers give way (their labels truncate) before
+                    // the send button moves.
+                    .child(
+                        h_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .gap_1()
+                            .child(div().min_w_0().child(provider_button))
+                            .child(div().min_w_0().child(model_button)),
+                    )
+                    // The selector lets tests find the button to click it.
+                    .child(
+                        div()
+                            .flex_none()
+                            .debug_selector(|| "chat-send".into())
+                            .child(send),
+                    ),
             )
     }
 }
