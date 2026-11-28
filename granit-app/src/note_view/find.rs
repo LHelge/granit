@@ -22,6 +22,7 @@ use zorite_editor::EditorState;
 
 use super::commands::Edit;
 use super::{FindInNote, FindNext, FindPrevious, NoteView, REVEAL_ATTEMPTS};
+use crate::ui;
 
 /// The open find bar.
 pub struct FindBar {
@@ -356,51 +357,49 @@ impl NoteView {
             .child(
                 div()
                     .w(gpui::px(260.))
-                    .child(Input::new(&find.input).small()),
+                    // 28 px like the buttons beside it (the Kit's small
+                    // input is 24).
+                    .child(gpui::Styled::h(
+                        Input::new(&find.input).small(),
+                        ui::ROW_HEIGHT,
+                    )),
             )
             .child(
                 div()
                     .flex_1()
-                    .text_sm()
+                    .text_size(ui::TEXT_META)
                     .text_color(theme.muted_foreground)
                     .child(summary),
             )
             .child(
-                Button::new("find-previous")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::ChevronUp)
-                    .tooltip("Previous match (Shift+Enter)")
-                    .on_click(cx.listener(|this, _, _, cx| this.step_match(-1, cx))),
+                ui::icon_button(
+                    "find-previous",
+                    IconName::ChevronUp,
+                    "Previous match (Shift+Enter)",
+                )
+                .on_click(cx.listener(|this, _, _, cx| this.step_match(-1, cx))),
             )
             .child(
-                Button::new("find-next")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::ChevronDown)
-                    .tooltip("Next match (Enter)")
+                ui::icon_button("find-next", IconName::ChevronDown, "Next match (Enter)")
                     .on_click(cx.listener(|this, _, _, cx| this.step_match(1, cx))),
             )
             .child(
-                Button::new("find-close")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::Close)
-                    .tooltip("Close (Escape)")
+                ui::icon_button("find-close", IconName::Close, "Close (Escape)")
                     .on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))),
             );
         let replace_row = h_flex()
             .gap_1()
-            .child(
-                div()
-                    .w(gpui::px(260.))
-                    .child(Input::new(&find.replace).small()),
-            )
+            .child(div().w(gpui::px(260.)).child(gpui::Styled::h(
+                Input::new(&find.replace).small(),
+                ui::ROW_HEIGHT,
+            )))
             .child(
                 Button::new("replace-one")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .label("Replace")
+                    .h(ui::ROW_HEIGHT)
+                    .rounded(ui::RADIUS_ROW)
                     .tooltip("Replace the current match (Enter)")
                     .disabled(!has_match)
                     .on_click(cx.listener(|this, _, window, cx| this.replace_current(window, cx))),
@@ -408,8 +407,10 @@ impl NoteView {
             .child(
                 Button::new("replace-all")
                     .ghost()
-                    .xsmall()
+                    .small()
                     .label("All")
+                    .h(ui::ROW_HEIGHT)
+                    .rounded(ui::RADIUS_ROW)
                     .tooltip("Replace all matches")
                     .disabled(!has_match)
                     .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
@@ -418,9 +419,11 @@ impl NoteView {
             v_flex()
                 .flex_none()
                 .gap_1()
-                .px_6()
-                .py_1()
-                .border_b_1()
+                .pl_5()
+                .pr_3()
+                .py_1p5()
+                .bg(ui::surface_panel(theme))
+                .border_y_1()
                 .border_color(theme.border)
                 // Escape in either field closes the bar before the input
                 // handles it.

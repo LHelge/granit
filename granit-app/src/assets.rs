@@ -174,6 +174,9 @@ pub fn note_icon_path(icon: Option<&str>) -> SharedString {
     format!("{NOTE_ICON_DIR}{id}.svg").into()
 }
 
+/// The asset path of the app's own icon, a PNG (draw it with `gpui::img`).
+pub const APP_LOGO: &str = "app-icons/granit.png";
+
 /// GPUI Kit's assets, with the note icons added.
 pub struct Assets;
 
@@ -184,6 +187,10 @@ impl AssetSource for Assets {
                 .strip_suffix(".svg")
                 .and_then(|id| NOTE_ICONS.iter().find(|entry| entry.id == id));
             return Ok(icon.map(|entry| Cow::Owned(svg_document(entry.icon).into_bytes())));
+        }
+        if path == APP_LOGO {
+            let png: &'static [u8] = include_bytes!("../icons/128x128@2x.png");
+            return Ok(Some(Cow::Borrowed(png)));
         }
         if path.starts_with(APP_ICON_DIR) {
             let icon = AppIcon::ALL.into_iter().find(|icon| icon.path() == path);

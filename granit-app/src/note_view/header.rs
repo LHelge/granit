@@ -57,6 +57,8 @@ const TITLE_SIZE: gpui::Pixels = px(30.);
 const TITLE_LINE: gpui::Pixels = px(36.);
 /// The side of the icon button beside the title.
 const ICON_TRIGGER: gpui::Pixels = px(40.);
+/// The side of a cell of the icon picker's grid.
+const ICON_CELL: gpui::Pixels = px(32.);
 /// The height of a tag pill.
 const TAG_HEIGHT: gpui::Pixels = px(22.);
 
@@ -832,31 +834,46 @@ impl NoteView {
             return wrap(popover);
         };
         let search = picker.input.clone();
-        let primary = theme.primary;
+        let (primary, tint, muted, foreground, hover) = (
+            theme.primary,
+            ui::accent_tint(theme),
+            theme.muted_foreground,
+            theme.foreground,
+            ui::surface_inset(theme),
+        );
         wrap(popover.content(move |_, _, _| {
+            // 32 px cells; the note's icon has the accent tint.
             let buttons = choices.iter().enumerate().map(|(ix, entry)| {
                 let selected = current.as_deref() == Some(entry.id);
                 let view = view.clone();
                 let id = entry.id;
-                Button::new(("note-icon-choice", ix))
-                    .map(|button| {
+                let label = entry.label;
+                div()
+                    .id(("note-icon-choice", ix))
+                    .size(ICON_CELL)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(ui::RADIUS_ROW)
+                    .cursor_pointer()
+                    .map(|cell| {
                         if selected {
-                            button.primary()
+                            cell.bg(tint).text_color(primary)
                         } else {
-                            button.ghost()
+                            cell.text_color(muted)
+                                .hover(move |cell| cell.bg(hover).text_color(foreground))
                         }
                     })
-                    .small()
-                    .icon(
-                        Icon::default()
-                            .path(note_icon_path(Some(id)))
-                            .when(!selected, |icon| icon.text_color(primary)),
-                    )
-                    .tooltip(entry.label)
+                    .tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
                     .on_click(move |_, _, cx| {
                         view.update(cx, |this, cx| this.choose_icon(Some(id.to_string()), cx))
                             .ok();
                     })
+                    .child(
+                        Icon::default()
+                            .path(note_icon_path(Some(id)))
+                            .with_size(ui::ICON),
+                    )
             });
             let remove = current.is_some().then(|| {
                 let view = view.clone();
@@ -869,7 +886,8 @@ impl NoteView {
                     })
             });
             v_flex()
-                .w(px(288.))
+                // Eight cells and the gaps between them.
+                .w(ICON_CELL * 8. + px(4.) * 7.)
                 .gap_2()
                 .child(Input::new(&search).small())
                 .child(

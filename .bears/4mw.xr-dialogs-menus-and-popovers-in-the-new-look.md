@@ -1,16 +1,17 @@
 ---
 id: 4mw.xr
 title: Dialogs, menus and popovers in the new look
-status: open
+status: done
 priority: P3
 created: "2026-11-28T21:23:00.594151820Z"
-updated: "2026-11-28T21:23:26.827284949Z"
+updated: "2026-11-28T22:27:19.928790919Z"
 tags:
   - frontend
   - theme
 depends_on:
   - 4mw.xz
   - 4mw.5b
+attempts: 1
 ---
 
 ## Summary
