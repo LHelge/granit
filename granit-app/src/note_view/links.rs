@@ -27,6 +27,7 @@ use super::wiki_links::{self, Candidate, CandidateKind};
 use super::{alerts, DocKind, NoteView, NoteViewEvent, Reveal};
 use crate::cave_ops;
 use crate::host::Host;
+use crate::ui;
 
 /// Most entries the popup lists.
 const COMPLETION_LIMIT: usize = 50;
@@ -407,9 +408,9 @@ impl NoteView {
                 .items_center()
                 .px_2()
                 .py_1()
-                .rounded(px(4.))
+                .rounded(ui::RADIUS_ROW)
                 .when(selected, |row| {
-                    row.bg(theme.accent).text_color(theme.accent_foreground)
+                    row.bg(ui::accent_tint(theme)).text_color(theme.primary)
                 })
                 .child(
                     div()
@@ -434,7 +435,7 @@ impl NoteView {
                                 detail.flex_none()
                             }
                         })
-                        .text_xs()
+                        .text_size(ui::TEXT_META)
                         .text_color(theme.muted_foreground)
                         .child(detail)
                 }))
@@ -455,10 +456,10 @@ impl NoteView {
             .p_1()
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
-            .text_sm()
+            .text_size(ui::TEXT_UI)
             .border_1()
             .border_color(theme.border)
-            .rounded(px(6.))
+            .rounded(ui::RADIUS_CONTROL)
             .shadow_md()
             .children(rows);
         Some(

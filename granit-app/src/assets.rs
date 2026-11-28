@@ -46,10 +46,14 @@ pub enum AppIcon {
     Zap,
     Keyboard,
     Info,
+    Lightbulb,
+    MessageSquareWarning,
+    TriangleAlert,
+    OctagonAlert,
 }
 
 impl AppIcon {
-    const ALL: [AppIcon; 23] = [
+    const ALL: [AppIcon; 27] = [
         AppIcon::FilePlus,
         AppIcon::FolderPlus,
         AppIcon::PanelRight,
@@ -73,6 +77,10 @@ impl AppIcon {
         AppIcon::Zap,
         AppIcon::Keyboard,
         AppIcon::Info,
+        AppIcon::Lightbulb,
+        AppIcon::MessageSquareWarning,
+        AppIcon::TriangleAlert,
+        AppIcon::OctagonAlert,
     ];
 
     fn name(self) -> &'static str {
@@ -100,6 +108,10 @@ impl AppIcon {
             AppIcon::Zap => "zap",
             AppIcon::Keyboard => "keyboard",
             AppIcon::Info => "info",
+            AppIcon::Lightbulb => "lightbulb",
+            AppIcon::MessageSquareWarning => "message-square-warning",
+            AppIcon::TriangleAlert => "triangle-alert",
+            AppIcon::OctagonAlert => "octagon-alert",
         }
     }
 
@@ -128,6 +140,10 @@ impl AppIcon {
             AppIcon::Zap => icondata_lu::LuZap,
             AppIcon::Keyboard => icondata_lu::LuKeyboard,
             AppIcon::Info => icondata_lu::LuInfo,
+            AppIcon::Lightbulb => icondata_lu::LuLightbulb,
+            AppIcon::MessageSquareWarning => icondata_lu::LuMessageSquareWarning,
+            AppIcon::TriangleAlert => icondata_lu::LuTriangleAlert,
+            AppIcon::OctagonAlert => icondata_lu::LuOctagonAlert,
         }
     }
 }

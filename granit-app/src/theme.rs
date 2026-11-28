@@ -8,7 +8,8 @@
 //! borders, `subtext0` the muted text, `text` the foreground and caret, and
 //! `mauve` the primary colour, ring, links and selected-row tint. Code-block
 //! token colors follow the Catppuccin syntax palette of each flavour
-//! (`highlight`).
+//! (`highlight`); Latte's use darker shades of the hues that do not reach
+//! 3:1 on its mantle, where code is drawn.
 //!
 //! **The accent** (`AppConfig::accent`, one of Catppuccin's 14, default
 //! Mauve) replaces mauve: [`with_accent`] patches the parsed theme config
@@ -493,6 +494,31 @@ mod tests {
             accent_foreground_rgb(Accent::Mauve, Flavour::Latte),
             0xeff1f5
         );
+    }
+
+    /// Code sits on the panel surface (mantle): every token colour of every
+    /// flavour must read on it. Latte's official yellow, peach, sky, pink
+    /// and green do not reach 3:1 on a light surface, so `themes.json`
+    /// holds darker shades of the same hues for Latte's tokens.
+    #[test]
+    fn code_token_colours_read_on_the_code_surface_in_every_flavour() {
+        let rgb = |hex: &str| u32::from_str_radix(&hex.trim_start_matches('#')[..6], 16).unwrap();
+        let set: serde_json::Value = serde_json::from_str(THEMES).unwrap();
+        for theme in set["themes"].as_array().unwrap() {
+            let name = theme["name"].as_str().unwrap();
+            // The key `ui::surface_panel` reads, which is where code is drawn.
+            let mantle = rgb(theme["colors"]["sidebar.background"].as_str().unwrap());
+            let syntax = theme["highlight"]["syntax"].as_object().unwrap();
+            assert!(syntax.len() >= 20, "{name} has its syntax palette");
+            for (token, style) in syntax {
+                let color = rgb(style["color"].as_str().unwrap());
+                let ratio = contrast(color, mantle);
+                assert!(
+                    ratio >= 3.,
+                    "{name}: {token} is {ratio:.2}:1 on the code surface"
+                );
+            }
+        }
     }
 
     #[test]

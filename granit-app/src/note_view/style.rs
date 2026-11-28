@@ -7,10 +7,13 @@ use gpui::{font, point, px, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedSt
 use gpui_kit::component::{
     highlighter::{HighlightTheme, SyntaxHighlighter},
     input::Rope,
-    Theme,
+    IconNamed as _, Theme,
 };
 use granit_types::FontConfig;
-use zorite_editor::SyntaxStyle;
+use zorite_editor::{AlertIcons, SyntaxStyle};
+
+use crate::assets::AppIcon;
+use crate::ui;
 
 /// Highlighted code blocks kept per highlighter; cleared when full, so a
 /// block being typed into cannot grow it without bound.
@@ -38,12 +41,28 @@ pub fn editor_font(font: &FontConfig, theme: &Theme) -> (SharedString, Pixels) {
 }
 
 /// Live-preview styling built from the active theme, so the editor follows
-/// the Catppuccin light/dark palette. Rebuilt on every theme change.
+/// the flavour and the accent. Rebuilt on every theme change.
+///
+/// zorite-editor takes colours, the alert icons and the monospace font from
+/// the host; its line height, heading sizes, block radii and paddings and
+/// the link underline are fixed in the crate. What is set here:
+///
+/// - `code_bg` is the panel surface. Inline code and fenced blocks share
+///   this one key, so they cannot have different backgrounds.
+/// - `link` is the accent. It is also the editor's own accent: checked task
+///   boxes, the selection tint, table handles and the drop bar derive from
+///   it.
+/// - Markers are the muted text at half strength, rules the border colour,
+///   and `==highlight==` a 35 % tint of the warning yellow.
+/// - Each alert type has its semantic colour (important: the accent) and
+///   its icon ([`alert_icons`]).
+/// - The editor's own menus sit on the popover surface and highlight a row
+///   with the accent tint, like the app's lists.
 pub fn markdown_style(theme: &Theme) -> SyntaxStyle {
     SyntaxStyle {
-        marker: with_alpha(theme.muted_foreground, 0.6),
+        marker: with_alpha(theme.muted_foreground, 0.5),
         code: theme.foreground,
-        code_bg: theme.accent,
+        code_bg: ui::surface_panel(theme),
         link: theme.link,
         tag: theme.info,
         quote: theme.muted_foreground,
@@ -52,7 +71,7 @@ pub fn markdown_style(theme: &Theme) -> SyntaxStyle {
         alert_important: theme.primary,
         alert_warning: theme.warning,
         alert_caution: theme.danger,
-        alert_icons: None,
+        alert_icons: Some(alert_icons()),
         rule: theme.border,
         mark_bg: with_alpha(theme.warning, 0.35),
         block_label: None,
@@ -61,11 +80,23 @@ pub fn markdown_style(theme: &Theme) -> SyntaxStyle {
         popover_bg: theme.popover,
         popover_border: theme.border,
         popover_fg: theme.popover_foreground,
-        popover_hover: theme.accent,
+        popover_hover: ui::accent_tint(theme),
         popover_divider: theme.border,
         popover_danger: theme.danger,
         mono: font(theme.mono_font_family.clone()),
         property_icon: None,
+    }
+}
+
+/// The icons the editor draws beside an alert's title, from the app's
+/// icon assets.
+fn alert_icons() -> AlertIcons {
+    AlertIcons {
+        note: AppIcon::Info.path(),
+        tip: AppIcon::Lightbulb.path(),
+        important: AppIcon::MessageSquareWarning.path(),
+        warning: AppIcon::TriangleAlert.path(),
+        caution: AppIcon::OctagonAlert.path(),
     }
 }
 
