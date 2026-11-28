@@ -375,6 +375,10 @@ jobs:
       - name: Download packages
         uses: actions/download-artifact@v4
         with:
+          # By name: the run also holds the build record that
+          # docker/build-push-action uploads (`*.dockerbuild`), which this
+          # action cannot unpack.
+          pattern: '{macos,linux,windows}'
           path: dist
           merge-multiple: true
 
