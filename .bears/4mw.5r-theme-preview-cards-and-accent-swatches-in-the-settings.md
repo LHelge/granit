@@ -1,15 +1,16 @@
 ---
 id: 4mw.5r
 title: Theme preview cards and accent swatches in the settings
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:23:26.860184347Z"
-updated: "2026-11-28T21:23:26.860184347Z"
+updated: "2026-11-28T22:22:53.232571673Z"
 tags:
   - frontend
   - theme
 depends_on:
   - 4mw.ex
+attempts: 1
 ---
 
 ## Summary

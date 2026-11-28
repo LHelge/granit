@@ -8,17 +8,17 @@ Granit uses the four [Catppuccin](https://catppuccin.com) flavours, Latte for li
 
 # Themes
 
-The **Theme** setting picks the mode:
+The **Theme** setting, a three-part switch on the settings' Appearance page, picks the mode:
 
 | Setting | Id | Theme |
 | --- | --- | --- |
-| Follow the system | `system` | Light or dark, whichever matches the operating system's appearance |
-| Light (Catppuccin Latte) | `light` | Catppuccin Latte |
+| System | `system` | Light or dark, whichever matches the operating system's appearance |
+| Light | `light` | Catppuccin Latte |
 | Dark | `dark` | The dark flavour below |
 
 The default is `system`, which also switches the theme when the operating system changes between light and dark. Picking a theme in the settings applies it at once and writes its id to the `theme` key of the current cave's config.
 
-The **Dark flavour** setting, below it, picks which flavour the dark mode shows, from lightest to darkest:
+Below it, the four flavours are shown as cards, each a small picture of the window in that flavour's colours and your accent. Latte is the light flavour and is always ringed; click one of the three dark cards to choose which flavour the dark mode shows, from lightest to darkest:
 
 | Setting | Id | Background |
 | --- | --- | --- |
@@ -36,11 +36,11 @@ dark_flavour: mocha
 Because the theme is stored per cave, different caves can use different themes.
 
 > [!NOTE]
-> Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system. The old name never chooses the flavour: a cave with `theme: catppuccin-mocha` shows Frappé until you set **Dark flavour** to Mocha.
+> Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system. The old name never chooses the flavour: a cave with `theme: catppuccin-mocha` shows Frappé until you click the Mocha card.
 
 # Accent
 
-The **Accent** setting picks the colour of links, the selected row in the sidebar and lists, the caret in text fields, primary buttons and focus rings, from Catppuccin's 14 accents: Rosewater, Flamingo, Pink, Mauve, Red, Maroon, Peach, Yellow, Green, Teal, Sky, Sapphire, Blue and Lavender. Each flavour has its own shade of every accent, so one choice covers light and dark. The default is Mauve.
+The **Accent** setting, 14 round swatches in two rows (hover one for its name; the chosen one is ringed), picks the colour of links, the selected row in the sidebar and lists, the caret in text fields, primary buttons and focus rings, from Catppuccin's 14 accents: Rosewater, Flamingo, Pink, Mauve, Red, Maroon, Peach, Yellow, Green, Teal, Sky, Sapphire, Blue and Lavender. Each flavour has its own shade of every accent, so one choice covers light and dark. The default is Mauve.
 
 It is stored per cave in the `accent` key (the lowercase name) and applies at once. A missing or unknown value reads as `mauve`.
 

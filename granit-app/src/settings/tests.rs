@@ -109,6 +109,86 @@ fn picking_a_dark_flavour_rethemes_at_once(cx: &mut TestAppContext) {
     open_settings(&app, 0, cx);
 }
 
+/// Click the element with the debug selector `selector`, then redraw.
+fn click(app: &App, selector: &'static str, cx: &mut TestAppContext) {
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    let bounds = window
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    window.simulate_click(bounds.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+    app.draw(&mut window);
+}
+
+#[gpui::test]
+fn the_mode_segments_cards_and_swatches_change_the_theme_at_once(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open_settings(&app, 0, cx);
+    let config = |cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            let core = Host::core(cx);
+            let config = core.lock_config();
+            (config.theme_choice(), config.dark_flavour, config.accent)
+        })
+    };
+    let theme =
+        |cx: &mut TestAppContext| cx.update(|cx| (cx.theme().background, cx.theme().primary));
+
+    click(&app, "theme-mode-dark", cx);
+    assert_eq!(config(cx).0, ThemeChoice::Dark);
+    assert_eq!(theme(cx).0, gpui::rgb(0x303446).into(), "Frappé's base");
+
+    // A dark card picks the dark flavour.
+    click(&app, "flavour-card-mocha", cx);
+    assert_eq!(config(cx).1, DarkFlavour::Mocha);
+    assert_eq!(theme(cx).0, gpui::rgb(0x1e1e2e).into(), "Mocha's base");
+    assert!(saved_config(&dir).contains("dark_flavour: mocha"));
+
+    // Latte is the light flavour, not a choice: a click changes nothing.
+    click(&app, "flavour-card-latte", cx);
+    assert_eq!(
+        config(cx),
+        (ThemeChoice::Dark, DarkFlavour::Mocha, Accent::Mauve)
+    );
+
+    click(&app, "accent-swatch-blue", cx);
+    assert_eq!(config(cx).2, Accent::Blue);
+    assert_eq!(theme(cx).1, gpui::rgb(0x89b4fa).into(), "Mocha's blue");
+    assert!(saved_config(&dir).contains("accent: blue"));
+
+    // The clicked swatch has the keyboard: Enter and Space pick it again.
+    for key in ["enter", "space"] {
+        update(cx, |config| config.accent = Accent::Mauve);
+        app.draw(cx);
+        cx.simulate_keystrokes(app.window, key);
+        cx.run_until_parked();
+        assert_eq!(
+            config(cx).2,
+            Accent::Blue,
+            "{key} activates the focused swatch"
+        );
+    }
+
+    click(&app, "theme-mode-light", cx);
+    assert_eq!(config(cx).0, ThemeChoice::Light);
+    assert_eq!(theme(cx).0, gpui::rgb(0xeff1f5).into(), "Latte's base");
+    assert_eq!(theme(cx).1, gpui::rgb(0x1e66f5).into(), "Latte's blue");
+}
+
+#[test]
+fn a_flavours_miniature_colours_come_from_its_own_theme() {
+    use crate::theme::{flavour_colors, Flavour};
+    let mocha = flavour_colors(Flavour::Dark(DarkFlavour::Mocha));
+    assert_eq!(mocha.base, gpui::rgb(0x1e1e2e).into());
+    assert_eq!(mocha.mantle, gpui::rgb(0x181825).into());
+    assert_eq!(mocha.line, gpui::rgb(0x313244).into());
+    assert_eq!(mocha.text, gpui::rgb(0xcdd6f4).into());
+    let latte = flavour_colors(Flavour::Latte);
+    assert_eq!(latte.base, gpui::rgb(0xeff1f5).into());
+    assert_eq!(latte.text, gpui::rgb(0x4c4f69).into());
+}
+
 #[gpui::test]
 fn picking_an_accent_rethemes_light_and_dark_at_once(cx: &mut TestAppContext) {
     let dir = fixture_cave();
@@ -716,6 +796,10 @@ fn picking_a_font_saves_it_and_follows_the_config(cx: &mut TestAppContext) {
 
     let dir = fixture_cave();
     let app = App::with_cave(dir.path(), cx);
+    // Tall enough for the font groups under the flavour cards: the page
+    // only keeps the state of the groups it draws.
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(1600.)));
     open_settings(&app, 0, cx);
     let select = probe::font("font-family-Note font").expect("the note font picker is drawn");
     let selected = |cx: &mut TestAppContext| {

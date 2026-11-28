@@ -117,8 +117,8 @@ impl ThemeChoice {
     /// What the settings call this choice.
     pub fn label(self) -> &'static str {
         match self {
-            Self::System => "Follow the system",
-            Self::Light => "Light (Catppuccin Latte)",
+            Self::System => "System",
+            Self::Light => "Light",
             Self::Dark => "Dark",
         }
     }

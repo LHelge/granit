@@ -9,18 +9,22 @@ use std::rc::Rc;
 
 use crate::config_ops;
 use crate::theme::{self, MONO_FONT, SANS_FONT};
+use crate::ui;
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Axis, Entity,
-    IntoElement, ParentElement as _, SharedString, Styled, Subscription, Window,
+    FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
+    h_flex,
     input::{Input, InputEvent, InputState, NumberInput},
     searchable_list::{SearchableListItem, SearchableVec},
     select::{Select, SelectEvent, SelectState},
     setting::{NumberFieldOptions, SettingField},
+    tooltip::Tooltip,
     v_flex, ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Theme,
 };
-use granit_types::FontConfig;
+use granit_types::{Accent, DarkFlavour, FontConfig, ThemeChoice};
 
 /// The inputs [`text_field`] created on this thread, by key, for tests.
 #[cfg(test)]
@@ -444,5 +448,263 @@ pub fn font_field(
                     .text_color(cx.theme().muted_foreground)
                     .child(FONT_PREVIEW),
             )
+    })
+}
+
+/// What a keyboard-reachable choice of a custom field does when it is
+/// clicked, or activated with Enter or Space while it has the focus.
+type Pick = Rc<dyn Fn(&mut App)>;
+
+/// The focus handles of a custom field's choices, kept across renders so
+/// Tab reaches each choice.
+struct ChoiceFocus(Vec<FocusHandle>);
+
+fn choice_focus(
+    key: impl Into<gpui::ElementId>,
+    count: usize,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<FocusHandle> {
+    window
+        .use_keyed_state(key, cx, move |_, cx| {
+            ChoiceFocus(
+                (0..count)
+                    .map(|_| cx.focus_handle().tab_stop(true))
+                    .collect(),
+            )
+        })
+        .read(cx)
+        .0
+        .clone()
+}
+
+/// Make `element` a choice: clickable, a tab stop, and activated with Enter
+/// or Space. `selector` lets tests find it.
+fn choice(
+    element: gpui::Div,
+    selector: String,
+    focus: &FocusHandle,
+    pick: Pick,
+) -> gpui::Stateful<gpui::Div> {
+    let id = SharedString::from(selector.clone());
+    let on_key = pick.clone();
+    element
+        .id(id)
+        .debug_selector(move || selector.clone())
+        .track_focus(focus)
+        .cursor_pointer()
+        .on_click(move |_, _, cx| pick(cx))
+        .on_key_down(move |event: &KeyDownEvent, _, cx| {
+            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                on_key(cx);
+                cx.stop_propagation();
+            }
+        })
+}
+
+/// The theme mode as a three-segment control: System, Light, Dark.
+pub fn theme_mode_field(
+    get: impl Fn(&App) -> ThemeChoice + 'static,
+    set: impl Fn(ThemeChoice, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    let set = Rc::new(set);
+    SettingField::render(move |_, window, cx| {
+        let chosen = get(cx);
+        let focus = choice_focus("theme-mode", ThemeChoice::ALL.len(), window, cx);
+        let ring = cx.theme().foreground;
+        ui::segmented(cx).children(
+            ThemeChoice::ALL
+                .into_iter()
+                .zip(focus)
+                .map(|(mode, focus)| {
+                    let set = set.clone();
+                    let label = mode.label();
+                    let id = format!("theme-mode-{}", mode.config_value());
+                    let segment = ui::segment(id.clone(), label, mode == chosen, cx)
+                        .debug_selector(move || id.clone())
+                        .track_focus(&focus)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(move |segment| segment.border_color(ring));
+                    let pick: Pick = Rc::new(move |cx| set(mode, cx));
+                    let on_key = pick.clone();
+                    segment.on_click(move |_, _, cx| pick(cx)).on_key_down(
+                        move |event: &KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                on_key(cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    )
+                }),
+        )
+    })
+}
+
+/// The width and height of a flavour card's miniature window.
+const CARD_SIZE: (f32, f32) = (136., 88.);
+
+/// The four flavours as cards, each a miniature window in the flavour's own
+/// colours ([`theme::flavour_colors`]) and the chosen accent. A click on a
+/// dark card makes it the dark flavour; Latte is the light flavour and not a
+/// choice. The light flavour and the chosen dark one are ringed. `get`
+/// reads the dark flavour and the accent.
+pub fn theme_cards(
+    get: impl Fn(&App) -> (DarkFlavour, Accent) + 'static,
+    set: impl Fn(DarkFlavour, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    let set = Rc::new(set);
+    SettingField::render(move |_, window, cx| {
+        let (chosen, accent) = get(cx);
+        let focus = choice_focus("theme-cards", DarkFlavour::ALL.len(), window, cx);
+        let theme = cx.theme();
+        let (ring, muted, keyboard) = (theme.primary, theme.muted_foreground, theme.foreground);
+        let mut focus = focus.into_iter();
+        let cards = theme::Flavour::ALL.into_iter().map(|flavour| {
+            let colors = theme::flavour_colors(flavour);
+            let accent = theme::accent_color(accent, flavour);
+            let (ringed, role) = match flavour {
+                theme::Flavour::Latte => (true, "Light"),
+                theme::Flavour::Dark(dark) if dark == chosen => (true, "Dark"),
+                theme::Flavour::Dark(_) => (false, ""),
+            };
+            let line = |width: f32, height: f32, color| {
+                div()
+                    .h(px(height))
+                    .w(gpui::relative(width))
+                    .rounded(px(3.))
+                    .bg(color)
+            };
+            let miniature = div()
+                .w(px(CARD_SIZE.0))
+                .h(px(CARD_SIZE.1))
+                .flex()
+                .rounded(ui::RADIUS_CARD)
+                .overflow_hidden()
+                .bg(colors.base)
+                .child(
+                    v_flex()
+                        .w(gpui::relative(0.34))
+                        .h_full()
+                        .gap(px(5.))
+                        .px(px(7.))
+                        .py(px(10.))
+                        .bg(colors.mantle)
+                        .child(line(0.7, 5., colors.line))
+                        .child(line(0.9, 5., accent))
+                        .child(line(0.6, 5., colors.line)),
+                )
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .gap(px(6.))
+                        .px(px(10.))
+                        .py(px(12.))
+                        .child(line(0.6, 8., colors.text))
+                        .child(line(0.95, 4., colors.line))
+                        .child(line(0.8, 4., colors.line))
+                        .child(line(0.4, 4., accent)),
+                );
+            // The ring is a border around the miniature, always there so a
+            // pick does not move the cards.
+            let card = v_flex()
+                .gap_1p5()
+                .child(
+                    div()
+                        .p(px(2.))
+                        .rounded(ui::RADIUS_CARD + px(4.))
+                        .border_2()
+                        .border_color(if ringed {
+                            ring
+                        } else {
+                            gpui::transparent_black()
+                        })
+                        .child(miniature),
+                )
+                .child(
+                    h_flex()
+                        .px_1()
+                        .gap_1p5()
+                        .items_baseline()
+                        .child(
+                            div()
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(flavour.label()),
+                        )
+                        .child(div().text_size(ui::TEXT_META).text_color(muted).child(role)),
+                );
+            match flavour {
+                theme::Flavour::Latte => card
+                    .debug_selector(|| "flavour-card-latte".into())
+                    .into_any_element(),
+                theme::Flavour::Dark(dark) => {
+                    let set = set.clone();
+                    let focus = focus.next().expect("one focus handle per dark flavour");
+                    choice(
+                        card.rounded(ui::RADIUS_CARD + px(4.))
+                            .focus_visible(move |card| card.bg(keyboard.opacity(0.12))),
+                        format!("flavour-card-{}", dark.config_value()),
+                        &focus,
+                        Rc::new(move |cx| set(dark, cx)),
+                    )
+                    .into_any_element()
+                }
+            }
+        });
+        h_flex()
+            .w_full()
+            .flex_wrap()
+            .gap_3()
+            .text_size(ui::TEXT_UI)
+            .children(cards)
+    })
+}
+
+/// The side of an accent swatch, and of the ring around it.
+const SWATCH: f32 = 24.;
+const SWATCH_RING: f32 = 32.;
+
+/// The 14 accents as round swatches in the colours of the flavour the
+/// window shows, the chosen one ringed, each named by its tooltip. They
+/// wrap to two rows of seven.
+pub fn accent_swatches(
+    get: impl Fn(&App) -> Accent + 'static,
+    set: impl Fn(Accent, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    let set = Rc::new(set);
+    SettingField::render(move |_, window, cx| {
+        let chosen = get(cx);
+        let flavour = theme::Flavour::current(cx);
+        let focus = choice_focus("accent-swatches", Accent::ALL.len(), window, cx);
+        let keyboard = cx.theme().foreground;
+        let swatches = Accent::ALL.into_iter().zip(focus).map(|(accent, focus)| {
+            let set = set.clone();
+            let color = theme::accent_color(accent, flavour);
+            let ring = div()
+                .size(px(SWATCH_RING))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_2()
+                .border_color(if accent == chosen {
+                    color
+                } else {
+                    gpui::transparent_black()
+                })
+                .focus_visible(move |ring| ring.border_color(keyboard))
+                .child(div().size(px(SWATCH)).rounded_full().bg(color));
+            choice(
+                ring,
+                format!("accent-swatch-{}", accent.config_value()),
+                &focus,
+                Rc::new(move |cx| set(accent, cx)),
+            )
+            .tooltip(move |window, cx| Tooltip::new(accent.label()).build(window, cx))
+        });
+        h_flex()
+            .flex_wrap()
+            .w(px(SWATCH_RING * 7.))
+            .children(swatches)
     })
 }
