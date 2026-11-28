@@ -16,7 +16,7 @@ key you omit falls back to its default, so a minimal config file is valid.
 
 # The settings
 
-The gear button at the top of the sidebar, or `Cmd/Ctrl+,`, shows the settings in the main area
+The settings button at the bottom of the icon rail, or `Cmd/Ctrl+,`, shows the settings in the main area
 in place of the open note; the same key or opening a note closes them. Pages on the left —
 **Appearance**, **Notes**, **Agent**, **Providers**, and **Backup** — group the settings, and a
 search box filters them.
@@ -129,7 +129,7 @@ than in the settings. See [[explorer]] for what the left sidebar contains.
 
 | Key | Panel | Default `visible` | Default `width` | Width range |
 | --- | --- | --- | --- | --- |
-| `sidebar` | Left explorer sidebar | `true` | `320` | 320–600 |
+| `sidebar` | Left explorer sidebar | `true` | `320` | 240–600 |
 | `agent_panel` | Right agent chat panel | `false` | `320` | 240–640 |
 
 Each block has:

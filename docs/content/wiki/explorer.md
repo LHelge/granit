@@ -4,11 +4,11 @@ category: Notes & Writing
 tags: [explorer, sidebar, navigation, search]
 ---
 
-The explorer is the sidebar on the left of the Granit window. Under its row of buttons it shows a month calendar and a row of tabs — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
+The explorer is the sidebar on the left of the Granit window. A narrow rail of icons at the window's edge switches between its panels — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and holds the chat, keyboard-shortcuts, About, and settings buttons at its bottom. Beside the rail, the sidebar shows the cave's name (click it to open another cave), buttons for today's daily note and for hiding the sidebar, a month calendar, the selected panel, and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
 
 # Showing, hiding, and resizing
 
-`Cmd/Ctrl+Shift+E`, or the hide-sidebar button at its top, hides the sidebar; a narrow rail then keeps the show-sidebar and chat buttons at the window's left edge. Drag the sidebar's right edge to resize it, between 320 and 600 pixels. Both its visibility and its width are saved per cave (see [[configuration#sidebar-panels]]).
+`Cmd/Ctrl+Shift+E`, or the hide-sidebar button at its top, hides the sidebar; the rail stays, and clicking one of its panel icons brings the sidebar back on that panel. Drag the sidebar's right edge to resize it, between 240 and 600 pixels. Both its visibility and its width are saved per cave (see [[configuration#sidebar-panels]]).
 
 # Notes
 
@@ -49,4 +49,4 @@ The **Agent files** tab manages the agent's [[skills-and-tasks|skills and tasks]
 
 # Calendar
 
-The calendar above the tabs shows a month, weeks starting on Monday. Days that have a [[daily-notes|daily note]] are bold, today is outlined, and the open note's day is filled. Click a day to open or create its note, page between months with the arrows, and click the month's name to return to the current month. The button beside it opens today's note.
+The calendar above the panel shows a month, weeks starting on Monday. Days that have a [[daily-notes|daily note]] are bold, today is outlined, and the open note's day is filled. Click a day to open or create its note, page between months with the arrows, and click the month's name to return to the current month. The button beside it opens today's note.

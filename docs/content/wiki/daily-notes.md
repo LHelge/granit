@@ -12,7 +12,7 @@ Each cave has a configurable daily-note folder, `Daily` by default. New daily no
 
 # Opening today's note
 
-The daily-note button beside the calendar's month, at the top of the sidebar, opens today's note if it already exists, or creates it if it does not. You never have to think about whether today's note exists yet — one action gets you to it either way.
+The daily-note button at the top of the sidebar, or the one beside the calendar's month, opens today's note if it already exists, or creates it if it does not. You never have to think about whether today's note exists yet — one action gets you to it either way.
 
 # Template seeding
 

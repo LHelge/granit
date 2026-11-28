@@ -16,7 +16,7 @@ When Granit opens a directory as a cave, it also manages a small `.granit/` fold
 
 On the first launch Granit asks for a folder. Any folder works — pick an existing collection of markdown notes, or create a new empty directory to start fresh. Granit scans the directory, indexes your notes, and shows them in the sidebar.
 
-Granit remembers the last cave you opened and reopens it on the next launch, so you only need to choose a cave once. To switch caves, use the open-cave button at the top of the sidebar or `Cmd/Ctrl+O`. With no cave open, the main area offers **Open cave…** and **Restore from backup…** (see [[backups#disaster-restore]]).
+Granit remembers the last cave you opened and reopens it on the next launch, so you only need to choose a cave once. To switch caves, click the cave's name at the top of the sidebar or press `Cmd/Ctrl+O`. With no cave open, the main area offers **Open cave…** and **Restore from backup…** (see [[backups#disaster-restore]]).
 
 > [!TIP]
 > Filenames are the identity of your notes in Granit, and they must be unique across the whole cave. Read [[cave-rules]] before you start organizing notes into subfolders.
@@ -45,7 +45,7 @@ Granit's window is split into the sidebar on the left, the open note in the cent
 
 ## Sidebar
 
-The top of the [[explorer|sidebar]] holds the cave name and buttons to open a cave, hide the sidebar, show the chat, list the keyboard shortcuts, show the About dialog, and open the settings. Below them sit a month calendar for [[daily-notes]] and a row of tabs:
+A rail of icons at the window's left edge switches between the [[explorer|sidebar]]'s panels; at its bottom are the buttons that show the chat, list the keyboard shortcuts, show the About dialog, and open the settings. The top of the sidebar holds the cave's name (click it to open another cave) and buttons for today's daily note and for hiding the sidebar. Below them sit a month calendar for [[daily-notes]] and the selected panel:
 
 - **Notes** — the folder and note tree, with drag-and-drop moves, inline rename, multi-select, and context-menu actions for notes and folders.
 - **Search** — full-text search across every note in the cave (`Cmd/Ctrl+Shift+F`).
@@ -67,7 +67,7 @@ The [[ai-agent]] panel (`Cmd/Ctrl+Shift+A`) hosts a streaming chat assistant tha
 
 ## Settings and shortcuts
 
-The gear button at the top of the sidebar (or `Cmd/Ctrl+,`) shows the settings in the main area, in place of the note: Appearance, Notes, Agent, Providers, and Backup. There is no Save button; a change is saved as you make it. See [[configuration]] for what each setting means.
+The settings button at the bottom of the icon rail (or `Cmd/Ctrl+,`) shows the settings in the main area, in place of the note: Appearance, Notes, Agent, Providers, and Backup. There is no Save button; a change is saved as you make it. See [[configuration]] for what each setting means.
 
 The keyboard button next to it lists every keyboard shortcut, read from the app itself, so the list is always current.
 

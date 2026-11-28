@@ -46,7 +46,6 @@ pub const ICON: Pixels = px(16.);
 /// Corner radius of rows and buttons.
 pub const RADIUS_ROW: Pixels = px(6.);
 /// Corner radius of inputs, tabs and segmented controls.
-#[allow(dead_code)] // first used by the sidebar rail
 pub const RADIUS_CONTROL: Pixels = px(8.);
 /// Corner radius of cards.
 #[allow(dead_code)] // first used by the note page

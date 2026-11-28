@@ -4,14 +4,16 @@
 //! The workspace owns the open note: it opens what the explorer and the
 //! panels ask for, tells the core (for the agent's tools), the explorer
 //! (for the selection) and the calendar, and follows renames and deletions
-//! announced as [`CaveEvent`]s. The sidebar shows the [`CalendarPanel`]
-//! above a tab bar of [`SidebarTab`]s: the explorer, [`SearchPanel`],
-//! [`TodosPanel`], [`TagsPanel`], [`FavoritesPanel`], [`TemplatesPanel`] and
-//! [`AgentFilesPanel`] ([`Workspace::show_tab`]; the search key jumps to the
+//! announced as [`CaveEvent`]s. An icon rail at the window's left edge
+//! switches the sidebar between its [`SidebarTab`]s: the explorer,
+//! [`SearchPanel`], [`TodosPanel`], [`TagsPanel`], [`FavoritesPanel`],
+//! [`TemplatesPanel`] and [`AgentFilesPanel`] ([`Workspace::show_tab`]; the
+//! sidebar shows the [`CalendarPanel`] above the selected one; the search key
+//! jumps to the
 //! search box). A note template opens in the same editor with
 //! [`Workspace::open_template`], an agent skill or task with
 //! [`Workspace::open_agent_doc`]. A new sidebar panel becomes a field here, a
-//! tab and a child in [`Workspace::render_sidebar`]; the main area is
+//! [`SidebarTab`] and an arm in [`Workspace::render_panel`]; the main area is
 //! [`NoteView`], the note editor. Panels open a note with
 //! [`Workspace::open_note`], or at a heading, line or offset with
 //! [`Workspace::open_note_at`]; a todo is toggled by
@@ -20,7 +22,7 @@
 //! ([`ChatPanel`]) sits right of the main area while it is shown
 //! ([`ToggleChat`]); its visibility is kept in the cave's config
 //! (`agent_panel.visible`). The sidebar can be hidden ([`ToggleSidebar`];
-//! a rail with the way back takes its place) and resized by its right edge
+//! the rail stays and is the way back) and resized by its right edge
 //! ([`PanelResize`]), both kept in the cave's `sidebar` config; its footer
 //! counts the cave's notes. The settings ([`SettingsView`],
 //! [`ToggleSettings`]) replace the note in the main area while they are
@@ -36,14 +38,14 @@ use std::path::PathBuf;
 use gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, Context, Entity, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathPromptOptions,
-    Render, SharedString, Styled, Subscription, Window,
+    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     resizable::HandleEdge,
-    tab::{Tab, TabBar},
-    v_flex, ActiveTheme, Disableable as _, IconName, Sizable,
+    tooltip::Tooltip,
+    v_flex, ActiveTheme, Icon, IconName, Sizable,
 };
 use granit_core::backup::RestoreRequest;
 use granit_types::{RestoreTarget, TodoItem};
@@ -67,6 +69,7 @@ use crate::panels::{
 use crate::resize::PanelResize;
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::theme;
+use crate::ui;
 
 // The first line of each action's doc comment is its description in the
 // keyboard-shortcuts dialog (`shortcuts.rs`).
@@ -86,9 +89,15 @@ gpui_kit::actions!(
     ]
 );
 
-/// The sidebar's narrowest and widest width, as in the Tauri app.
-pub const SIDEBAR_MIN_WIDTH: f32 = 320.;
+/// The narrowest and widest width of the sidebar's panel column.
+pub const SIDEBAR_MIN_WIDTH: f32 = 240.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 600.;
+/// The width of the icon rail left of the sidebar.
+pub const RAIL_WIDTH: f32 = 48.;
+/// The height of the sidebar's header (and of the other panels' headers).
+const HEADER_HEIGHT: gpui::Pixels = px(44.);
+/// The side of a rail button.
+const RAIL_BUTTON: gpui::Pixels = px(32.);
 
 /// Why the editor is locked while a restore replaces the open cave.
 pub const RESTORE_LOCK_REASON: &str =
@@ -131,7 +140,7 @@ pub struct Workspace {
     /// The sidebar's shown tab.
     sidebar_tab: SidebarTab,
     /// Whether the sidebar is shown (the cave's `sidebar.visible`). With no
-    /// cave open it always is: it holds the open-cave button.
+    /// cave open it is not drawn (see `sidebar_shown`).
     sidebar_visible: bool,
     /// The sidebar's width follows a drag of its right edge.
     sidebar_resize: PanelResize,
@@ -473,10 +482,23 @@ impl Workspace {
         self.toggle_chat(cx);
     }
 
-    /// Whether the sidebar is shown: as the cave's config says, and always
-    /// while no cave is open.
+    /// Whether the sidebar's panel column is shown beside the rail: as the
+    /// cave's config says, and never while no cave is open (the main area's
+    /// no-cave screen takes its place).
     pub fn sidebar_shown(&self) -> bool {
-        self.sidebar_visible || !matches!(self.status, CaveStatus::Open(_))
+        self.sidebar_visible && !matches!(self.status, CaveStatus::Closed)
+    }
+
+    /// A click on a panel's rail button: show that panel, and the sidebar
+    /// first if it is hidden (remembered in the cave's config).
+    pub fn pick_tab(&mut self, tab: SidebarTab, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == SidebarTab::Search {
+            return self.focus_search(window, cx);
+        }
+        if !self.sidebar_shown() {
+            self.set_sidebar_visible(true, window, cx);
+        }
+        self.show_tab(tab, cx);
     }
 
     /// How many notes the sidebar's footer counts.
@@ -972,22 +994,27 @@ impl Workspace {
         }
     }
 
+    /// The sidebar's panel column, right of the rail: the header (the cave
+    /// name, which opens another cave, the daily note and the hide button),
+    /// the selected panel and the note count.
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (background, foreground, muted, danger, border) = (
-            theme.sidebar,
+            ui::surface_panel(theme),
             theme.sidebar_foreground,
             theme.muted_foreground,
             theme.danger,
             theme.sidebar_border,
         );
         let cave_open = matches!(self.status, CaveStatus::Open(_));
-        let cave_name = match &self.status {
-            CaveStatus::Open(path) | CaveStatus::Opening(path) => path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| path.display().to_string()),
-            CaveStatus::Closed => "No cave open".to_string(),
+        let (cave_name, cave_path) = match &self.status {
+            CaveStatus::Open(path) | CaveStatus::Opening(path) => (
+                path.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string()),
+                path.display().to_string(),
+            ),
+            CaveStatus::Closed => ("No cave open".to_string(), String::new()),
         };
         // With no cave open the main area shows the error instead.
         let open_error = match self.status {
@@ -1008,7 +1035,8 @@ impl Workspace {
             .flex_col()
             .overflow_hidden()
             .bg(background)
-            .text_color(foreground);
+            .text_color(foreground)
+            .text_size(ui::TEXT_UI);
         self.sidebar_resize
             .attach(
                 panel,
@@ -1019,97 +1047,84 @@ impl Workspace {
             .child(
                 h_flex()
                     .flex_none()
-                    .px_3()
-                    .py_2()
+                    .h(HEADER_HEIGHT)
+                    .pl_2()
+                    .pr_2()
                     .gap_1()
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(cave_name),
+                        // The cave's name is the button that opens another.
+                        div().flex_1().min_w_0().flex().child(
+                            Button::new("open-cave")
+                                .ghost()
+                                .small()
+                                .max_w_full()
+                                .tooltip(cave_path)
+                                .on_click(cx.listener(|this, _, _, cx| this.pick_cave(cx)))
+                                .child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .truncate()
+                                                .text_size(px(14.))
+                                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                .child(cave_name),
+                                        )
+                                        .child(
+                                            Icon::new(IconName::ChevronDown)
+                                                .xsmall()
+                                                .text_color(muted),
+                                        ),
+                                ),
+                        ),
                     )
-                    .child(
-                        Button::new("open-cave")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::FolderOpen)
-                            .tooltip("Open cave…")
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_cave(cx))),
-                    )
-                    .child(
-                        Button::new("hide-sidebar")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::PanelLeftClose)
-                            .tooltip("Hide sidebar")
-                            .disabled(!cave_open)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx)),
-                            ),
-                    )
-                    .child(
-                        Button::new("toggle-chat")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::PanelRight)
-                            .tooltip("Toggle agent chat")
-                            .toggled(self.chat_visible)
-                            .disabled(!cave_open)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_chat(cx))),
-                    )
-                    .child(
-                        Button::new("keyboard-shortcuts")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Keyboard)
-                            .tooltip("Keyboard shortcuts")
-                            .on_click(|_, window, cx| crate::shortcuts::open(window, cx)),
-                    )
-                    .child(
-                        Button::new("about")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Info)
-                            .tooltip("About Granit")
-                            .on_click(|_, window, cx| crate::about::open(window, cx)),
-                    )
-                    .child(
-                        Button::new("toggle-settings")
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Settings)
-                            .tooltip("Settings")
-                            .toggled(self.settings.is_some())
-                            .disabled(!cave_open)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_settings(window, cx)),
-                            ),
-                    ),
+                    .when(cave_open, |header| {
+                        header
+                            .child(
+                                ui::icon_button(
+                                    "daily-note-header",
+                                    AppIcon::Calendar,
+                                    "Open today's daily note",
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.calendar
+                                            .update(cx, |calendar, cx| calendar.open_today(cx))
+                                    },
+                                )),
+                            )
+                            .child(
+                                ui::icon_button(
+                                    "hide-sidebar",
+                                    IconName::PanelLeftClose,
+                                    "Hide sidebar",
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| this.toggle_sidebar(window, cx),
+                                )),
+                            )
+                    }),
             )
             .children(open_error.map(|error| {
                 div()
                     .flex_none()
                     .px_3()
                     .pb_2()
-                    .text_sm()
                     .text_color(danger)
                     .child(error)
             }))
-            .when(cave_open, |this| {
-                this.child(self.calendar.clone())
-                    .child(self.render_tabs(cx))
-            })
+            .when(cave_open, |this| this.child(self.calendar.clone()))
             .child(div().flex_1().min_h_0().child(self.render_panel()))
-            // The note count under every tab, as in the Tauri app.
+            // The note count under every panel.
             .when(cave_open, |this| {
                 this.child(
-                    div()
+                    h_flex()
                         .flex_none()
+                        .h(px(32.))
                         .px_3()
-                        .py_1()
-                        .text_xs()
+                        .text_size(ui::TEXT_META)
                         .text_color(muted)
                         .border_t_1()
                         .border_color(border)
@@ -1119,57 +1134,74 @@ impl Workspace {
             .child(self.sidebar_resize.handle())
     }
 
-    /// The strip left of the main area while the sidebar is hidden: the way
-    /// back, and the chat toggle the hidden sidebar header held (the Tauri
-    /// app keeps both in its title bar).
-    fn render_sidebar_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The icon rail at the window's left edge, on the inset surface: the
+    /// sidebar's panels at the top (with a cave open) and the chat toggle,
+    /// the keyboard shortcuts, About and the settings at the bottom. It
+    /// stays when the sidebar is hidden, so a click on a panel is the way
+    /// back.
+    fn render_rail(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
+        let cave_open = matches!(self.status, CaveStatus::Open(_));
+        let shown = self.sidebar_shown();
+        let tabs = SidebarTab::ALL.into_iter().map(|tab| {
+            rail_button(
+                tab.rail_id(),
+                tab.icon(),
+                tab.label(),
+                shown && tab == self.sidebar_tab,
+                cx,
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.pick_tab(tab, window, cx)))
+        });
         v_flex()
+            .id("sidebar-rail")
             .flex_none()
+            .w(px(RAIL_WIDTH))
             .h_full()
-            .p_1()
+            .items_center()
             .gap_1()
-            .bg(crate::ui::surface_panel(theme))
-            .border_r_1()
-            .border_color(theme.sidebar_border)
-            .child(
-                Button::new("show-sidebar")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::PanelLeftOpen)
-                    .tooltip("Show sidebar")
-                    .on_click(cx.listener(|this, _, window, cx| this.toggle_sidebar(window, cx))),
-            )
-            .child(
-                Button::new("toggle-chat-rail")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::PanelRight)
-                    .tooltip("Toggle agent chat")
-                    .toggled(self.chat_visible)
+            .py_2()
+            .bg(ui::surface_inset(theme))
+            .when(cave_open, |rail| rail.children(tabs))
+            .child(div().flex_1())
+            .when(cave_open, |rail| {
+                rail.child(
+                    rail_button(
+                        "toggle-chat",
+                        Icon::new(AppIcon::PanelRight),
+                        "Toggle agent chat",
+                        self.chat_visible,
+                        cx,
+                    )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_chat(cx))),
+                )
+            })
+            .child(
+                rail_button(
+                    "keyboard-shortcuts",
+                    Icon::new(AppIcon::Keyboard),
+                    "Keyboard shortcuts",
+                    false,
+                    cx,
+                )
+                .on_click(|_, window, cx| crate::shortcuts::open(window, cx)),
             )
-    }
-
-    /// The tab bar that switches the sidebar's panel.
-    fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        TabBar::new("sidebar-tabs")
-            .underline()
-            .small()
-            .px_1()
-            .selected_index(self.sidebar_tab.index())
-            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                match SidebarTab::ALL.get(*ix).copied() {
-                    Some(SidebarTab::Search) => this.focus_search(window, cx),
-                    Some(tab) => this.show_tab(tab, cx),
-                    None => {}
-                }
-            }))
-            .children(
-                SidebarTab::ALL
-                    .into_iter()
-                    .map(|tab| Tab::new().icon(tab.icon()).aria_label(tab.label())),
+            .child(
+                rail_button("about", Icon::new(AppIcon::Info), "About Granit", false, cx)
+                    .on_click(|_, window, cx| crate::about::open(window, cx)),
             )
+            .when(cave_open, |rail| {
+                rail.child(
+                    rail_button(
+                        "toggle-settings",
+                        Icon::new(AppIcon::Settings),
+                        "Settings",
+                        self.settings.is_some(),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                )
+            })
     }
 
     /// The sidebar's shown panel.
@@ -1257,7 +1289,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_row()
-            .bg(crate::ui::surface_page(theme))
+            .bg(ui::surface_page(theme))
             .text_color(theme.foreground)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_cave))
@@ -1276,12 +1308,9 @@ impl Render for Workspace {
                     }
                 }),
             )
-            .map(|this| {
-                if self.sidebar_shown() {
-                    this.child(self.render_sidebar(cx).into_any_element())
-                } else {
-                    this.child(self.render_sidebar_rail(cx).into_any_element())
-                }
+            .child(self.render_rail(cx))
+            .when(self.sidebar_shown(), |this| {
+                this.child(self.render_sidebar(cx).into_any_element())
             })
             .child(self.render_main(cx))
             .when(
@@ -1294,6 +1323,40 @@ impl Render for Workspace {
 impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
+    }
+}
+
+/// A button of the icon rail: an icon with a tooltip, drawn with the accent
+/// tint while `selected`. The rail is on the inset surface, which is also
+/// the Kit's ghost-button hover colour, so this is a plain element with its
+/// own hover (the border colour) instead of a Kit button.
+fn rail_button(
+    id: &'static str,
+    icon: Icon,
+    tooltip: &'static str,
+    selected: bool,
+    cx: &App,
+) -> gpui::Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let (hover, foreground) = (theme.border, theme.foreground);
+    let button = div()
+        .id(id)
+        .debug_selector(move || format!("rail-{id}"))
+        .size(RAIL_BUTTON)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(ui::RADIUS_CONTROL)
+        .cursor_pointer()
+        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+        .child(icon.with_size(ui::ICON));
+    if selected {
+        button.bg(ui::accent_tint(theme)).text_color(theme.primary)
+    } else {
+        button
+            .text_color(theme.muted_foreground)
+            .hover(move |button| button.bg(hover).text_color(foreground))
     }
 }
 

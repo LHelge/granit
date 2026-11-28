@@ -12,7 +12,7 @@ use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::explorer::Entry;
 use crate::host::Host;
 use crate::tests::{fixture_cave, App};
-use crate::workspace::{SIDEBAR_MIN_WIDTH, TOGGLE_SIDEBAR_KEY};
+use crate::workspace::{RAIL_WIDTH, SIDEBAR_MIN_WIDTH, TOGGLE_SIDEBAR_KEY};
 
 /// The config the cave has on disk.
 fn saved_config(dir: &tempfile::TempDir) -> AppConfig {
@@ -166,15 +166,72 @@ fn a_hidden_sidebar_stops_its_panel_from_refreshing(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn without_a_cave_the_sidebar_is_always_shown(cx: &mut TestAppContext) {
+fn without_a_cave_only_the_rail_is_shown(cx: &mut TestAppContext) {
     let app = App::start(
         crate::host::HostOptions::default(),
         crate::workspace::StartupCave::None,
         cx,
     );
     app.draw(cx);
+    assert!(!shown(&app, cx), "the no-cave screen takes its place");
     press_toggle(&app, cx);
-    assert!(shown(&app, cx), "it holds the open-cave button");
+    assert!(!shown(&app, cx), "the toggle needs a cave");
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    assert!(
+        window.debug_bounds("rail-tab-notes").is_none(),
+        "the rail has no panels to offer"
+    );
+    assert!(window.debug_bounds("rail-keyboard-shortcuts").is_some());
+}
+
+/// Click the rail button `selector`.
+fn click_rail(app: &App, selector: &'static str, cx: &mut TestAppContext) {
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    let bounds = window
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} is drawn"));
+    window.simulate_click(bounds.center(), Modifiers::default());
+    window.run_until_parked();
+    app.draw(&mut window);
+}
+
+#[gpui::test]
+fn a_rail_click_shows_a_hidden_sidebar_on_that_panel_and_saves_it(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    app.draw(cx);
+    let tab = |cx: &mut TestAppContext| {
+        cx.read_entity(&app.workspace, |workspace, _| workspace.sidebar_tab())
+    };
+
+    // Shown: a click only switches the panel.
+    click_rail(&app, "rail-tab-tags", cx);
+    assert!(shown(&app, cx));
+    assert_eq!(tab(cx), crate::panels::SidebarTab::Tags);
+
+    press_toggle(&app, cx);
+    assert!(!shown(&app, cx));
+    assert!(!saved_config(&dir).sidebar.visible);
+
+    // Hidden: the rail is still there, and a click brings the sidebar back.
+    click_rail(&app, "rail-tab-todos", cx);
+    assert!(shown(&app, cx));
+    assert_eq!(tab(cx), crate::panels::SidebarTab::Todos);
+    assert!(saved_config(&dir).sidebar.visible, "and that is remembered");
+
+    // The search button also puts the keyboard in the search box.
+    press_toggle(&app, cx);
+    click_rail(&app, "rail-tab-search", cx);
+    assert!(shown(&app, cx));
+    assert_eq!(tab(cx), crate::panels::SidebarTab::Search);
+
+    // The chat toggle sits at the bottom of the rail.
+    let chat = |cx: &mut TestAppContext| {
+        cx.read_entity(&app.workspace, |workspace, _| workspace.chat_visible())
+    };
+    let before = chat(cx);
+    click_rail(&app, "rail-toggle-chat", cx);
+    assert_ne!(chat(cx), before);
 }
 
 #[gpui::test]
@@ -184,7 +241,8 @@ fn dragging_the_edge_resizes_the_sidebar_and_saves_the_width_once(cx: &mut TestA
     assert_eq!(saved_config(&dir).sidebar.width, 320);
     app.draw(cx);
     let mut window = VisualTestContext::from_window(app.window, cx);
-    let edge = px(SIDEBAR_MIN_WIDTH);
+    // The sidebar starts right of the rail, at its default width.
+    let edge = px(RAIL_WIDTH + 320.);
     let y = window.update(|window, _| window.viewport_size()).height / 2.;
     let saves = Rc::new(Cell::new(0));
     let _counting = window.update(|_, cx| {
@@ -228,7 +286,7 @@ fn dragging_the_edge_resizes_the_sidebar_and_saves_the_width_once(cx: &mut TestA
     );
 
     // A drag past the widest width stops there.
-    let edge = px(400.);
+    let edge = px(RAIL_WIDTH + 400.);
     window.simulate_mouse_move(point(edge - px(2.), y), None, Modifiers::default());
     window.simulate_mouse_down(
         point(edge - px(2.), y),
@@ -242,6 +300,26 @@ fn dragging_the_edge_resizes_the_sidebar_and_saves_the_width_once(cx: &mut TestA
     window.simulate_mouse_up(point(px(900.), y), MouseButton::Left, Modifiers::default());
     app.draw(&mut window);
     assert_eq!(saved_config(&dir).sidebar.width, 600);
+
+    // A drag past the narrowest width stops there.
+    let edge = px(RAIL_WIDTH + 600.);
+    window.simulate_mouse_move(point(edge - px(2.), y), None, Modifiers::default());
+    window.simulate_mouse_down(
+        point(edge - px(2.), y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    for x in [edge - px(20.), px(RAIL_WIDTH + 10.)] {
+        window.simulate_mouse_move(point(x, y), MouseButton::Left, Modifiers::default());
+        app.draw(&mut window);
+    }
+    window.simulate_mouse_up(
+        point(px(RAIL_WIDTH + 10.), y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    app.draw(&mut window);
+    assert_eq!(saved_config(&dir).sidebar.width, SIDEBAR_MIN_WIDTH as u16);
 }
 
 #[gpui::test]
