@@ -45,7 +45,7 @@ pub struct ConfigChange {
     pub agent: bool,
     /// What the host should do with the RAG index.
     pub rag: RagIndexAction,
-    /// The theme changed.
+    /// The theme changed: its mode (`theme`) or the dark flavour.
     pub theme: bool,
     /// A font setting (`markdown_font`, `reading_font`, `agent_font`) changed.
     pub fonts: bool,
@@ -98,7 +98,7 @@ impl CoreState {
         Ok(Some(ConfigChange {
             agent,
             rag: rag_index_action(&old.agent.rag, &new.agent.rag),
-            theme: new.theme != old.theme,
+            theme: new.theme != old.theme || new.dark_flavour != old.dark_flavour,
             fonts: new.markdown_font != old.markdown_font
                 || new.reading_font != old.reading_font
                 || new.agent_font != old.agent_font,
@@ -244,6 +244,21 @@ mod tests {
         assert_eq!(change, None);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "theme: dracula\n");
         assert_eq!(state.agent_generation(), generation);
+    }
+
+    #[test]
+    fn a_dark_flavour_change_is_a_theme_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+
+        let change = state
+            .update_config(|config| config.dark_flavour = granit_types::DarkFlavour::Mocha)
+            .unwrap()
+            .expect("a change");
+
+        assert!(change.theme);
+        assert!(!change.agent);
+        assert!(saved_yaml(&dir).contains("dark_flavour: mocha"));
     }
 
     #[test]

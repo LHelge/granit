@@ -1,10 +1,10 @@
-//! The Appearance page: theme, editor font and chat font.
+//! The Appearance page: theme, dark flavour, editor font and chat font.
 
 use gpui::SharedString;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage,
 };
-use granit_types::{AppConfig, FontConfig, ThemeChoice};
+use granit_types::{AppConfig, DarkFlavour, FontConfig, ThemeChoice};
 
 use super::fields::{font_field, number_field};
 use super::{getter, SettingsCtx};
@@ -18,27 +18,48 @@ pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
         .into_iter()
         .map(|choice| (choice.config_value().into(), choice.label().into()))
         .collect();
+    let flavours = DarkFlavour::ALL
+        .into_iter()
+        .map(|flavour| (flavour.config_value().into(), flavour.label().into()))
+        .collect();
     SettingPage::new("Appearance")
         .icon(AppIcon::Palette)
         .resettable(false)
         .group(
-            SettingGroup::new().title("Theme").item(
-                SettingItem::new(
-                    "Theme",
-                    SettingField::dropdown(
-                        themes,
-                        getter(|config| config.theme_choice().config_value().into()),
-                        ctx.setter(|config, value: SharedString| {
-                            let choice = ThemeChoice::ALL
-                                .into_iter()
-                                .find(|choice| choice.config_value() == value.as_ref())
-                                .unwrap_or_default();
-                            config.set_theme_choice(choice);
-                        }),
+            SettingGroup::new()
+                .title("Theme")
+                .item(
+                    SettingItem::new(
+                        "Theme",
+                        SettingField::dropdown(
+                            themes,
+                            getter(|config| config.theme_choice().config_value().into()),
+                            ctx.setter(|config, value: SharedString| {
+                                let choice = ThemeChoice::ALL
+                                    .into_iter()
+                                    .find(|choice| choice.config_value() == value.as_ref())
+                                    .unwrap_or_default();
+                                config.set_theme_choice(choice);
+                            }),
+                        ),
+                    )
+                    .description(
+                        "Light (Catppuccin Latte), dark, or whichever matches the system.",
                     ),
                 )
-                .description("Catppuccin Latte or Frappé, or whichever matches the system."),
-            ),
+                .item(
+                    SettingItem::new(
+                        "Dark flavour",
+                        SettingField::dropdown(
+                            flavours,
+                            getter(|config| config.dark_flavour.config_value().into()),
+                            ctx.setter(|config, value: SharedString| {
+                                config.dark_flavour = DarkFlavour::from_config(&value);
+                            }),
+                        ),
+                    )
+                    .description("The Catppuccin flavour the dark theme shows."),
+                ),
         )
         .group(font_group(
             ctx,
