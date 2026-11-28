@@ -4,7 +4,7 @@ category: Notes & Writing
 tags: [explorer, sidebar, navigation, search]
 ---
 
-The explorer is the sidebar on the left of the Granit window. A narrow rail of icons at the window's edge switches between its panels — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and holds the chat, keyboard-shortcuts, About, and settings buttons at its bottom. Beside the rail, the sidebar shows the cave's name (click it to open another cave), buttons for today's daily note and for hiding the sidebar, a month calendar, the selected panel, and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
+The explorer is the sidebar on the left of the Granit window. A narrow rail of icons at the window's edge switches between its panels — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and holds the keyboard-shortcuts, About, and settings buttons at its bottom. Beside the rail, the sidebar shows the cave's name (click it to open another cave), buttons for today's daily note and for hiding the sidebar, a month calendar, the selected panel, and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
 
 # Showing, hiding, and resizing
 
@@ -37,7 +37,7 @@ The **Tags** tab lists every tag used in the `tags` frontmatter field, with the 
 
 # Favorites {#favorites}
 
-The **Favorites** tab lists notes marked as favorite with the star in the note header (the `favorite` frontmatter field), with a count, giving you quick access to the notes you return to most.
+The **Favorites** tab lists notes marked as favorite with the star above the note (the `favorite` frontmatter field), with a count, giving you quick access to the notes you return to most.
 
 # Templates
 

@@ -45,7 +45,7 @@ Granit's window is split into the sidebar on the left, the open note in the cent
 
 ## Sidebar
 
-A rail of icons at the window's left edge switches between the [[explorer|sidebar]]'s panels; at its bottom are the buttons that show the chat, list the keyboard shortcuts, show the About dialog, and open the settings. The top of the sidebar holds the cave's name (click it to open another cave) and buttons for today's daily note and for hiding the sidebar. Below them sit a month calendar for [[daily-notes]] and the selected panel:
+A rail of icons at the window's left edge switches between the [[explorer|sidebar]]'s panels; at its bottom are the buttons that list the keyboard shortcuts, show the About dialog, and open the settings. The top of the sidebar holds the cave's name (click it to open another cave) and buttons for today's daily note and for hiding the sidebar. Below them sit a month calendar for [[daily-notes]] and the selected panel:
 
 - **Notes** — the folder and note tree, with drag-and-drop moves, inline rename, multi-select, and context-menu actions for notes and folders.
 - **Search** — full-text search across every note in the cave (`Cmd/Ctrl+Shift+F`).

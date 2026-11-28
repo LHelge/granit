@@ -1,16 +1,17 @@
 ---
 id: 4mw.5b
 title: Note as a centred page with a quieter header
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:23:00.548230891Z"
-updated: "2026-11-28T21:23:00.548230891Z"
+updated: "2026-11-28T22:09:20.660622935Z"
 tags:
   - frontend
   - editor
   - theme
 depends_on:
   - 4mw.25
+attempts: 1
 ---
 
 ## Summary

@@ -1796,6 +1796,93 @@ fn clicking_the_icon_button_opens_the_picker_and_outside_closes_it(cx: &mut Test
 }
 
 #[gpui::test]
+fn the_header_scrolls_with_the_note_in_one_centred_column(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let body: String = (0..200).map(|line| format!("Line {line}\n\n")).collect();
+    std::fs::write(dir.path().join("long.md"), body).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "long", cx);
+    app.draw(cx);
+    let view = view(&app, cx);
+    let bounds = |selector: &'static str, cx: &mut TestAppContext| {
+        VisualTestContext::from_window(app.window, cx)
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+
+    // The page column is centred in the scroll area and no wider than the
+    // text column plus its padding.
+    let viewport = cx.read_entity(&view, |view, _| view.scroll.bounds());
+    let page = bounds("note-page", cx);
+    assert!(page.size.width <= px(760.), "{page:?}");
+    assert!(
+        (page.center().x - viewport.center().x).abs() < px(1.),
+        "page {page:?}, viewport {viewport:?}"
+    );
+    let title = bounds("note-title", cx);
+    assert!(
+        title.left() >= page.left() + px(40.),
+        "{title:?} in {page:?}"
+    );
+    let find = bounds("note-find", cx);
+
+    // Scrolling moves the title away; the top bar stays.
+    cx.read_entity(&view, |view, _| {
+        view.scroll.set_offset(gpui::point(px(0.), px(-300.)))
+    });
+    app.draw(cx);
+    assert_eq!(bounds("note-title", cx).top(), title.top() - px(300.));
+    assert_eq!(bounds("note-find", cx), find);
+}
+
+#[gpui::test]
+fn the_breadcrumb_shows_a_notes_folders_and_a_badge_for_other_kinds(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::create_dir_all(dir.path().join("deep/er")).unwrap();
+    std::fs::write(dir.path().join("deep/er/nested.md"), "# Nested\n").unwrap();
+    std::fs::create_dir_all(dir.path().join(".granit/templates")).unwrap();
+    std::fs::write(dir.path().join(".granit/templates/meeting.md"), "Agenda\n").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    let view = view(&app, cx);
+    let crumbs = |cx: &mut TestAppContext| cx.read_entity(&view, |view, _| view.breadcrumb());
+    assert_eq!(crumbs(cx), None, "no note is open");
+
+    open(&app, "a", cx);
+    assert_eq!(crumbs(cx), Some((None, vec![])), "a root note has no path");
+    open(&app, "nested", cx);
+    assert_eq!(
+        crumbs(cx),
+        Some((None, vec!["deep".to_string(), "er".to_string()]))
+    );
+    app.draw(cx);
+
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_template("meeting".to_string(), cx)
+    });
+    assert_eq!(
+        crumbs(cx),
+        Some((Some("Template"), vec![])),
+        "a template is named by its badge, not by .granit/templates"
+    );
+    app.draw(cx);
+}
+
+#[gpui::test]
+fn add_tag_is_a_pill_until_it_is_clicked(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    app.draw(cx);
+    click_selector(&app, "add-tag", cx);
+    let drawn = VisualTestContext::from_window(app.window, cx).debug_bounds("add-tag");
+    assert!(drawn.is_none(), "the input took the pill's place");
+    update_view(&app, cx, |view, window, cx| {
+        view.type_tag("work", true, window, cx)
+    });
+    assert_eq!(header_tags(&app, cx), vec!["work"]);
+}
+
+#[gpui::test]
 fn tags_are_added_on_enter_or_a_comma_and_removed_from_their_pill(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let app = App::with_cave(dir.path(), cx);

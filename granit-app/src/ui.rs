@@ -48,7 +48,6 @@ pub const RADIUS_ROW: Pixels = px(6.);
 /// Corner radius of inputs, tabs and segmented controls.
 pub const RADIUS_CONTROL: Pixels = px(8.);
 /// Corner radius of cards.
-#[allow(dead_code)] // first used by the note page
 pub const RADIUS_CARD: Pixels = px(10.);
 
 /// How much of the accent the selected row's background is.

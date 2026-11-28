@@ -225,13 +225,29 @@ fn a_rail_click_shows_a_hidden_sidebar_on_that_panel_and_saves_it(cx: &mut TestA
     assert!(shown(&app, cx));
     assert_eq!(tab(cx), crate::panels::SidebarTab::Search);
 
-    // The chat toggle sits at the bottom of the rail.
+    // The chat toggle left the rail for the bar above the note.
     let chat = |cx: &mut TestAppContext| {
         cx.read_entity(&app.workspace, |workspace, _| workspace.chat_visible())
     };
     let before = chat(cx);
-    click_rail(&app, "rail-toggle-chat", cx);
+    assert!(VisualTestContext::from_window(app.window, cx)
+        .debug_bounds("rail-toggle-chat")
+        .is_none());
+    click_rail(&app, "note-chat", cx);
     assert_ne!(chat(cx), before);
+
+    // While the settings take the note's place, the rail holds it.
+    cx.update_window(app.window, |_, window, cx| {
+        app.workspace
+            .update(cx, |workspace, cx| workspace.toggle_settings(window, cx))
+    })
+    .unwrap();
+    app.draw(cx);
+    assert!(VisualTestContext::from_window(app.window, cx)
+        .debug_bounds("note-chat")
+        .is_none());
+    click_rail(&app, "rail-toggle-chat", cx);
+    assert_eq!(chat(cx), before);
 }
 
 #[gpui::test]

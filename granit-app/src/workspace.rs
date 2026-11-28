@@ -222,6 +222,7 @@ impl Workspace {
                     NoteViewEvent::OpenNote { slug, reveal } => {
                         this.open_note_at(slug.clone(), reveal.clone(), cx)
                     }
+                    NoteViewEvent::ToggleChat => this.toggle_chat(cx),
                 },
             ),
             cx.observe_window_appearance(window, |_, window, cx| theme::sync(window, cx)),
@@ -460,6 +461,8 @@ impl Workspace {
 
     fn set_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.chat_visible = visible;
+        self.note_view
+            .update(cx, |view, cx| view.set_chat_shown(visible, cx));
         if visible {
             self.chat.update(cx, |chat, cx| chat.shown(cx));
         }
@@ -1164,7 +1167,9 @@ impl Workspace {
             .bg(ui::surface_inset(theme))
             .when(cave_open, |rail| rail.children(tabs))
             .child(div().flex_1())
-            .when(cave_open, |rail| {
+            // The chat toggle lives in the bar above the note; while the
+            // settings take the note's place, the rail holds it.
+            .when(cave_open && self.settings.is_some(), |rail| {
                 rail.child(
                     rail_button(
                         "toggle-chat",

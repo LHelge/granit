@@ -1,8 +1,12 @@
-//! The note header above the editor, as the Tauri app's note header has it:
-//! the icon picker, the favorite star (notes only) and the title, which a
-//! click turns into a rename input; the tag pills with an "Add tag" input;
-//! the created/modified dates, word count and reading time; and, for notes,
-//! the foldable backlinks section.
+//! The bar above the note and the head of its page.
+//!
+//! The top bar stays fixed: the folder path and name as a breadcrumb (with a
+//! badge for a template, skill or task), the save state, and the find, copy,
+//! favorite and chat buttons. The header scrolls with the note in the same
+//! centred column: the icon picker and the title, which a click turns into
+//! a rename input; the tag pills with an "Add tag" pill that becomes an
+//! input; one meta line of created/modified dates, word count, reading time
+//! and, for notes, the backlink count that folds the linking notes out.
 //!
 //! What it shows is the core's `Cave::note_header` / `Cave::template_header`
 //! of the file on disk, re-read whenever the note is loaded, saved or the
@@ -14,10 +18,13 @@
 //! document to its new name.
 //!
 //! A skill or task (whose frontmatter the editor never sees either) shows a
-//! "Skill" / "Task" badge, the title and a description input instead: Enter,
+//! "Skill" / "Task" badge in the top bar, the title and a description input instead: Enter,
 //! leaving the input, or any flush of the view (a document switch, a cave
 //! switch, quitting) writes the typed description through
 //! `cave_ops::set_agent_doc_description`, which splices only that key.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyElement, AppContext as _, Context, Entity, FontWeight,
@@ -29,6 +36,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Input, InputEvent, InputState},
     popover::Popover,
+    tooltip::Tooltip,
     v_flex, ActiveTheme, Icon, IconName, Sizable,
 };
 use granit_core::cave::{DocumentHeader, HeaderEdit};
@@ -37,9 +45,42 @@ use log::warn;
 
 use super::save::{NoteSession, SaveStatus};
 use super::{DocKind, DocRef, FlushOutcome, Note, NoteView, NoteViewEvent};
-use crate::assets::note_icon_path;
+use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
 use crate::host::Host;
+use crate::ui;
+
+/// The height of the bar above the note.
+const TOP_BAR_HEIGHT: gpui::Pixels = px(44.);
+/// The title's text size and line height.
+const TITLE_SIZE: gpui::Pixels = px(30.);
+const TITLE_LINE: gpui::Pixels = px(36.);
+/// The side of the icon button beside the title.
+const ICON_TRIGGER: gpui::Pixels = px(40.);
+/// The height of a tag pill.
+const TAG_HEIGHT: gpui::Pixels = px(22.);
+
+/// What the top bar's breadcrumb shows for a document of `kind` in the
+/// cave-relative `folder`: the kind's badge (none for a note) and the
+/// folders leading to a note (none in the cave root). Templates, skills and
+/// tasks live in fixed folders, so only their badge says what they are.
+pub(super) fn breadcrumb(kind: DocKind, folder: &str) -> (Option<&'static str>, Vec<String>) {
+    let badge = match kind {
+        DocKind::Note => None,
+        DocKind::Template => Some("Template"),
+        DocKind::Skill => Some("Skill"),
+        DocKind::Task => Some("Task"),
+    };
+    let folders = match kind {
+        DocKind::Note => folder
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    };
+    (badge, folders)
+}
 
 /// The header's state, part of [`NoteView`].
 pub(super) struct Header {
@@ -51,6 +92,10 @@ pub(super) struct Header {
     rename: Option<TextEdit>,
     /// The "Add tag" input; it lives as long as the view.
     tag_input: Entity<InputState>,
+    /// Whether the "Add tag" pill has become the input.
+    adding_tag: bool,
+    /// The height the title was last painted at, kept by the rename input.
+    title_height: Rc<Cell<gpui::Pixels>>,
     /// The open icon picker, with its search input.
     icon_picker: Option<TextEdit>,
     /// Whether the backlinks section is folded out.
@@ -81,6 +126,11 @@ impl Header {
                 InputEvent::Change if input.read(cx).value().contains(',') => {
                     this.commit_tags(false, window, cx)
                 }
+                // Left empty, the input goes back to being the pill.
+                InputEvent::Blur if input.read(cx).value().trim().is_empty() => {
+                    this.header.adding_tag = false;
+                    cx.notify();
+                }
                 _ => {}
             },
         );
@@ -89,6 +139,8 @@ impl Header {
             error: None,
             rename: None,
             tag_input,
+            adding_tag: false,
+            title_height: Rc::new(Cell::new(TITLE_LINE)),
             icon_picker: None,
             backlinks_open: false,
             description: None,
@@ -102,6 +154,7 @@ impl Header {
         self.info = None;
         self.error = None;
         self.rename = None;
+        self.adding_tag = false;
         self.icon_picker = None;
         self.backlinks_open = false;
         self.description = None;
@@ -338,6 +391,15 @@ impl NoteView {
         self.header.tag_input.read(cx).value().to_string()
     }
 
+    /// Turn the "Add tag" pill into its input, with the keyboard in it.
+    pub fn start_adding_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.header.adding_tag = true;
+        self.header
+            .tag_input
+            .update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
     /// Turn the title into a text input holding the name. Enter or leaving
     /// the input renames, Escape cancels.
     pub fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -480,7 +542,140 @@ impl NoteView {
         cx.emit(NoteViewEvent::OpenNote { slug, reveal: None });
     }
 
-    /// The header: title row, tags, dates and backlinks.
+    /// The bar fixed above the note: the folder path and name as a
+    /// breadcrumb (with the kind's badge for a template, skill or task), the
+    /// save state, and the find, copy, favorite and chat buttons. With no
+    /// document loaded (`session` is `None`) only the chat button is left.
+    pub(super) fn render_top_bar(
+        &self,
+        session: Option<&NoteSession>,
+        folder: &str,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let chat = div().debug_selector(|| "note-chat".into()).child(
+            ui::icon_button("note-chat", AppIcon::PanelRight, "Toggle agent chat")
+                .when(self.chat_shown, |button| {
+                    button.bg(ui::accent_tint(theme)).text_color(theme.primary)
+                })
+                .on_click(cx.listener(|_, _, _, cx| cx.emit(NoteViewEvent::ToggleChat))),
+        );
+        let bar = h_flex()
+            .flex_none()
+            .h(TOP_BAR_HEIGHT)
+            .pl_5()
+            .pr_3()
+            .gap_1()
+            .text_size(ui::TEXT_META)
+            .text_color(muted);
+        let Some(session) = session else {
+            return bar.child(div().flex_1()).child(chat).into_any_element();
+        };
+        let is_note = session.kind() == DocKind::Note;
+        let (badge, folders) = breadcrumb(session.kind(), folder);
+        let separator = || {
+            Icon::new(IconName::ChevronRight)
+                .with_size(px(12.))
+                .text_color(muted.opacity(0.7))
+        };
+        let (dot, status, status_color): (_, SharedString, _) = match session.status() {
+            SaveStatus::Clean => (theme.success, "Saved".into(), muted),
+            SaveStatus::Edited => (theme.warning, "Edited".into(), muted),
+            SaveStatus::Failed(err) => (
+                theme.danger,
+                format!("Save failed: {err}").into(),
+                theme.danger,
+            ),
+        };
+        let favorite = self.header.info.as_ref().is_some_and(|info| info.favorite);
+        let star = is_note.then(|| {
+            ui::icon_button(
+                "note-favorite",
+                Icon::new(IconName::Star).text_color(if favorite { theme.warning } else { muted }),
+                if favorite {
+                    "Remove from favorites"
+                } else {
+                    "Add to favorites"
+                },
+            )
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite(cx)))
+        });
+        // The breadcrumb shrinks (the name truncates) before the buttons
+        // are pushed out.
+        let crumbs = h_flex()
+            .flex_shrink(1.)
+            .min_w_0()
+            .gap_1p5()
+            .overflow_hidden()
+            .children(badge.map(|badge| {
+                div()
+                    .flex_none()
+                    .px_2()
+                    .rounded(px(4.))
+                    .bg(theme.border)
+                    .child(badge)
+            }))
+            .children(folders.into_iter().flat_map(|part| {
+                [
+                    div()
+                        .flex_none()
+                        .child(SharedString::from(part))
+                        .into_any_element(),
+                    separator().into_any_element(),
+                ]
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(theme.foreground)
+                    .child(SharedString::from(session.slug().to_string())),
+            );
+        bar.child(crumbs)
+            .child(
+                h_flex()
+                    .flex_none()
+                    .ml_2()
+                    .gap_1p5()
+                    .text_color(status_color)
+                    .child(div().size(px(6.)).rounded_full().bg(dot))
+                    .child(status),
+            )
+            .child(div().flex_1())
+            // The selectors let tests find the buttons to click them.
+            .child(
+                div().debug_selector(|| "note-find".into()).child(
+                    ui::icon_button("note-find", IconName::Search, "Find and replace")
+                        .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx))),
+                ),
+            )
+            .child(
+                div().debug_selector(|| "note-copy".into()).child(
+                    ui::icon_button(
+                        "note-copy",
+                        if self.just_copied() {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if self.just_copied() {
+                            "Copied"
+                        } else {
+                            "Copy note as rich text"
+                        },
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.copy_as_html(cx))),
+                ),
+            )
+            .children(star)
+            .child(chat)
+            .into_any_element()
+    }
+
+    /// The head of the page, scrolling with the note in its column: the
+    /// icon and the title, the tags (or a skill's or task's description),
+    /// the meta line, the backlinks while folded out, and a rule.
     pub(super) fn render_header(
         &self,
         session: &NoteSession,
@@ -495,70 +690,41 @@ impl NoteView {
         } else {
             self.render_tags(cx)
         };
-        let stats = self.render_stats(cx);
+        let stats = self.render_stats(is_note, cx);
         let backlinks = is_note.then(|| self.render_backlinks(cx)).flatten();
         let theme = cx.theme();
         let error = self.header.error.clone().map(|error| {
             div()
-                .text_xs()
+                .mt_2()
+                .text_size(ui::TEXT_META)
                 .text_color(theme.danger)
                 .child(error)
                 .into_any_element()
         });
         v_flex()
             .flex_none()
-            .gap_1()
-            .px_6()
-            .pt_3()
-            .pb_2()
-            .border_b_1()
-            .border_color(theme.border)
+            .text_size(ui::TEXT_UI)
             .child(title_row)
-            .child(tags)
+            .child(div().mt(px(14.)).child(tags))
             .children(stats)
             .children(backlinks)
             .children(error)
+            .child(div().mt_5().mb_2().h(px(1.)).bg(theme.border))
     }
 
-    /// Template badge, icon picker, favorite star, title (or its rename
-    /// input) and the save state.
+    /// The icon picker and the title (or its rename input), a real heading
+    /// in the note's font.
     fn render_title_row(&self, session: &NoteSession, cx: &mut Context<Self>) -> AnyElement {
-        let is_note = session.kind() == DocKind::Note;
-        let badge = match session.kind() {
-            DocKind::Note => None,
-            DocKind::Template => Some("Template"),
-            DocKind::Skill => Some("Skill"),
-            DocKind::Task => Some("Task"),
-        };
         // Skills and tasks have no icon.
         let icon_picker = session
             .kind()
             .agent()
             .is_none()
             .then(|| self.render_icon_picker(cx));
-        let theme = cx.theme();
-        let (status, status_color): (SharedString, _) = match session.status() {
-            SaveStatus::Clean => ("".into(), theme.muted_foreground),
-            SaveStatus::Edited => ("Edited".into(), theme.muted_foreground),
-            SaveStatus::Failed(err) => (format!("Save failed: {err}").into(), theme.danger),
-        };
-        let favorite = self.header.info.as_ref().is_some_and(|info| info.favorite);
-        let star = is_note.then(|| {
-            Button::new("note-favorite")
-                .ghost()
-                .small()
-                .icon(Icon::new(IconName::Star).text_color(if favorite {
-                    theme.warning
-                } else {
-                    theme.muted_foreground
-                }))
-                .tooltip(if favorite {
-                    "Unfavorite note"
-                } else {
-                    "Favorite note"
-                })
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite(cx)))
-        });
+        let font = Host::core(cx).lock_config().reading_font.clone();
+        let (font_family, _) = super::style::editor_font(&font, cx.theme());
+        // The input and the heading share one line box, so starting a
+        // rename does not move the page.
         let title = match &self.header.rename {
             Some(edit) => div()
                 .flex_1()
@@ -568,71 +734,50 @@ impl NoteView {
                         this.cancel_title_edit(cx);
                     }
                 }))
-                .child(Input::new(&edit.input))
+                // A title that wrapped keeps its height while it is edited.
+                .min_h(self.header.title_height.get())
+                .child(
+                    gpui::Styled::h(Input::new(&edit.input).appearance(false), TITLE_LINE)
+                        .px_0()
+                        .py_0()
+                        .font_family(font_family)
+                        .text_size(TITLE_SIZE)
+                        .line_height(TITLE_LINE)
+                        .font_weight(FontWeight::BOLD),
+                )
                 .into_any_element(),
+            // A long title wraps.
             None => div()
                 .id("note-title")
+                .debug_selector(|| "note-title".into())
                 .flex_1()
                 .min_w_0()
-                .truncate()
-                .text_xl()
+                .font_family(font_family)
+                .text_size(TITLE_SIZE)
+                .line_height(TITLE_LINE)
                 .font_weight(FontWeight::BOLD)
                 .cursor_text()
                 .on_click(cx.listener(|this, _, window, cx| this.start_title_edit(window, cx)))
                 .child(SharedString::from(session.slug().to_string()))
+                // Remember the painted height (more than one line when the
+                // title wraps) for the rename input.
+                .relative()
+                .child({
+                    let height = self.header.title_height.clone();
+                    gpui::canvas(
+                        move |bounds, _, _| height.set(bounds.size.height),
+                        |_, _, _, _| {},
+                    )
+                    .absolute()
+                    .size_full()
+                })
                 .into_any_element(),
         };
         h_flex()
-            .gap_2()
-            .children(badge.map(|badge| {
-                div()
-                    .flex_none()
-                    .px_2()
-                    .rounded(px(4.))
-                    .text_xs()
-                    .bg(theme.muted)
-                    .text_color(theme.muted_foreground)
-                    .child(badge)
-            }))
+            .items_start()
+            .gap_3()
             .children(icon_picker)
-            .children(star)
-            .child(title)
-            .child(
-                div()
-                    .flex_none()
-                    .text_sm()
-                    .text_color(status_color)
-                    .child(status),
-            )
-            // The selectors let tests find the buttons to click them.
-            .child(
-                div().debug_selector(|| "note-find".into()).child(
-                    Button::new("note-find")
-                        .ghost()
-                        .small()
-                        .icon(IconName::Search)
-                        .tooltip("Find and replace")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx))),
-                ),
-            )
-            .child(
-                div().debug_selector(|| "note-copy".into()).child(
-                    Button::new("note-copy")
-                        .ghost()
-                        .small()
-                        .icon(if self.just_copied() {
-                            IconName::Check
-                        } else {
-                            IconName::Copy
-                        })
-                        .tooltip(if self.just_copied() {
-                            "Copied"
-                        } else {
-                            "Copy note as rich text"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| this.copy_as_html(cx))),
-                ),
-            )
+            .child(div().flex_1().min_w_0().pt(px(2.)).child(title))
             .into_any_element()
     }
 
@@ -641,18 +786,19 @@ impl NoteView {
     fn render_icon_picker(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let current = self.header.info.as_ref().and_then(|info| info.icon.clone());
+        // A large Kit button draws its icon at 24 px; the box is set after
+        // the Kit's own sizing.
         let trigger = Button::new("note-icon")
             .ghost()
-            .small()
+            .large()
             .icon(
                 Icon::default()
                     .path(note_icon_path(current.as_deref()))
-                    .text_color(if current.is_some() {
-                        theme.primary
-                    } else {
-                        theme.muted_foreground
-                    }),
+                    .text_color(theme.primary),
             )
+            .size(ICON_TRIGGER)
+            .rounded(ui::RADIUS_CARD)
+            .bg(ui::accent_tint(theme))
             .tooltip("Change icon");
         let view = cx.weak_entity();
         let on_change = {
@@ -741,48 +887,80 @@ impl NoteView {
     /// The tag pills, each with a remove button, and the "Add tag" input.
     fn render_tags(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
+        let (surface, muted, foreground) = (theme.border, theme.muted_foreground, theme.foreground);
         let tags = self
             .header
             .info
             .as_ref()
             .map(|info| info.tags.clone())
             .unwrap_or_default();
+        let pill = || {
+            h_flex()
+                .flex_none()
+                .h(TAG_HEIGHT)
+                .px_2()
+                .rounded_full()
+                .text_size(ui::TEXT_META)
+                .text_color(muted)
+        };
         let pills: Vec<AnyElement> = tags
             .into_iter()
             .enumerate()
             .map(|(ix, tag)| {
                 let remove = tag.clone();
-                h_flex()
-                    .flex_none()
+                let group = SharedString::from(format!("tag-pill-{ix}"));
+                pill()
+                    .group(group.clone())
                     .gap_1()
-                    .pl_2()
-                    .rounded(px(4.))
-                    .text_xs()
-                    .bg(theme.muted)
-                    .text_color(theme.muted_foreground)
-                    .child(SharedString::from(tag))
+                    .bg(surface)
+                    .child(SharedString::from(format!("#{tag}")))
+                    // The remove button shows while the pill is hovered.
                     .child(
-                        Button::new(("remove-tag", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .tooltip("Remove tag")
+                        div()
+                            .id(("remove-tag", ix))
+                            .flex_none()
+                            .size(px(14.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .cursor_pointer()
+                            .invisible()
+                            .group_hover(group, |button| button.visible())
+                            .hover(move |button| button.text_color(foreground))
+                            .tooltip(|window, cx| Tooltip::new("Remove tag").build(window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.edit_header(HeaderEdit::RemoveTag(remove.clone()), cx)
-                            })),
+                            }))
+                            .child(Icon::new(IconName::Close).with_size(px(10.))),
                     )
                     .into_any_element()
             })
             .collect();
+        // "Add tag" is a dashed pill until it is clicked.
+        let add = if self.header.adding_tag {
+            div()
+                .w(px(140.))
+                .child(Input::new(&self.header.tag_input).xsmall())
+                .into_any_element()
+        } else {
+            pill()
+                .id("add-tag")
+                .debug_selector(|| "add-tag".into())
+                .border_1()
+                .border_dashed()
+                .border_color(muted.opacity(0.5))
+                .cursor_pointer()
+                .hover(move |pill| pill.text_color(foreground))
+                .on_click(cx.listener(|this, _, window, cx| this.start_adding_tag(window, cx)))
+                .child("Add tag")
+                .into_any_element()
+        };
         h_flex()
             .flex_wrap()
-            .gap_1()
+            .gap_1p5()
             .children(pills)
-            .child(
-                div()
-                    .w(px(140.))
-                    .child(Input::new(&self.header.tag_input).xsmall()),
-            )
+            .child(add)
             .into_any_element()
     }
 
@@ -819,16 +997,18 @@ impl NoteView {
             .into_any_element()
     }
 
-    /// Created and modified dates, word count and reading time, as the
-    /// Tauri reader shows them under the title.
-    fn render_stats(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let stats = &self.header.info.as_ref()?.stats;
+    /// The meta line: created and modified dates, word count, reading time
+    /// and, for a note with any, "N backlinks", which folds the list of
+    /// linking notes out below it.
+    fn render_stats(&self, is_note: bool, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let info = self.header.info.as_ref()?;
+        let stats = &info.stats;
         let mut parts: Vec<String> = Vec::new();
         if let Some(created) = &stats.created_display {
-            parts.push(format!("Created: {created}"));
+            parts.push(format!("Created {created}"));
         }
         if let Some(modified) = &stats.modified_display {
-            parts.push(format!("Modified: {modified}"));
+            parts.push(format!("Modified {modified}"));
         }
         if stats.word_count > 0 {
             let words = if stats.word_count == 1 {
@@ -836,113 +1016,101 @@ impl NoteView {
             } else {
                 "words"
             };
-            parts.push(format!(
-                "{} {words} · ~{} min read",
-                stats.word_count, stats.reading_minutes
-            ));
+            parts.push(format!("{} {words}", stats.word_count));
+            parts.push(format!("{} min read", stats.reading_minutes));
         }
-        if parts.is_empty() {
+        let backlinks = if is_note { info.backlinks.len() } else { 0 };
+        if parts.is_empty() && backlinks == 0 {
             return None;
         }
         let theme = cx.theme();
+        let mut items: Vec<AnyElement> = parts
+            .into_iter()
+            .map(|part| div().child(SharedString::from(part)).into_any_element())
+            .collect();
+        if backlinks > 0 {
+            let label = if backlinks == 1 {
+                "1 backlink".to_string()
+            } else {
+                format!("{backlinks} backlinks")
+            };
+            items.push(
+                div()
+                    .id("backlinks-toggle")
+                    .debug_selector(|| "backlinks-toggle".into())
+                    .cursor_pointer()
+                    .text_color(theme.link)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_backlinks(cx)))
+                    .child(SharedString::from(label))
+                    .into_any_element(),
+            );
+        }
+        let count = items.len();
+        let separated = items.into_iter().enumerate().flat_map(|(ix, item)| {
+            let dot = (ix + 1 < count).then(|| div().child("·").into_any_element());
+            std::iter::once(item).chain(dot)
+        });
         Some(
             h_flex()
+                .mt(px(10.))
                 .flex_wrap()
-                .gap_x_4()
-                .text_xs()
-                .italic()
+                .gap_x_1p5()
+                .text_size(ui::TEXT_META)
                 .text_color(theme.muted_foreground)
-                .children(parts.into_iter().map(SharedString::from))
+                .children(separated)
                 .into_any_element(),
         )
     }
 
-    /// "Backlinks (n)", folding out the notes that link here.
+    /// The notes that link here, while the meta line's "N backlinks" is
+    /// folded out.
     fn render_backlinks(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let backlinks = &self.header.info.as_ref()?.backlinks;
-        if backlinks.is_empty() {
+        if backlinks.is_empty() || !self.header.backlinks_open {
             return None;
         }
-        let open = self.header.backlinks_open;
         let theme = cx.theme();
-        let rows: Vec<AnyElement> = if open {
-            backlinks
-                .iter()
-                .enumerate()
-                .map(|(ix, meta)| {
-                    let slug = meta.slug.clone();
-                    h_flex()
-                        .id(("backlink", ix))
-                        .gap_2()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .cursor_pointer()
-                        .hover(|row| row.bg(theme.muted))
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.open_backlink(slug.clone(), cx)),
-                        )
-                        .child(
-                            Icon::default()
-                                .path(note_icon_path(meta.icon.as_deref()))
-                                .small()
-                                .text_color(theme.primary),
-                        )
-                        .child(
-                            v_flex()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_sm()
-                                        .child(SharedString::from(meta.slug.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_xs()
-                                        .text_color(theme.muted_foreground)
-                                        .child(SharedString::from(meta.relative_path.clone())),
-                                ),
-                        )
-                        .into_any_element()
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        Some(
-            v_flex()
-                .child(
-                    h_flex()
-                        .id("backlinks-toggle")
-                        .gap_1()
-                        .cursor_pointer()
-                        .text_sm()
-                        .text_color(theme.muted_foreground)
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_backlinks(cx)))
-                        .child(
-                            Icon::new(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })
-                            .xsmall(),
-                        )
-                        .child(SharedString::from(format!(
-                            "Backlinks ({})",
-                            backlinks.len()
-                        ))),
-                )
-                .when(open, |section| {
-                    section.child(
-                        div()
-                            .id("backlinks-list")
-                            .max_h(px(200.))
-                            .overflow_y_scroll()
-                            .children(rows),
+        let rows: Vec<AnyElement> = backlinks
+            .iter()
+            .enumerate()
+            .map(|(ix, meta)| {
+                let slug = meta.slug.clone();
+                ui::list_row(("backlink", ix), false, cx)
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.open_backlink(slug.clone(), cx)),
                     )
-                })
+                    .child(
+                        Icon::default()
+                            .path(note_icon_path(meta.icon.as_deref()))
+                            .with_size(ui::ICON)
+                            .text_color(theme.muted_foreground),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w_1_2()
+                            .truncate()
+                            .child(SharedString::from(meta.slug.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(ui::TEXT_META)
+                            .text_color(theme.muted_foreground)
+                            .child(SharedString::from(meta.relative_path.clone())),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        Some(
+            div()
+                .id("backlinks-list")
+                .mt_2()
+                .max_h(px(200.))
+                .overflow_y_scroll()
+                .children(rows)
                 .into_any_element(),
         )
     }
