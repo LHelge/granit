@@ -21,6 +21,7 @@
 //! agent's history. History lives in the agent, per session.
 
 mod links;
+mod review_card;
 mod tasks;
 pub mod transcript;
 pub mod wiki_links;
@@ -143,6 +144,8 @@ pub struct ChatPanel {
     /// Run before a message goes to the agent; an error keeps it from
     /// being sent (see [`Self::set_before_send`]).
     before_send: Option<BeforeSend>,
+    /// The notes whose agent edits wait for review, above the composer.
+    review_card: review_card::ReviewCard,
     /// The revision of the core's staged edits last announced (see
     /// [`Self::announce_staged`]).
     staged_revision: u64,
@@ -211,6 +214,7 @@ impl ChatPanel {
             attached: Vec::new(),
             resize: PanelResize::new("chat-panel-edge", HandleEdge::Leading, MIN_WIDTH, MAX_WIDTH),
             before_send: None,
+            review_card: Default::default(),
             staged_revision: Host::core(cx).pending_edits().revision(),
             #[cfg(test)]
             last_prompt: None,
@@ -458,7 +462,9 @@ impl ChatPanel {
         // Whatever was staged, kept or rejected until now has been (or is
         // being) announced.
         self.staged_revision = Host::core(cx).pending_edits().revision();
+        self.review_card.refresh(cx);
         if *event == CaveEvent::Opened {
+            self.review_card.clear();
             // A new cave brings its own config; its agent starts empty.
             // The workspace calls `shown` next when the panel is shown.
             self.stream = None;
@@ -1343,6 +1349,7 @@ impl Render for ChatPanel {
             )
             .child(self.render_header(cx))
             .child(self.render_conversation(cx))
+            .children(self.render_review_card(cx))
             .children(task_list)
             .child(self.render_input(cx))
             .child(self.resize.handle())
