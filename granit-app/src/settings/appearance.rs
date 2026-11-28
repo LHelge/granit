@@ -1,13 +1,11 @@
-//! The Appearance page: theme, dark flavour, accent, editor font and chat
-//! font.
+//! The Appearance page: the theme mode, the flavour cards, the accent
+//! swatches, the editor font and the chat font.
 
 use gpui::SharedString;
-use gpui_kit::component::setting::{
-    NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage,
-};
+use gpui_kit::component::setting::{NumberFieldOptions, SettingGroup, SettingItem, SettingPage};
 use granit_types::{Accent, AppConfig, DarkFlavour, FontConfig, ThemeChoice};
 
-use super::fields::{font_field, number_field};
+use super::fields::{accent_swatches, font_field, number_field, theme_cards, theme_mode_field};
 use super::{getter, SettingsCtx};
 use crate::assets::AppIcon;
 
@@ -15,18 +13,6 @@ use crate::assets::AppIcon;
 const FONT_SIZES: (f64, f64) = (8., 48.);
 
 pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
-    let themes = ThemeChoice::ALL
-        .into_iter()
-        .map(|choice| (choice.config_value().into(), choice.label().into()))
-        .collect();
-    let flavours = DarkFlavour::ALL
-        .into_iter()
-        .map(|flavour| (flavour.config_value().into(), flavour.label().into()))
-        .collect();
-    let accents = Accent::ALL
-        .into_iter()
-        .map(|accent| (accent.config_value().into(), accent.label().into()))
-        .collect();
     SettingPage::new("Appearance")
         .icon(AppIcon::Palette)
         .resettable(false)
@@ -36,49 +22,42 @@ pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
                 .item(
                     SettingItem::new(
                         "Theme",
-                        SettingField::dropdown(
-                            themes,
-                            getter(|config| config.theme_choice().config_value().into()),
-                            ctx.setter(|config, value: SharedString| {
-                                let choice = ThemeChoice::ALL
-                                    .into_iter()
-                                    .find(|choice| choice.config_value() == value.as_ref())
-                                    .unwrap_or_default();
-                                config.set_theme_choice(choice);
+                        theme_mode_field(
+                            getter(|config| config.theme_choice()),
+                            ctx.setter(|config, choice: ThemeChoice| {
+                                config.set_theme_choice(choice)
                             }),
                         ),
                     )
+                    .description("Follow the system, or always use the light or the dark flavour."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Flavour",
+                        theme_cards(
+                            getter(|config| (config.dark_flavour, config.accent)),
+                            ctx.setter(|config, flavour: DarkFlavour| {
+                                config.dark_flavour = flavour
+                            }),
+                        ),
+                    )
+                    .layout(gpui::Axis::Vertical)
                     .description(
-                        "Light (Catppuccin Latte), dark, or whichever matches the system.",
+                        "Latte is the light flavour. The dark flavour picked here (Frappé, \
+                         Macchiato or Mocha) is the one \"System\" and \"Dark\" show.",
                     ),
                 )
                 .item(
                     SettingItem::new(
-                        "Dark flavour",
-                        SettingField::dropdown(
-                            flavours,
-                            getter(|config| config.dark_flavour.config_value().into()),
-                            ctx.setter(|config, value: SharedString| {
-                                config.dark_flavour = DarkFlavour::from_config(&value);
-                            }),
-                        ),
-                    )
-                    .description("The Catppuccin flavour the dark theme shows."),
-                )
-                .item(
-                    SettingItem::new(
                         "Accent",
-                        SettingField::dropdown(
-                            accents,
-                            getter(|config| config.accent.config_value().into()),
-                            ctx.setter(|config, value: SharedString| {
-                                config.accent = Accent::from_config(&value);
-                            }),
+                        accent_swatches(
+                            getter(|config| config.accent),
+                            ctx.setter(|config, accent: Accent| config.accent = accent),
                         ),
                     )
                     .description(
-                        "The colour of links, the selected row, primary buttons and focus rings, \
-                         in light and dark.",
+                        "The accent colour of links, the selected row, primary buttons and \
+                         focus rings, in light and dark.",
                     ),
                 ),
         )

@@ -78,7 +78,6 @@ pub enum Flavour {
 
 impl Flavour {
     /// Every flavour, Latte first, then the dark ones lightest first.
-    #[allow(dead_code)] // first used by the preview cards of the Appearance page
     pub const ALL: [Self; 4] = [
         Self::Latte,
         Self::Dark(DarkFlavour::Frappe),
@@ -154,8 +153,59 @@ pub fn accent_rgb(accent: Accent, flavour: Flavour) -> u32 {
     flavour.accents()[index]
 }
 
+/// The colours a miniature of a flavour is drawn with, from `themes.json`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FlavourColors {
+    /// The page surface.
+    pub base: Hsla,
+    /// The panel surface.
+    pub mantle: Hsla,
+    /// The border colour (`surface0`), for placeholder lines.
+    pub line: Hsla,
+    pub text: Hsla,
+}
+
+/// `flavour`'s own colours, whichever theme is active.
+pub fn flavour_colors(flavour: Flavour) -> FlavourColors {
+    let config = match flavour {
+        Flavour::Latte => light_theme(),
+        Flavour::Dark(dark) => dark_theme(dark),
+    };
+    let color = |value: &Option<SharedString>| -> Hsla {
+        let hex = value.as_deref().unwrap_or("#000000");
+        let rgb = u32::from_str_radix(&hex.trim_start_matches('#')[..6], 16).unwrap_or(0);
+        gpui::rgb(rgb).into()
+    };
+    let colors = &config.colors;
+    FlavourColors {
+        base: color(&colors.background),
+        mantle: color(&colors.sidebar),
+        line: color(&colors.border),
+        text: color(&colors.foreground),
+    }
+}
+
+impl Flavour {
+    /// The flavour's name.
+    pub fn label(self) -> &'static str {
+        match self {
+            Flavour::Latte => "Latte",
+            Flavour::Dark(dark) => dark.label(),
+        }
+    }
+
+    /// The flavour the window shows now.
+    pub fn current(cx: &App) -> Self {
+        use gpui_kit::component::ActiveTheme as _;
+        if cx.theme().is_dark() {
+            Flavour::Dark(configured(cx).1)
+        } else {
+            Flavour::Latte
+        }
+    }
+}
+
 /// `accent`'s colour in `flavour`.
-#[allow(dead_code)] // first used by the accent swatches of the Appearance page
 pub fn accent_color(accent: Accent, flavour: Flavour) -> Hsla {
     gpui::rgb(accent_rgb(accent, flavour)).into()
 }
