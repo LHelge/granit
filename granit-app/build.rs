@@ -1,5 +1,6 @@
 //! Sets `GRANIT_GIT_HASH` and `GRANIT_GIT_DIRTY` for the about dialog, as
-//! the Tauri app's `src-tauri/build.rs` does.
+//! the Tauri app's `src-tauri/build.rs` does, and embeds the icon in the
+//! Windows executable.
 
 use std::process::Command;
 
@@ -7,6 +8,20 @@ fn main() {
     emit_git_rerun_hints();
     println!("cargo:rustc-env=GRANIT_GIT_HASH={}", git_hash());
     println!("cargo:rustc-env=GRANIT_GIT_DIRTY={}", git_dirty());
+    #[cfg(windows)]
+    embed_windows_icon();
+}
+
+/// Embeds the app icon in the Windows executable as resource 1: the icon
+/// Explorer and the taskbar show, and the one GPUI loads for its windows.
+#[cfg(windows)]
+fn embed_windows_icon() {
+    const ICON: &str = "../src-tauri/icons/icon.ico";
+    println!("cargo:rerun-if-changed={ICON}");
+    winresource::WindowsResource::new()
+        .set_icon_with_id(ICON, "1")
+        .compile()
+        .expect("failed to embed the Windows icon");
 }
 
 /// The current commit hash: `git rev-parse HEAD`, else `GITHUB_SHA` (set in
