@@ -1,10 +1,10 @@
 ---
 id: zem.8j
 title: Replace the Tauri updater
-status: in_progress
+status: done
 priority: P2
 created: "2026-11-26T21:10:18.530658Z"
-updated: "2026-11-28T11:33:46.812458855Z"
+updated: "2026-11-28T21:10:58.921963317Z"
 tags:
   - gpui
   - port

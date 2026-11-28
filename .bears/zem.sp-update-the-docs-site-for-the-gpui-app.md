@@ -4,7 +4,7 @@ title: Update the docs site for the GPUI app
 status: open
 priority: P2
 created: "2026-11-26T21:10:43.317023Z"
-updated: "2026-11-26T21:10:43.317023Z"
+updated: "2026-11-28T21:11:18.867531001Z"
 tags:
   - gpui
   - port
@@ -15,25 +15,21 @@ depends_on:
 
 ## Summary
 
-The docs site (`docs/`, aphid) describes the Tauri app: reader and edit modes, DaisyUI themes, presentations, installation. Rewrite what changed for the GPUI app.
+The docs site (`docs/`, aphid) described the Tauri app: reader and edit modes, DaisyUI themes, presentations, installation. Rewrite what changed for the GPUI app.
 
 ## Acceptance Criteria
 
-- [ ] Every page under `docs/content/` checked; pages describing reader/edit mode, themes, the explorer, the agent chat and installation match the new app
-- [ ] Removed features (per the mermaid and presentations decision) are removed or marked as gone, including the presentation template DOM contract page
-- [ ] New behaviour documented: live-preview editing, `[[` completion, a plain click following links, streamed chat formatting
+- [x] Every page under `docs/content/` checked; pages describing reader/edit mode, themes, the explorer, the agent chat and installation match the new app
+- [x] Removed features (per the mermaid and presentations decision) are removed or marked as gone, including the presentation template DOM contract page
+- [x] New behaviour documented: live-preview editing, `[[` completion, a plain click following links, streamed chat formatting
 - [ ] Screenshots replaced
-- [ ] Build-from-source instructions are cargo-only
+- [x] Build-from-source instructions are cargo-only
 
-## Implementation Notes
+## State (2026-11-28)
 
-- Use the `aphid-content` skill for frontmatter and content conventions.
+`307381a docs: describe the GPUI app` and `81876e2` did the rewrite. A grep of `docs/content/` finds no rpm, DaisyUI, Node or Trunk mentions; presentations and mermaid are described as gone (`notes-and-markdown.md`, `cave-rules.md`). The wiki pages reference no screenshots.
 
-## Testing
+## Left
 
-- The docs site builds locally and links resolve
-## Decisions (owner, 2026-11-28)
-
-- Presentations and mermaid diagrams are dropped from the app (`zem.t7`): remove `presentations.md` with the template DOM contract, and what other pages say about diagrams.
-- Linux ships a `.deb` and an AppImage, no `.rpm` (`zem.nb`): remove the rpm instructions, and use the package names after the cutover rename (`granit_<version>_amd64.deb`, `granit_<version>_x86_64.AppImage`).
-- Updates stay silent, with the release notes shown after the restart (`zem.8j`).
+- Decide whether the site needs screenshots of the GPUI app (none are referenced now), and add them if so.
+- Build the site locally (`aphid build`) and check that links resolve, then close.
