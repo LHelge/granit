@@ -38,3 +38,9 @@ The current app updates itself with `tauri-plugin-updater`, verifying releases w
 - **Own small updater**, not `cargo-packager-updater` (last published July 2025, needs its own manifest format) and not Sparkle. It reads the same `latest.json` as the Tauri updater (one manifest format for old and new apps), verifies with the existing minisign key (cargo-packager signs artifacts in the format Tauri does), and replaces the app per platform: the `.app` bundle on macOS, the AppImage on Linux, the installer on Windows.
 - **Silent, as today**: download and install in the background on start; the new version applies on the next launch and shows its release notes then. No confirmation prompt (this replaces "installs on confirmation" in the acceptance criteria).
 - The macOS release job (`release-macos`) already adds a signed `Granit_aarch64.app.tar.gz` to `latest.json`; whether an installed Tauri app updates from it is still to be verified end to end.
+
+## State (2026-11-28)
+
+- Done in `granit-core/src/updater/` and `granit-app/src/updates.rs`, tested on Linux against a local server with a test key (AppImage swap, bundle swap on temp dirs, signature refusal, version rules, pending notes).
+- **Not verified**: the macOS-only code (`osascript` fallback, bundle detection) and the Windows-only code were never compiled here; no real install was ever replaced. On Windows the staged installer runs when the app quits (`/P /UPDATE`), which is untested against cargo-packager's NSIS installer.
+- Left: the end-to-end test of the acceptance criteria, an old Tauri install and an old GPUI install updating from a pre-release.
