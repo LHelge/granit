@@ -196,12 +196,12 @@ jobs:
         working-directory: target/release
         run: |
           set -euo pipefail
-          deb=$(ls granit-app_*_amd64.deb)
-          appimage=$(ls granit-app_*_x86_64.AppImage)
+          deb=$(ls granit_*_amd64.deb)
+          appimage=$(ls granit_*_x86_64.AppImage)
           for file in "$deb" "$appimage"; do
             test -s "$file.sig" || { echo "::error::$file has no updater signature"; exit 1; }
           done
-          ls -l granit-app_*
+          ls -l granit_*
           dpkg-deb -I "$deb"
           "./$appimage" --appimage-extract > /dev/null
           echo "Libraries in the AppImage:"
@@ -210,7 +210,8 @@ jobs:
             echo "::error title=AppImage bundles libwayland::The AppImage carries its own libwayland, which breaks Wayland on newer hosts."
             exit 1
           fi
-          test -d squashfs-root/usr/lib/granit-app/models/all-MiniLM-L6-v2-onnx
+          test -x squashfs-root/usr/bin/granit
+          test -d squashfs-root/usr/lib/granit/models/all-MiniLM-L6-v2-onnx
           du -sh "$deb" "$appimage"
 
       - name: Upload packages
@@ -220,10 +221,10 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           path: |
-            target/release/granit-app_*_amd64.deb
-            target/release/granit-app_*_amd64.deb.sig
-            target/release/granit-app_*_x86_64.AppImage
-            target/release/granit-app_*_x86_64.AppImage.sig
+            target/release/granit_*_amd64.deb
+            target/release/granit_*_amd64.deb.sig
+            target/release/granit_*_x86_64.AppImage
+            target/release/granit_*_x86_64.AppImage.sig
 
   # The Windows installer: cargo-packager's NSIS installer of the GPUI app,
   # per user and unsigned (as the Tauri one was), with its updater
@@ -336,8 +337,8 @@ jobs:
           codesign --verify --verbose=2 Granit_*_aarch64.dmg
           xcrun stapler validate Granit_*_aarch64.dmg
           echo "Libraries the binary loads:"
-          otool -L Granit.app/Contents/MacOS/granit-app
-          du -sh Granit.app Granit.app/Contents/MacOS/granit-app Granit_*_aarch64.dmg
+          otool -L Granit.app/Contents/MacOS/granit
+          du -sh Granit.app Granit.app/Contents/MacOS/granit Granit_*_aarch64.dmg
 
       - name: Upload packages
         uses: actions/upload-artifact@v4
@@ -396,13 +397,13 @@ jobs:
             --arg pub_date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg base "https://github.com/$GH_REPO/releases/download/$TAG" \
             --arg app Granit_aarch64.app.tar.gz \
-            --arg appimage "granit-app_${VERSION}_x86_64.AppImage" \
-            --arg deb "granit-app_${VERSION}_amd64.deb" \
-            --arg nsis "granit-app_${VERSION}_x64-setup.exe" \
+            --arg appimage "granit_${VERSION}_x86_64.AppImage" \
+            --arg deb "granit_${VERSION}_amd64.deb" \
+            --arg nsis "granit_${VERSION}_x64-setup.exe" \
             --rawfile app_sig Granit_aarch64.app.tar.gz.sig \
-            --rawfile appimage_sig "granit-app_${VERSION}_x86_64.AppImage.sig" \
-            --rawfile deb_sig "granit-app_${VERSION}_amd64.deb.sig" \
-            --rawfile nsis_sig "granit-app_${VERSION}_x64-setup.exe.sig" \
+            --rawfile appimage_sig "granit_${VERSION}_x86_64.AppImage.sig" \
+            --rawfile deb_sig "granit_${VERSION}_amd64.deb.sig" \
+            --rawfile nsis_sig "granit_${VERSION}_x64-setup.exe.sig" \
             'def platform($asset; $sig): {signature: ($sig | rtrimstr("\n")), url: "\($base)/\($asset)"};
              {
                version: $version,
@@ -433,9 +434,9 @@ jobs:
           fi
           gh release upload "$TAG" --clobber \
             "Granit_${VERSION}_aarch64.dmg" Granit_aarch64.app.tar.gz Granit_aarch64.app.tar.gz.sig \
-            "granit-app_${VERSION}_amd64.deb" "granit-app_${VERSION}_amd64.deb.sig" \
-            "granit-app_${VERSION}_x86_64.AppImage" "granit-app_${VERSION}_x86_64.AppImage.sig" \
-            "granit-app_${VERSION}_x64-setup.exe" "granit-app_${VERSION}_x64-setup.exe.sig" \
+            "granit_${VERSION}_amd64.deb" "granit_${VERSION}_amd64.deb.sig" \
+            "granit_${VERSION}_x86_64.AppImage" "granit_${VERSION}_x86_64.AppImage.sig" \
+            "granit_${VERSION}_x64-setup.exe" "granit_${VERSION}_x64-setup.exe.sig" \
             latest.json
           gh release view "$TAG" --json assets --jq '.assets[].name'
 

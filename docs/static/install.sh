@@ -101,7 +101,7 @@ echo "Fetching the latest Granit release metadata..."
 METADATA="$(fetch_stdout "$API_URL")"
 
 # Extract the AppImage download URL from the JSON without jq. The asset name
-# looks like "Granit_<version>_amd64.AppImage"; grab the first browser_download_url
+# looks like "granit_<version>_x86_64.AppImage"; grab the first browser_download_url
 # that ends in .AppImage.
 DOWNLOAD_URL="$(
 	printf '%s\n' "$METADATA" \

@@ -54,10 +54,10 @@ jobs:
         working-directory: target/release
         run: |
           set -euo pipefail
-          file=$(ls granit-app_*_x64-setup.exe)
+          file=$(ls granit_*_x64-setup.exe)
           test -s "$file.sig" || { echo "::error::$file has no updater signature"; exit 1; }
-          ls -l granit-app_*
-          du -sh granit-app.exe "$file"
+          ls -l granit_*
+          du -sh granit.exe "$file"
 
       # Install silently on the runner, as a user would (no admin), and
       # check the layout the app relies on: the executable with the
@@ -68,12 +68,12 @@ jobs:
         working-directory: target/release
         run: |
           $ErrorActionPreference = 'Stop'
-          $installer = (Get-ChildItem granit-app_*_x64-setup.exe).FullName
+          $installer = (Get-ChildItem granit_*_x64-setup.exe).FullName
           $process = Start-Process -FilePath $installer -ArgumentList '/S' -Wait -PassThru
           if ($process.ExitCode -ne 0) { throw "The installer exited with $($process.ExitCode)" }
           $dir = Join-Path $env:LOCALAPPDATA 'Granit'
           Get-ChildItem -Recurse $dir | ForEach-Object { $_.FullName }
-          foreach ($path in 'granit-app.exe', 'uninstall.exe', 'models\all-MiniLM-L6-v2-onnx\tokenizer.json') {
+          foreach ($path in 'granit.exe', 'uninstall.exe', 'models\all-MiniLM-L6-v2-onnx\tokenizer.json') {
             if (-not (Test-Path (Join-Path $dir $path))) { throw "Not installed: $dir\$path" }
           }
           reg query 'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Granit'
@@ -85,5 +85,5 @@ jobs:
           if-no-files-found: error
           retention-days: 3
           path: |
-            target/release/granit-app_*_x64-setup.exe
-            target/release/granit-app_*_x64-setup.exe.sig
+            target/release/granit_*_x64-setup.exe
+            target/release/granit_*_x64-setup.exe.sig

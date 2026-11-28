@@ -387,14 +387,12 @@ fn the_release_key_is_the_tauri_apps() {
 #[test]
 fn the_bundle_is_found_from_its_executable() {
     assert_eq!(
-        bundle_of(Path::new(
-            "/Applications/Granit.app/Contents/MacOS/granit-app"
-        )),
+        bundle_of(Path::new("/Applications/Granit.app/Contents/MacOS/granit")),
         Some(PathBuf::from("/Applications/Granit.app"))
     );
-    assert_eq!(bundle_of(Path::new("/usr/bin/granit-app")), None);
+    assert_eq!(bundle_of(Path::new("/usr/bin/granit")), None);
     assert_eq!(
-        bundle_of(Path::new("/work/target/release/Contents/MacOS/granit-app")),
+        bundle_of(Path::new("/work/target/release/Contents/MacOS/granit")),
         None
     );
 }
@@ -427,14 +425,14 @@ fn pending_notes_show_once_for_the_running_version() {
 fn installed_bundle(dir: &tempfile::TempDir) -> PathBuf {
     let bundle = dir.path().join("Granit.app");
     std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-    std::fs::write(bundle.join("Contents/MacOS/granit-app"), "old").unwrap();
+    std::fs::write(bundle.join("Contents/MacOS/granit"), "old").unwrap();
     std::fs::write(bundle.join("Contents/Info.plist"), "old plist").unwrap();
     bundle
 }
 
 fn assert_bundle(bundle: &Path, content: &str) {
     assert_eq!(
-        std::fs::read_to_string(bundle.join("Contents/MacOS/granit-app")).unwrap(),
+        std::fs::read_to_string(bundle.join("Contents/MacOS/granit")).unwrap(),
         content
     );
     let siblings: Vec<_> = std::fs::read_dir(bundle.parent().unwrap())
@@ -462,7 +460,7 @@ fn bundle_archive(top: &str, content: &str) -> Vec<u8> {
         builder.append_data(&mut header, path, data).unwrap();
     };
     add(
-        &format!("{top}/Contents/MacOS/granit-app"),
+        &format!("{top}/Contents/MacOS/granit"),
         content.as_bytes(),
         0o755,
     );
@@ -479,7 +477,7 @@ fn the_bundle_swap_keeps_the_executable_bit() {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt as _;
-        let mode = std::fs::metadata(bundle.join("Contents/MacOS/granit-app"))
+        let mode = std::fs::metadata(bundle.join("Contents/MacOS/granit"))
             .unwrap()
             .permissions()
             .mode();

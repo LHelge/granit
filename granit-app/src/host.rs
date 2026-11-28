@@ -166,7 +166,7 @@ mod tests {
     fn the_bundled_model_is_found_beside_the_executable_of_a_bundle() {
         let dir = tempfile::tempdir().unwrap();
         let contents = dir.path().join("Granit.app/Contents");
-        let exe = contents.join("MacOS/granit-app");
+        let exe = contents.join("MacOS/granit");
         assert_eq!(bundled_model_dir(&exe), None);
 
         let model = contents.join("Resources").join(BUNDLED_MODEL);
@@ -175,31 +175,31 @@ mod tests {
     }
 
     /// The `.deb` installs to `/usr`, the AppImage mounts the same tree as
-    /// its AppDir: `usr/bin/granit-app` and `usr/lib/granit-app/models/…`.
+    /// its AppDir: `usr/bin/granit` and `usr/lib/granit/models/…`.
     #[test]
     fn the_bundled_model_is_found_in_the_linux_package_layout() {
         let dir = tempfile::tempdir().unwrap();
         let usr = dir.path().join("Granit.AppDir/usr");
-        let exe = usr.join("bin/granit-app");
+        let exe = usr.join("bin/granit");
         assert_eq!(bundled_model_dir(&exe), None);
 
         // Another executable's resources are not this one's.
         std::fs::create_dir_all(usr.join("lib/other").join(BUNDLED_MODEL)).unwrap();
         assert_eq!(bundled_model_dir(&exe), None);
 
-        let model = usr.join("lib/granit-app").join(BUNDLED_MODEL);
+        let model = usr.join("lib/granit").join(BUNDLED_MODEL);
         std::fs::create_dir_all(&model).unwrap();
         assert_eq!(bundled_model_dir(&exe), Some(model));
     }
 
     /// The NSIS installer puts the executable and the resources in one
-    /// folder (`%LOCALAPPDATA%\Granit` by default): `granit-app.exe` and
+    /// folder (`%LOCALAPPDATA%\Granit` by default): `granit.exe` and
     /// `models\…` beside it.
     #[test]
     fn the_bundled_model_is_found_in_the_windows_install_folder() {
         let dir = tempfile::tempdir().unwrap();
         let install = dir.path().join("AppData/Local/Granit");
-        let exe = install.join("granit-app.exe");
+        let exe = install.join("granit.exe");
         assert_eq!(bundled_model_dir(&exe), None);
 
         let model = install.join(BUNDLED_MODEL);

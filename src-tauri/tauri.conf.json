@@ -38,14 +38,14 @@
     "targets": "all",
     "createUpdaterArtifacts": true,
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
-      "icons/icon.icns",
-      "icons/icon.ico"
+      "../granit-app/icons/32x32.png",
+      "../granit-app/icons/128x128.png",
+      "../granit-app/icons/128x128@2x.png",
+      "../granit-app/icons/icon.icns",
+      "../granit-app/icons/icon.ico"
     ],
-    "resources": [
-      "resources/models/all-MiniLM-L6-v2-onnx/*"
-    ]
+    "resources": {
+      "../granit-app/resources/models/all-MiniLM-L6-v2-onnx/*": "resources/models/all-MiniLM-L6-v2-onnx/"
+    }
   }
 }
