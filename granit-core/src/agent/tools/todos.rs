@@ -132,10 +132,62 @@ impl PortableTool for ToggleTodoTool {
 
     async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
+            // Writing the note would move it off the base of its staged
+            // edits (which could then not be kept), and the line comes from
+            // the disk while the agent reads the staged text.
+            if cave.pending_edits().lock().contains(&args.slug) {
+                return Err(CaveError::TodoInStagedNote(args.slug.clone()));
+            }
             cave.toggle_todo(&args.slug, args.line)?;
             Ok(ToggleTodoOutput {
                 message: format!("Toggled todo on line {} in '{}'", args.line, args.slug),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn toggle_todo_refuses_a_note_with_staged_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged_raw = "- [ ] one\n";
+        std::fs::write(dir.path().join("staged.md"), staged_raw).unwrap();
+        std::fs::write(dir.path().join("plain.md"), "- [ ] two\n").unwrap();
+        let cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.stage_note_body("staged", "- [ ] one\n- [ ] new\n")
+            .unwrap();
+        let tool = ToggleTodoTool {
+            cave: Arc::new(Mutex::new(Some(cave))),
+        };
+
+        let err = tool
+            .call(ToggleTodoArgs {
+                slug: "Staged".to_string(),
+                line: 1,
+            })
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(err, CaveError::TodoInStagedNote(_)), "{err:?}");
+        assert!(err.to_string().contains("edit_note"), "{err}");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("staged.md")).unwrap(),
+            staged_raw,
+            "nothing is written"
+        );
+
+        tool.call(ToggleTodoArgs {
+            slug: "plain".to_string(),
+            line: 1,
+        })
+        .await
+        .unwrap();
+        let plain = std::fs::read_to_string(dir.path().join("plain.md")).unwrap();
+        assert!(plain.contains("- [x] two"), "{plain}");
     }
 }

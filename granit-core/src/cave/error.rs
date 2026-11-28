@@ -67,6 +67,10 @@ pub enum CaveError {
     #[error("Line {0} is not a todo checkbox")]
     InvalidTodoLine(usize),
 
+    /// The agent's `toggle_todo` on a note whose body has staged edits.
+    #[error("Note {0} has unreviewed changes, so toggle_todo cannot change it; change the checkbox with edit_note instead, which is staged with the rest")]
+    TodoInStagedNote(String),
+
     #[error("IO error: {0}")]
     Io(String),
 
@@ -78,6 +82,10 @@ pub enum CaveError {
 
     #[error("Clipboard error: {0}")]
     Clipboard(String),
+
+    /// A review operation on the agent's staged edits failed.
+    #[error(transparent)]
+    Pending(#[from] super::pending::PendingError),
 }
 
 impl From<std::io::Error> for CaveError {

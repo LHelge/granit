@@ -1,13 +1,14 @@
 ---
 id: dpa.dx
 title: Agent note edits are staged for review instead of written
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:41:10.686072736Z"
-updated: "2026-11-28T21:41:10.686072736Z"
+updated: "2026-11-28T23:11:44.114371591Z"
 tags:
   - backend
   - agent
+attempts: 1
 ---
 
 ## Summary

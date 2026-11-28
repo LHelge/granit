@@ -20,7 +20,15 @@ pub struct ReadNoteOutput {
     relative_path: String,
     content: String,
     backlinks: Vec<String>,
+    /// `content` is the agent's staged body, awaiting the user's review.
+    staged: bool,
+    /// Says what `staged` means, when it is set.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<&'static str>,
 }
+
+/// What `read_note` tells the model about a note with staged edits.
+const STAGED_NOTICE: &str = "This note has unreviewed changes: content is your staged version, which the user has not kept yet; the note on disk still has the earlier text.";
 
 pub struct ReadNoteTool {
     pub cave: SharedCave,
@@ -65,10 +73,13 @@ impl PortableTool for ReadNoteTool {
             };
             let note = cave.read_note(&slug)?;
             let backlinks = cave.backlink_slugs(&slug)?;
+            let staged = cave.pending_edits().lock().staged_body(&slug);
             Ok(ReadNoteOutput {
                 slug: note.meta.slug,
                 relative_path: note.meta.relative_path,
-                content: note.content,
+                staged: staged.is_some(),
+                notice: staged.is_some().then_some(STAGED_NOTICE),
+                content: staged.unwrap_or(note.content),
                 backlinks,
             })
         })
@@ -123,5 +134,33 @@ mod tests {
 
         assert_eq!(output.slug, "target");
         assert_eq!(output.backlinks, vec!["source".to_string()]);
+        assert!(!output.staged);
+        assert!(output.notice.is_none());
+    }
+
+    #[tokio::test]
+    async fn read_note_tool_returns_the_staged_body() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
+        let cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.stage_note_body("target", "# Target\nStaged.\n")
+            .unwrap();
+        let tool = ReadNoteTool {
+            cave: shared_cave(cave),
+        };
+
+        let output = tool
+            .call(ReadNoteArgs {
+                slug: Some("target".to_string()),
+            })
+            .await
+            .unwrap();
+        assert_eq!(output.content, "# Target\nStaged.\n");
+        let json = serde_json::to_value(&output).unwrap();
+        assert_eq!(json["staged"], serde_json::Value::Bool(true));
+        assert!(json["notice"]
+            .as_str()
+            .unwrap()
+            .contains("unreviewed changes"));
     }
 }

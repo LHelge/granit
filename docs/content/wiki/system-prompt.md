@@ -32,6 +32,7 @@ The template is rendered with the following context:
 | `icons` | The note icon IDs the agent may assign |
 | `skills` | The cave's [[skills-and-tasks|skills]], each with `name` and `description` |
 | `rag` | `true` when note context is injected automatically (Ask mode with embeddings enabled) |
+| `review_edits` | `true` when the agent's note edits are [[agent-tools-and-rag#reviewed-edits|staged for review]] (Agent mode with `agent.review_edits` on) |
 | `today` | Today's date as `YYYY-MM-DD` |
 | `year`, `month`, `day` | Today's date components |
 | `weekday`, `weekday_short` | Weekday name, full and abbreviated |

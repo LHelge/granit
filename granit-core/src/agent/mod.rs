@@ -512,6 +512,7 @@ mod tests {
             disabled_tools: Vec::new(),
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
+            review_edits: true,
         }
     }
 
@@ -527,6 +528,7 @@ mod tests {
             disabled_tools: Vec::new(),
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
+            review_edits: true,
         }
     }
 
@@ -557,6 +559,7 @@ mod tests {
             disabled_tools: Vec::new(),
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
+            review_edits: true,
         };
         let result = Agent::from_config(&config, empty_cave(), None);
         assert!(result.is_err());

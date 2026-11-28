@@ -46,7 +46,11 @@ minisign-verify = "0.2.5"
 flate2 = "1.1"
 semver = "1"
 tempfile = "3.27.0"
+# The line and word diff of the agent's staged note edits.
+similar = "2.7"
 
 [dev-dependencies]
 # Signs test releases with a key pair made in the test.
 minisign = "0.7.9"
+# Property tests of the staged-edit review (keep / reject in any order).
+proptest = "1.12"

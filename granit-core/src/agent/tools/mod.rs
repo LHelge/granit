@@ -223,8 +223,6 @@ pub fn build_toolset(
         ("read_note", |s, c| s.tool(ReadNoteTool { cave: c })),
         ("list_notes", |s, c| s.tool(ListNotesTool { cave: c })),
         ("create_note", |s, c| s.tool(CreateNoteTool { cave: c })),
-        ("update_note", |s, c| s.tool(UpdateNoteTool { cave: c })),
-        ("edit_note", |s, c| s.tool(EditNoteTool { cave: c })),
         ("delete_note", |s, c| s.tool(DeleteNoteTool { cave: c })),
         ("move_note", |s, c| s.tool(MoveNoteTool { cave: c })),
         ("rename_note", |s, c| s.tool(RenameNoteTool { cave: c })),
@@ -259,6 +257,21 @@ pub fn build_toolset(
         if !is_excluded(name) {
             server = add(server, cave.clone());
         }
+    }
+
+    // The body-editing tools stage their change for the user's review
+    // (into the cave's `PendingEdits`) while `review_edits` is on.
+    if !is_excluded("update_note") {
+        server = server.tool(UpdateNoteTool {
+            cave: cave.clone(),
+            review_edits: config.review_edits,
+        });
+    }
+    if !is_excluded("edit_note") {
+        server = server.tool(EditNoteTool {
+            cave: cave.clone(),
+            review_edits: config.review_edits,
+        });
     }
 
     // Semantic search — requires the vector index (RAG enabled and the

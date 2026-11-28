@@ -21,6 +21,9 @@ pub struct PromptContext {
     /// Slugs of the cave's presentation templates, so the prompt can tell
     /// the model which values the note tools' `presentation` argument takes.
     pub presentations: Vec<String>,
+    /// Whether the agent's note body edits are staged for the user's review
+    /// (`agent.review_edits`, Agent mode) instead of written at once.
+    pub review_edits: bool,
 }
 
 impl PromptContext {
@@ -40,12 +43,14 @@ impl PromptContext {
             // Auto-injected note context: Ask mode with a live index.
             rag: config.mode == AgentMode::Ask && has_vector_index,
             presentations,
+            review_edits: config.mode == AgentMode::Agent && config.review_edits,
         }
     }
 }
 
 /// Render the system prompt template `base` with the standard context
-/// variables: `mode`, `tools`, `icons`, `skills`, `rag`, `presentations`, and
+/// variables: `mode`, `tools`, `icons`, `skills`, `rag`, `presentations`,
+/// `review_edits`, and
 /// the date variables `today`, `year`, `month`, `day`, `weekday`,
 /// `weekday_short`.
 ///
@@ -71,6 +76,7 @@ pub fn assemble_system_prompt(base: &str, ctx: &PromptContext) -> String {
     context.insert("skills", &ctx.skills);
     context.insert("rag", &ctx.rag);
     context.insert("presentations", &ctx.presentations);
+    context.insert("review_edits", &ctx.review_edits);
 
     match tera::Tera::one_off(base, &context, false) {
         Ok(rendered) => rendered,
@@ -93,7 +99,33 @@ mod tests {
             skills: Vec::new(),
             rag: false,
             presentations: Vec::new(),
+            review_edits: false,
         }
+    }
+
+    #[test]
+    fn default_template_says_edits_are_reviewed_only_when_they_are() {
+        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        assert!(!prompt.contains("proposed"), "got: {prompt}");
+
+        let mut context = ctx(AgentMode::Agent);
+        context.review_edits = true;
+        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        assert!(
+            prompt.contains("Your edits to the text of a note are proposed"),
+            "got: {prompt}"
+        );
+        // The sentence is its own paragraph.
+        assert!(prompt.contains("keeps them.\n\n"), "got: {prompt}");
+        assert!(!prompt.contains("{%"), "got: {prompt}");
+
+        let config = AgentConfig::default();
+        assert!(PromptContext::from_config(&config, false, Vec::new(), Vec::new()).review_edits);
+        let ask = AgentConfig {
+            mode: AgentMode::Ask,
+            ..AgentConfig::default()
+        };
+        assert!(!PromptContext::from_config(&ask, false, Vec::new(), Vec::new()).review_edits);
     }
 
     #[test]
