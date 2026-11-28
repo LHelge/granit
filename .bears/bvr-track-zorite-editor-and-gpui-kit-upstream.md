@@ -47,3 +47,15 @@ Workarounds in `granit-app/src/note_view/` that an upstream zorite-editor change
 ## zorite-editor 0.11.8 (2026-11-28)
 
 Both PRs (#5, #6) are in 0.11.8; the `[patch.crates-io]` fork pin is gone and `granit-app` requires 0.11.8. Still one `gpui-pre` in the lock file; the app's 248 tests pass. Not yet done by hand: scrolling the 6,907-line note, and the decision on the fresh-editor-per-note workaround.
+
+## Look-and-feel requests (2026-11-28, epic `4mw`)
+
+The design mockups (`design/Main.dc.html`) ask for editor styling that zorite-editor 0.11.8 fixes in the crate, so `note_view/style.rs` does not set it and nothing works around it:
+
+- Line height: `LINE_HEIGHT_RATIO` is 1.45; the mockup uses about 1.65.
+- Heading sizes (1.8 / 1.5 / 1.3 / 1.15 / 1.05), heading weight and colour.
+- Separate backgrounds for inline code and fenced blocks: `SyntaxStyle::code_bg` is one key for both (the mockup has inline code on `surface0` and blocks on `mantle`).
+- Links without an underline, and broken links with a dashed danger underline (the editor draws its own diagnostic underline).
+- Block radii and paddings (code blocks, alerts), a language label on code blocks, find-match colours, and the selection menu's `TEXT_COLORS` / `HIGHLIGHT_COLORS` swatches.
+
+Each would be a host-set option upstream (`SyntaxStyle` fields or editor options).

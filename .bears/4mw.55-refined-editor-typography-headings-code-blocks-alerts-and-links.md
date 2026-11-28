@@ -1,15 +1,16 @@
 ---
 id: 4mw.55
 title: "Refined editor typography: headings, code blocks, alerts and links"
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:23:00.562713827Z"
-updated: "2026-11-28T21:23:00.562713827Z"
+updated: "2026-11-28T22:16:56.373228504Z"
 tags:
   - editor
   - theme
 depends_on:
   - 4mw.xz
+attempts: 1
 ---
 
 ## Summary

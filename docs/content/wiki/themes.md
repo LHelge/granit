@@ -50,7 +50,9 @@ accent: blue
 
 The text drawn on the accent, as on a primary button, keeps a contrast of at least 4.5:1: Latte's base or the dark flavours' crust where that reads, else Latte's text colour, black or white.
 
-The accent does not change the colours of code highlighting, of the text selection, or of the info, success, warning and danger colours. With Red, Yellow, Green or Blue as the accent, a primary button can therefore look like a danger, warning, success or info one.
+Code blocks are highlighted with each flavour's Catppuccin syntax colours. In Latte, the yellow, peach, sky, pink and green tokens use darker shades of the same hues, because the palette's own do not read well on a light surface.
+
+In a note, links, checked task boxes and the tint of selected text follow the accent. The accent does not change the colours of code highlighting, the selection in text fields, or the info, success, warning and danger colours. With Red, Yellow, Green or Blue as the accent, a primary button can therefore look like a danger, warning, success or info one.
 
 # Fonts
 
