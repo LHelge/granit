@@ -51,7 +51,7 @@ members = ["src-tauri", "granit-core", "granit-app", "granit-types", "granit-api
 zorite-editor = { git = "https://github.com/LHelge/zorite-editor", branch = "fix/stale-layout-input" }
 
 [workspace.package]
-version = "0.10.1"
+version = "0.10.2-rc.1"
 license = "MIT OR Apache-2.0"
 
 # Release binaries ship without their symbol table: about 21 MB less for the
