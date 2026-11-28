@@ -24,6 +24,7 @@
 //! - [`theme`], [`assets`]: Catppuccin themes; icons.
 //! - [`clipboard`]: HTML on the clipboard, which GPUI's cannot hold.
 //! - [`last_cave`]: the remembered last-open cave path.
+//! - [`updates`]: the self-update and the release notes after one.
 
 mod about;
 mod agent_ops;
@@ -45,6 +46,7 @@ mod runtime;
 mod settings;
 mod shortcuts;
 mod theme;
+mod updates;
 mod workspace;
 
 use std::path::PathBuf;
@@ -90,8 +92,17 @@ fn main() {
             .detach();
 
             let startup = startup_cave(cave_arg, cx);
-            workspace::open_main_window(startup, cx).expect("failed to open the main window");
+            let (window, _) =
+                workspace::open_main_window(startup, cx).expect("failed to open the main window");
             cx.activate(true);
+            // The notes of the update this launch applied, then the
+            // background check for the next one.
+            if let Err(err) =
+                window.update(cx, |_, window, cx| updates::show_pending_notes(window, cx))
+            {
+                warn!("Could not show the release notes: {err}");
+            }
+            updates::check_on_start(cx);
         });
 }
 

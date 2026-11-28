@@ -2,12 +2,12 @@
 //! and whether that tree had uncommitted changes, as in the Tauri app's
 //! info modal. The commit and the dirty flag are set by `build.rs`
 //! (`GRANIT_GIT_HASH`, `GRANIT_GIT_DIRTY`). Opened from the sidebar's info
-//! button.
-//!
-//! The Tauri app's "Check for updates" button is not here: the GPUI app has
-//! no updater yet.
+//! button. Below the build, "Check for updates" runs the updater
+//! ([`crate::updates`]) and shows its outcome.
 
-use gpui::{div, px, App, IntoElement, ParentElement, SharedString, Styled, Window};
+use gpui::{
+    div, px, App, AppContext as _, IntoElement, ParentElement, SharedString, Styled, Window,
+};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
@@ -28,11 +28,13 @@ pub fn metadata() -> AppMetadata {
 pub fn open(window: &mut Window, cx: &mut App) {
     let metadata = metadata();
     let year = granit_core::calendar::Month::current().year();
+    let updates = cx.new(crate::updates::UpdateRow::new);
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title("About Granit")
             .w(px(420.))
             .child(details(&metadata, year, cx))
+            .child(div().pt_4().child(updates.clone()))
     });
 }
 
