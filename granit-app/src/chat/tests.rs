@@ -653,3 +653,147 @@ fn the_open_notes_edits_are_written_before_a_message_is_sent(cx: &mut TestAppCon
 
     assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\ntyped\n");
 }
+
+/// Stage `body` for `slug` as a tool does, then stream that tool's result.
+async fn stage_through_a_tool(
+    app: &App,
+    chat: &Entity<ChatPanel>,
+    staged: &[(&str, &str)],
+    cx: &mut TestAppContext,
+) {
+    cx.update(|cx| {
+        for (slug, body) in staged {
+            Host::core(cx)
+                .with_cave(|cave| cave.stage_note_body(slug, body))
+                .unwrap();
+        }
+    });
+    stream(app, chat, vec![Ok(AgentStreamItem::ToolResult)], cx).await;
+}
+
+fn card(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Vec<(String, Option<String>)> {
+    cx.read_entity(chat, |chat, _| chat.review_card())
+}
+
+fn drawn(app: &App, selector: &'static str, cx: &mut TestAppContext) -> bool {
+    app.draw(cx);
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .debug_bounds(selector)
+        .is_some()
+}
+
+#[gpui::test]
+async fn the_review_card_lists_the_staged_notes_and_opens_them(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    assert!(!drawn(&app, "chat-review-card", cx));
+
+    stage_through_a_tool(
+        &app,
+        &chat,
+        &[("b", "# B\n\nStaged.\n"), ("a", "# A\n")],
+        cx,
+    )
+    .await;
+
+    assert!(drawn(&app, "chat-review-card", cx));
+    assert_eq!(
+        card(&chat, cx),
+        vec![("a".to_string(), None), ("b".to_string(), None)]
+    );
+
+    // A row opens its note, which shows the review.
+    click(&app, "chat-review-note-b", cx);
+    assert_eq!(app.active_note(cx).as_deref(), Some("b"));
+    assert!(cx.read_entity(&app.workspace, |workspace, cx| {
+        workspace.note_view().read(cx).reviewing()
+    }));
+
+    // The staged changes belong to the cave, not to the conversation.
+    chat.update(cx, |chat, cx| chat.new_conversation(cx));
+    cx.run_until_parked();
+    assert_eq!(card(&chat, cx).len(), 2);
+    assert!(drawn(&app, "chat-review-card", cx));
+}
+
+#[gpui::test]
+async fn the_review_cards_buttons_keep_or_reject_everything(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    let b = dir.path().join("sub/b.md");
+    let staged = [
+        ("b", "# B\n\nStaged.\n"),
+        ("cars", "# Volvo {#volvo}\n\nFast.\n"),
+    ];
+
+    stage_through_a_tool(&app, &chat, &staged, cx).await;
+    app.draw(cx);
+    click(&app, "chat-review-reject-all", cx);
+    assert!(card(&chat, cx).is_empty());
+    assert!(!drawn(&app, "chat-review-card", cx));
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\n");
+
+    stage_through_a_tool(&app, &chat, &staged, cx).await;
+    app.draw(cx);
+    click(&app, "chat-review-keep-all", cx);
+    assert!(card(&chat, cx).is_empty());
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\n\nStaged.\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("cars.md")).unwrap(),
+        "# Volvo {#volvo}\n\nFast.\n"
+    );
+}
+
+#[gpui::test]
+async fn a_note_that_cannot_be_kept_stays_on_the_card_with_its_error(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    stage_through_a_tool(
+        &app,
+        &chat,
+        &[
+            ("b", "# B\n\nStaged.\n"),
+            ("cars", "# Volvo {#volvo}\n\nFast.\n"),
+        ],
+        cx,
+    )
+    .await;
+    // `b` changes on disk under its staged edit.
+    cx.update(|cx| crate::cave_ops::save_note("b", "# B\n\nMine.\n", cx))
+        .unwrap();
+    cx.run_until_parked();
+
+    chat.update(cx, |chat, cx| chat.keep_all_staged(cx));
+    cx.run_until_parked();
+
+    let listed = card(&chat, cx);
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].0, "b");
+    assert!(listed[0].1.as_ref().unwrap().contains("changed on disk"));
+    assert!(drawn(&app, "chat-review-card", cx));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("cars.md")).unwrap(),
+        "# Volvo {#volvo}\n\nFast.\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
+        "# B\n\nMine.\n"
+    );
+}
+
+#[gpui::test]
+async fn more_than_five_staged_notes_scroll_within_the_card(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    let names: Vec<String> = (0..8).map(|n| format!("n{n}")).collect();
+    for name in &names {
+        cx.update(|cx| crate::cave_ops::create_linked_note(name, cx))
+            .unwrap();
+    }
+    let staged: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "x\n")).collect();
+    stage_through_a_tool(&app, &chat, &staged, cx).await;
+    app.draw(cx);
+
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    let card = window.debug_bounds("chat-review-card").unwrap();
+    // The head, five rows and the buttons, not all eight rows.
+    assert!(card.size.height < crate::ui::ROW_HEIGHT * 9., "{card:?}");
+    assert!(card.size.height > crate::ui::ROW_HEIGHT * 7., "{card:?}");
+    drop(dir);
+}

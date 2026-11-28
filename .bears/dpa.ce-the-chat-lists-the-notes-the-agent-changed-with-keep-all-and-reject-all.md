@@ -1,16 +1,17 @@
 ---
 id: dpa.ce
 title: The chat lists the notes the agent changed, with keep all and reject all
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:41:46.551284986Z"
-updated: "2026-11-28T21:41:46.551284986Z"
+updated: "2026-11-28T23:33:50.942219359Z"
 tags:
   - frontend
   - agent
 depends_on:
   - dpa.jc
   - 4mw.t4
+attempts: 1
 ---
 
 ## Summary
