@@ -172,6 +172,26 @@ fn toggling_a_todo_edits_its_note_and_refreshes_the_list(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn a_click_just_beside_the_checkbox_ticks_the_todo(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    let app = App::with_cave(dir.path(), cx);
+    show(&app, SidebarTab::Todos, cx);
+    app.draw(cx);
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    let hit = window
+        .debug_bounds("todo-hit-1")
+        .expect("the todo's checkbox is drawn");
+    assert!(hit.size.width >= gpui::px(20.) && hit.size.height >= gpui::px(20.));
+    // The corner of the square, outside the box drawn in its middle.
+    let corner = hit.origin + gpui::point(gpui::px(1.), gpui::px(1.));
+    window.simulate_click(corner, gpui::Modifiers::default());
+    window.run_until_parked();
+
+    assert!(read(dir.path(), "a.md").contains("- [x] buy milk"));
+    assert_eq!(app.active_note(&mut window), None, "the note did not open");
+}
+
+#[gpui::test]
 fn toggling_a_todo_of_the_open_note_keeps_its_pending_edits(cx: &mut TestAppContext) {
     let dir = panel_cave();
     let app = App::with_cave(dir.path(), cx);

@@ -128,8 +128,9 @@ impl SidebarTab {
 /// What an empty list shows instead of rows.
 pub(crate) fn empty_message(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
-        .p_3()
-        .text_size(ui::TEXT_UI)
+        .px_3()
+        .py_2()
+        .text_size(ui::TEXT_META)
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
@@ -141,7 +142,7 @@ pub(crate) fn error_line(error: Option<SharedString>, cx: &App) -> Option<impl I
             .flex_none()
             .px_3()
             .py_2()
-            .text_size(ui::TEXT_UI)
+            .text_size(ui::TEXT_META)
             .text_color(cx.theme().danger)
             .child(error)
     })

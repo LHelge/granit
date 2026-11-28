@@ -1,15 +1,16 @@
 ---
 id: 4mw.vm
 title: Calmer explorer and list panel rows
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:22:21.149564482Z"
-updated: "2026-11-28T21:22:21.149564482Z"
+updated: "2026-11-28T22:12:21.716860791Z"
 tags:
   - frontend
   - theme
 depends_on:
   - 4mw.xz
+attempts: 1
 ---
 
 ## Summary

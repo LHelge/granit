@@ -41,7 +41,7 @@ The **Favorites** tab lists notes marked as favorite with the star above the not
 
 # Templates
 
-The **Templates** tab lists the cave's note [[templates]] with their icons. Click one to edit it, or use the buttons to create, rename, and delete templates. A foldable **Template parameters** section lists the variables a template can use.
+The **Templates** tab lists the cave's note [[templates]] with their icons. Click one to edit it, or use the new button and each row's rename and delete buttons, shown when you point at the row. A foldable **Template parameters** section lists the variables a template can use.
 
 # Agent files
 

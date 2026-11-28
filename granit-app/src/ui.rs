@@ -26,7 +26,9 @@ use gpui::{
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
-    h_flex, ActiveTheme as _, Icon, Theme,
+    h_flex,
+    list::ListItem,
+    ActiveTheme as _, Icon, Theme,
 };
 
 /// UI text: rows, buttons, inputs.
@@ -102,6 +104,56 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(cx.theme().muted_foreground)
         .child(SharedString::from(text.to_uppercase()))
+}
+
+/// A row of one of the Kit's lists or of its tree: [`ROW_HEIGHT`] high with
+/// the row radius and UI text. The Kit draws its hover and selection with
+/// the same surface and tint as [`list_row`] (`themes.json`); the caller
+/// gives the selected row its accent text.
+pub fn kit_row(id: impl Into<ElementId>) -> ListItem {
+    ListItem::new(id)
+        .h(ROW_HEIGHT)
+        .px_2()
+        .py_0()
+        .rounded(RADIUS_ROW)
+        .text_size(TEXT_UI)
+}
+
+/// The header row of a panel or of a section in it: its [`section_label`];
+/// the caller adds a count or [`icon_button`]s on the right.
+pub fn panel_header(label: impl Into<SharedString>, cx: &App) -> gpui::Div {
+    h_flex()
+        .flex_none()
+        .h(ROW_HEIGHT)
+        .pl_3()
+        .pr_2()
+        .gap_1()
+        .child(section_label(label, cx))
+}
+
+/// A count at the right end of a header or a row: meta text, muted.
+pub fn count(count: usize, cx: &App) -> impl IntoElement {
+    div()
+        .flex_none()
+        .text_size(TEXT_META)
+        .text_color(cx.theme().muted_foreground)
+        .child(count.to_string())
+}
+
+/// The side of a row's own action button (rename, delete).
+pub const ROW_ACTION: Pixels = px(24.);
+
+/// The actions at the right end of a row of `group`: hidden until the row
+/// is hovered, or always there while `shown` (the row is the open one).
+pub fn row_actions(group: impl Into<SharedString>, shown: bool) -> gpui::Div {
+    let actions = h_flex().flex_none();
+    if shown {
+        actions
+    } else {
+        actions
+            .invisible()
+            .group_hover(group, |actions| actions.visible())
+    }
 }
 
 /// A clickable row of a list: [`ROW_HEIGHT`] high, hovered on the inset

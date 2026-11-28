@@ -17,7 +17,7 @@ use granit_core::cave::CaveError;
 use granit_types::TagMap;
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
+use super::{empty_message, error_line, PanelEvent};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
@@ -75,11 +75,7 @@ impl ListDelegate for TagRows {
     ) -> Option<ListItem> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let item = ListItem::new(ix.row)
-            .h(ROW_HEIGHT)
-            .px_2()
-            .py_0()
-            .text_size(ui::TEXT_UI);
+        let item = ui::kit_row(ix.row);
         Some(match self.rows.get(ix.row)? {
             TagRow::Tag {
                 name,
@@ -87,7 +83,7 @@ impl ListDelegate for TagRows {
                 expanded,
             } => item.child(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .child(
                         Icon::new(if *expanded {
                             IconName::ChevronDown
@@ -97,7 +93,11 @@ impl ListDelegate for TagRows {
                         .xsmall()
                         .text_color(muted),
                     )
-                    .child(Icon::new(AppIcon::Tag).xsmall())
+                    .child(
+                        Icon::new(AppIcon::Tag)
+                            .with_size(ui::ICON)
+                            .text_color(muted),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -106,21 +106,17 @@ impl ListDelegate for TagRows {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(name.clone()),
                     )
-                    .child(
-                        div()
-                            .text_size(ui::TEXT_META)
-                            .text_color(muted)
-                            .child(count.to_string()),
-                    ),
+                    .child(ui::count(*count, cx)),
             ),
             TagRow::Note { slug, icon } => item.child(
                 h_flex()
-                    .gap_1()
-                    .pl_6()
+                    .gap_1p5()
+                    .pl(gpui::px(18.))
                     .child(
                         Icon::default()
                             .path(note_icon_path(icon.as_deref()))
-                            .xsmall(),
+                            .with_size(ui::ICON)
+                            .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(slug.clone())),
             ),
@@ -284,7 +280,8 @@ impl Render for TagsPanel {
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().px_1().child(List::new(&self.list)))
+            .child(ui::panel_header("Tags", cx))
+            .child(div().flex_1().min_h_0().px_2().child(List::new(&self.list)))
             .children(error_line(self.error.clone(), cx))
     }
 }

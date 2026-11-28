@@ -16,7 +16,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex, ActiveTheme, Icon, IconName, Sizable,
@@ -215,35 +214,10 @@ impl TemplatesPanel {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        h_flex()
-            .flex_none()
-            .px_3()
-            .py_1()
-            .gap_1()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui::TEXT_UI)
-                            .text_color(theme.muted_foreground)
-                            .child("Note templates"),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui::TEXT_META)
-                            .text_color(theme.muted_foreground.opacity(0.7))
-                            .child("Stored in .granit/templates"),
-                    ),
-            )
-            .child(
-                ui::icon_button("new-template", AppIcon::FilePlus, "New note template")
-                    .on_click(cx.listener(|this, _, window, cx| this.new_template(window, cx))),
-            )
+        ui::panel_header("Templates", cx).child(
+            ui::icon_button("new-template", AppIcon::FilePlus, "New note template")
+                .on_click(cx.listener(|this, _, window, cx| this.new_template(window, cx))),
+        )
     }
 
     fn render_row(
@@ -262,8 +236,12 @@ impl TemplatesPanel {
             .map(|rename| rename.input.clone());
         let icon = Icon::default()
             .path(note_icon_path(meta.icon.as_deref()))
-            .small()
-            .text_color(theme.primary);
+            .with_size(ui::ICON)
+            .text_color(if active {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            });
         let row = ui::list_row(("template", ix), active, cx)
             .group("template-row")
             .child(icon);
@@ -290,27 +268,26 @@ impl TemplatesPanel {
                     .child(SharedString::from(slug)),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .invisible()
-                    .group_hover("template-row", |buttons| buttons.visible())
+                // Rename and delete show on the hovered row and stay on
+                // the open template's.
+                ui::row_actions("template-row", active)
                     .child(
-                        Button::new(("rename-template", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Pencil)
-                            .tooltip("Rename template")
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        ui::icon_button(
+                            ("rename-template", ix),
+                            AppIcon::Pencil,
+                            "Rename template",
+                        )
+                        .size(ui::ROW_ACTION)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.start_rename(rename_slug.clone(), window, cx)
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new(("delete-template", ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Trash)
-                            .tooltip("Delete template")
+                        ui::icon_button(("delete-template", ix), AppIcon::Trash, "Delete template")
+                            .size(ui::ROW_ACTION)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.delete(&delete_slug, cx)
