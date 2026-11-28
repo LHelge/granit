@@ -2,7 +2,7 @@
 
 use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext};
 use gpui_kit::component::ActiveTheme as _;
-use granit_types::{DarkFlavour, ProviderConfig, ProviderEntry, ThemeChoice};
+use granit_types::{Accent, DarkFlavour, ProviderConfig, ProviderEntry, ThemeChoice};
 
 use super::fields::probe;
 use super::SettingsView;
@@ -106,6 +106,31 @@ fn picking_a_dark_flavour_rethemes_at_once(cx: &mut TestAppContext) {
     // The flavour is kept for the next time the mode is dark.
     update(cx, |config| config.set_theme_choice(ThemeChoice::Dark));
     assert_eq!(styled(cx).0, gpui::rgb(0x24273a).into(), "Macchiato's base");
+    open_settings(&app, 0, cx);
+}
+
+#[gpui::test]
+fn picking_an_accent_rethemes_light_and_dark_at_once(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let primary = |cx: &mut TestAppContext| cx.update(|cx| cx.theme().primary);
+
+    update(cx, |config| config.set_theme_choice(ThemeChoice::Light));
+    assert_eq!(primary(cx), gpui::rgb(0x8839ef).into(), "Latte's mauve");
+
+    update(cx, |config| config.accent = Accent::Blue);
+    assert_eq!(primary(cx), gpui::rgb(0x1e66f5).into(), "Latte's blue");
+    assert_eq!(cx.update(|cx| cx.theme().link), primary(cx));
+    assert!(saved_config(&dir).contains("accent: blue"));
+
+    // The dark theme was given the accent too.
+    update(cx, |config| config.set_theme_choice(ThemeChoice::Dark));
+    assert_eq!(primary(cx), gpui::rgb(0x8caaee).into(), "Frappé's blue");
+    update(cx, |config| config.dark_flavour = DarkFlavour::Mocha);
+    assert_eq!(primary(cx), gpui::rgb(0x89b4fa).into(), "Mocha's blue");
+
+    update(cx, |config| config.accent = Accent::Green);
+    assert_eq!(primary(cx), gpui::rgb(0xa6e3a1).into(), "Mocha's green");
     open_settings(&app, 0, cx);
 }
 

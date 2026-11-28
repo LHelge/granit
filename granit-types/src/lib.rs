@@ -11,7 +11,7 @@ pub use agent::{
     DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
 };
 pub use backup::{BackupConfig, BackupStage, RestoreStage, RestoreTarget};
-pub use config::{AppConfig, DarkFlavour, FontConfig, SidebarConfig, ThemeChoice};
+pub use config::{Accent, AppConfig, DarkFlavour, FontConfig, SidebarConfig, ThemeChoice};
 pub use document::{
     ContentMatch, Document, DocumentMeta, Frontmatter, RenderedDocument, TagMap, TodoItem, TodoList,
 };

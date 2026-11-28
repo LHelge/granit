@@ -129,24 +129,33 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<
 mod tests {
     use gpui::TestAppContext;
     use gpui_kit::component::{Theme, ThemeMode};
-    use granit_types::DarkFlavour;
+    use granit_types::Accent;
 
     use super::*;
-    use crate::theme::{dark_theme, light_theme};
+    use crate::theme::{dark_theme, light_theme, with_accent, Flavour};
 
     /// The three surfaces are three different colours in every flavour, and
     /// the Kit's lists select and hover with the same tint and surface as
-    /// [`list_row`].
+    /// [`list_row`], whatever the accent.
     #[gpui::test]
     fn every_flavour_has_three_surfaces_and_the_row_colours(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_kit::component::init(cx);
-            let mut flavours = vec![(ThemeMode::Light, light_theme())];
-            flavours.extend(
-                DarkFlavour::ALL
-                    .into_iter()
-                    .map(|flavour| (ThemeMode::Dark, dark_theme(flavour))),
-            );
+            let mut flavours = Vec::new();
+            for flavour in Flavour::ALL {
+                for accent in Accent::ALL {
+                    flavours.push(match flavour {
+                        Flavour::Latte => (
+                            ThemeMode::Light,
+                            with_accent(light_theme(), flavour, accent),
+                        ),
+                        Flavour::Dark(dark) => (
+                            ThemeMode::Dark,
+                            with_accent(dark_theme(dark), flavour, accent),
+                        ),
+                    });
+                }
+            }
             for (mode, config) in flavours {
                 let name = config.name.clone();
                 Theme::update(cx, |theme| match mode {

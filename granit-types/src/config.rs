@@ -195,6 +195,125 @@ impl<'de> Deserialize<'de> for DarkFlavour {
     }
 }
 
+/// The Catppuccin accent colour the app uses for links, the selected row,
+/// primary buttons and focus rings, stored in [`AppConfig::accent`]. Each
+/// flavour has its own shade of every accent (the GPUI app's `theme.rs` holds
+/// the palette).
+///
+/// It is stored as [`Accent::config_value`]; a stored value that is not one
+/// of those (or not a string) reads as the default, Mauve, the accent before
+/// one could be chosen, so loading a config never fails on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Accent {
+    Rosewater,
+    Flamingo,
+    Pink,
+    #[default]
+    Mauve,
+    Red,
+    Maroon,
+    Peach,
+    Yellow,
+    Green,
+    Teal,
+    Sky,
+    Sapphire,
+    Blue,
+    Lavender,
+}
+
+impl Accent {
+    /// Every accent, in the palette's order, as the settings offer them.
+    pub const ALL: [Self; 14] = [
+        Self::Rosewater,
+        Self::Flamingo,
+        Self::Pink,
+        Self::Mauve,
+        Self::Red,
+        Self::Maroon,
+        Self::Peach,
+        Self::Yellow,
+        Self::Green,
+        Self::Teal,
+        Self::Sky,
+        Self::Sapphire,
+        Self::Blue,
+        Self::Lavender,
+    ];
+
+    /// The value stored in the config: the palette's lowercase name.
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Rosewater => "rosewater",
+            Self::Flamingo => "flamingo",
+            Self::Pink => "pink",
+            Self::Mauve => "mauve",
+            Self::Red => "red",
+            Self::Maroon => "maroon",
+            Self::Peach => "peach",
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Teal => "teal",
+            Self::Sky => "sky",
+            Self::Sapphire => "sapphire",
+            Self::Blue => "blue",
+            Self::Lavender => "lavender",
+        }
+    }
+
+    /// What the settings call this accent.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Rosewater => "Rosewater",
+            Self::Flamingo => "Flamingo",
+            Self::Pink => "Pink",
+            Self::Mauve => "Mauve",
+            Self::Red => "Red",
+            Self::Maroon => "Maroon",
+            Self::Peach => "Peach",
+            Self::Yellow => "Yellow",
+            Self::Green => "Green",
+            Self::Teal => "Teal",
+            Self::Sky => "Sky",
+            Self::Sapphire => "Sapphire",
+            Self::Blue => "Blue",
+            Self::Lavender => "Lavender",
+        }
+    }
+
+    /// Read a stored value: one of the [`Accent::config_value`]s (ignoring
+    /// case and surrounding space), else the default.
+    pub fn from_config(value: &str) -> Self {
+        let value = value.trim();
+        Self::ALL
+            .into_iter()
+            .find(|accent| accent.config_value().eq_ignore_ascii_case(value))
+            .unwrap_or_default()
+    }
+}
+
+impl Serialize for Accent {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.config_value())
+    }
+}
+
+impl<'de> Deserialize<'de> for Accent {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// A string, or anything else (which reads as the default).
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Name(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Name(name) => Self::from_config(&name),
+            Stored::Other(_) => Self::default(),
+        })
+    }
+}
+
 fn default_daily_note_folder() -> String {
     "Daily".to_string()
 }
@@ -277,6 +396,9 @@ pub struct AppConfig {
     /// The dark flavour the dark mode shows (default Frappé).
     #[serde(default)]
     pub dark_flavour: DarkFlavour,
+    /// The accent colour of every flavour (default Mauve).
+    #[serde(default)]
+    pub accent: Accent,
     /// Folder name/path (relative to cave root) where daily notes are stored.
     #[serde(default = "default_daily_note_folder")]
     pub daily_note_folder: String,
@@ -302,6 +424,7 @@ impl Default for AppConfig {
             agent_panel: SidebarConfig::agent_default(),
             theme: default_theme(),
             dark_flavour: DarkFlavour::default(),
+            accent: Accent::default(),
             daily_note_folder: "Daily".to_string(),
             daily_note_template_slug: None,
             backup: crate::BackupConfig::default(),
@@ -517,6 +640,57 @@ mod tests {
         }
         let config: AppConfig = serde_yml::from_str("dark_flavour: \" Mocha \"\n").unwrap();
         assert_eq!(config.dark_flavour, DarkFlavour::Mocha);
+    }
+
+    #[test]
+    fn test_a_config_without_accent_reads_as_mauve() {
+        let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
+        assert_eq!(config.accent, Accent::Mauve);
+        assert_eq!(AppConfig::default().accent, Accent::Mauve);
+    }
+
+    #[test]
+    fn test_accent_round_trips() {
+        for accent in Accent::ALL {
+            let config = AppConfig {
+                accent,
+                ..AppConfig::default()
+            };
+            let yaml = serde_yml::to_string(&config).unwrap();
+            assert!(
+                yaml.contains(&format!("accent: {}", accent.config_value())),
+                "{yaml}"
+            );
+            let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
+            assert_eq!(back, config);
+        }
+    }
+
+    #[test]
+    fn test_an_unknown_accent_reads_as_the_default() {
+        for yaml in [
+            "accent: purple\n",
+            "accent: 7\n",
+            "accent: [blue]\n",
+            "accent:\n",
+        ] {
+            let config: AppConfig = serde_yml::from_str(yaml).unwrap();
+            assert_eq!(config.accent, Accent::Mauve, "{yaml}");
+        }
+        let config: AppConfig = serde_yml::from_str("accent: \" Blue \"\n").unwrap();
+        assert_eq!(config.accent, Accent::Blue);
+    }
+
+    #[test]
+    fn test_every_accent_has_its_own_value_and_label() {
+        let mut values: Vec<_> = Accent::ALL.iter().map(|a| a.config_value()).collect();
+        values.sort();
+        values.dedup();
+        assert_eq!(values.len(), 14);
+        for accent in Accent::ALL {
+            assert_eq!(Accent::from_config(accent.config_value()), accent);
+            assert!(accent.label().eq_ignore_ascii_case(accent.config_value()));
+        }
     }
 
     #[test]

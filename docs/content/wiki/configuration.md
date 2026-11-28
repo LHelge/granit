@@ -39,6 +39,7 @@ of the configuration.
 # Theme and fonts
 theme: dark
 dark_flavour: mocha
+accent: blue
 
 reading_font:
   font_family: "Georgia"
@@ -103,6 +104,11 @@ the operating system's light or dark appearance.
 
 `dark_flavour` (string, default `"frappe"`) selects the Catppuccin flavour the dark theme shows:
 `frappe`, `macchiato` or `mocha`. An unknown value reads as `frappe`.
+
+`accent` (string, default `"mauve"`) selects the accent colour of links, selected rows, primary
+buttons and focus rings, in light and dark: `rosewater`, `flamingo`, `pink`, `mauve`, `red`,
+`maroon`, `peach`, `yellow`, `green`, `teal`, `sky`, `sapphire`, `blue` or `lavender`. An unknown
+value reads as `mauve`.
 
 See [[themes]] for the themes and how values from earlier versions are read.
 

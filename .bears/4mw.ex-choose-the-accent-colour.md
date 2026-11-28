@@ -1,16 +1,17 @@
 ---
 id: 4mw.ex
 title: Choose the accent colour
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:22:21.114823286Z"
-updated: "2026-11-28T21:22:21.114823286Z"
+updated: "2026-11-28T22:03:42.477749531Z"
 tags:
   - theme
   - frontend
   - backend
 depends_on:
   - 4mw.xz
+attempts: 1
 ---
 
 ## Summary
