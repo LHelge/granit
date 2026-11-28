@@ -2,7 +2,7 @@
 //! search, the todos of every note, the tags, the favorite notes, the note
 //! templates, the agent's skills and tasks, and the calendar of daily notes.
 //!
-//! The sidebar shows the calendar above the panel selected in the icon rail
+//! The sidebar shows the calendar below the panel selected in the icon rail
 //! ([`SidebarTab`]): the explorer and the [`SearchPanel`], [`TodosPanel`],
 //! [`TagsPanel`], [`FavoritesPanel`], [`TemplatesPanel`] and
 //! [`AgentFilesPanel`]. Each panel

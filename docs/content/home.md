@@ -14,7 +14,7 @@ Connect notes with `[[note]]` and `[[note|label]]` links that resolve by filenam
 
 # Daily notes and calendar
 
-Open or create today's note in a configurable folder, optionally seeded from a template. A month calendar at the top of the sidebar keeps your dailies one click away.
+Open or create today's note in a configurable folder, optionally seeded from a template. A month calendar at the bottom of the sidebar keeps your dailies one click away.
 
 # Todos
 

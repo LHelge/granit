@@ -52,6 +52,7 @@ agent_font:
 sidebar:
   visible: true
   width: 320
+  calendar_visible: true
 agent_panel:
   visible: false
   width: 320
@@ -143,6 +144,10 @@ Each block has:
 - `visible` (boolean) — whether the panel is shown. Hiding or showing a panel saves it.
 - `width` (number) — panel width in pixels, saved when you finish dragging the panel's edge. A
   width outside the panel's range is shown at the nearest end of it.
+
+The `sidebar` block also has `calendar_visible` (boolean, default `true`): whether the
+[[daily-notes#calendar|calendar]] at the bottom of the sidebar shows its month grid. Folding or
+unfolding the calendar saves it.
 
 # Daily notes
 
