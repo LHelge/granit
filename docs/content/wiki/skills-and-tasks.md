@@ -53,7 +53,7 @@ Unlike the [[system-prompt]], a task template that fails to render reports the e
 
 The **Agent files** tab in the [[explorer]] sidebar lists the cave's skills and tasks in two sections, each row with its name and description. The section's new button creates `untitled-skill` or `untitled-task` and lets you name it at once; each row has rename and delete buttons. A foldable **Agent files help** section summarizes the formats and the tasks' variables. The [[system-prompt]] is edited in the settings, not here.
 
-Clicking a skill or task opens it in the note editor, with a **Skill** or **Task** badge in the header. The title renames it, a description field below the title edits the frontmatter description (saved on Enter or when you leave the field), and the body is ordinary Markdown — you never touch raw YAML. Editing a skill clears the agent's conversation history so the next message sees the change; editing a task does not.
+Clicking a skill or task opens it in the note editor, with a **Skill** or **Task** badge in the bar above it. The title renames it, a description field below the title edits the frontmatter description (saved on Enter or when you leave the field), and the body is ordinary Markdown — you never touch raw YAML. Editing a skill clears the agent's conversation history so the next message sees the change; editing a task does not.
 
 A task's body is a Tera template, so its wiki-links may be placeholders: they are never marked broken. A skill is sent to the model verbatim, never rendered as a template, so its broken links are marked like a note's. In neither does clicking a broken link create a note.
 

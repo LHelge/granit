@@ -18,19 +18,19 @@ The editor font is the **Note font** of the settings, see [[themes]]. Code keeps
 
 You never need to save manually. Granit writes your changes two seconds after typing pauses, and at once when you press `Cmd/Ctrl+S`, open another note, click outside the editor, switch caves, or close the window. A note you opened but did not change is never written, and neither is one you typed in and then changed back.
 
-The header shows whether the note has unsaved changes. If a save fails, the note stays open with its edits instead of switching to another note or cave, so nothing you typed is lost.
+The bar above the note shows whether it has unsaved changes (**Saved**, **Edited**, or the error of a failed save). If a save fails, the note stays open with its edits instead of switching to another note or cave, so nothing you typed is lost.
 
 # The note header
 
-Above the text, the header holds the note's metadata, edited in place rather than as raw YAML:
+A bar stays fixed above the note. On its left it shows where the note is — its folder path and name — and the save state; on its right are the **Find and replace**, **Copy**, **Favorite** (the star, see [[explorer#favorites]]), and chat buttons.
+
+Below the bar, the note is laid out as a page: a centred column, at most 680 pixels wide, that starts with the note's metadata and scrolls with the text. The metadata is edited in place rather than as raw YAML:
 
 - **Icon** — click it to pick one from a searchable grid, or choose **Remove icon**.
-- **Favorite star** — marks the note as a favorite (see [[explorer#favorites]]).
 - **Title** — click it to rename the note. Enter or clicking away applies the new name, Escape cancels. A rename also rewrites every wiki-link pointing at the note (see [[cave-rules]]).
-- **Tags** — each tag is a pill with a remove button; type in **Add tag…** and press Enter or a comma to add one. Tags are trimmed and lowercased.
-- **Dates and length** — created and modified dates, word count, and reading time.
-- **Backlinks** — a foldable list of the notes that link to this one; click one to open it.
-- **Find and replace** and **Copy** buttons, described below.
+- **Tags** — each tag is a pill; hover it for its remove button. Click **Add tag**, type, and press Enter or a comma to add one. Tags are trimmed and lowercased.
+- **Dates and length** — one line with the created and modified dates, word count, and reading time.
+- **Backlinks** — the same line ends with the number of notes that link to this one; click it to list them, and click one to open it.
 
 A header change saves the editor's pending edits first, then changes only its own frontmatter field.
 
@@ -48,11 +48,11 @@ The keyboard button at the bottom of the icon rail opens the full list, read fro
 
 # Find and replace
 
-`Cmd/Ctrl+F`, or the search button in the header, opens a find bar above the editor. It starts with the selected text when the selection is on one line, else with the last search. Matching ignores case. Enter and `Shift+Enter` step to the next and previous match, as do `Cmd/Ctrl+G` and `Cmd/Ctrl+Shift+G`, which also work with the bar closed. In the replace field, Enter or **Replace** replaces the current match and **All** replaces every match in one undoable step. Escape closes the bar.
+`Cmd/Ctrl+F`, or the search button in the bar above the note, opens a find bar under it. It starts with the selected text when the selection is on one line, else with the last search. Matching ignores case. Enter and `Shift+Enter` step to the next and previous match, as do `Cmd/Ctrl+G` and `Cmd/Ctrl+Shift+G`, which also work with the bar closed. In the replace field, Enter or **Replace** replaces the current match and **All** replaces every match in one undoable step. Escape closes the bar.
 
 # Copying a note
 
-The copy button in the header puts the note on the clipboard as rich text. Pasting into Word, Teams, or an email keeps headings, lists, and formatting; pasting into a plain-text target yields the raw Markdown instead. Unsaved edits are included; frontmatter is not.
+The copy button in the bar above the note puts the note on the clipboard as rich text. Pasting into Word, Teams, or an email keeps headings, lists, and formatting; pasting into a plain-text target yields the raw Markdown instead. Unsaved edits are included; frontmatter is not.
 
 Because wiki-links only mean something inside your cave, they are flattened to their visible text in the copied rich text, while regular web links stay clickable. Task checkboxes are converted to ☐/☑ symbols so their state survives the paste.
 

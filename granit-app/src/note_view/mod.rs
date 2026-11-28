@@ -204,6 +204,8 @@ pub enum NoteViewEvent {
         slug: String,
         reveal: Option<Reveal>,
     },
+    /// Show or hide the agent chat (the top bar's button).
+    ToggleChat,
 }
 
 /// A document the editor can open: a note or a note template, by slug.
@@ -263,6 +265,10 @@ enum Note {
     },
 }
 
+/// The widest the note's text column gets, and the padding beside it.
+const PAGE_WIDTH: Pixels = px(680.);
+const PAGE_PADDING: Pixels = px(40.);
+
 /// How many frames a reveal waits for the editor to lay out its target.
 const REVEAL_ATTEMPTS: u8 = 4;
 
@@ -270,6 +276,8 @@ const REVEAL_ATTEMPTS: u8 = 4;
 const REVEAL_MARGIN: Pixels = px(16.);
 
 pub struct NoteView {
+    /// Whether the agent chat is shown, for the top bar's chat button.
+    chat_shown: bool,
     window: AnyWindowHandle,
     note: Note,
     /// The open note's editor, created by [`Self::install_editor`] once the
@@ -391,6 +399,7 @@ impl NoteView {
             copied: None,
             header,
             locked: None,
+            chat_shown: false,
             #[cfg(test)]
             drawn_font: Default::default(),
             _subscriptions: subscriptions,
@@ -1022,9 +1031,8 @@ impl NoteView {
         #[cfg(test)]
         self.drawn_font.set(Some((font_family.clone(), font_size)));
         let area = div()
-            .min_h_full()
-            .px_8()
-            .py_6()
+            .flex_1()
+            .min_h(px(120.))
             // The editor takes its font and text color from the ambient
             // text style.
             .font_family(font_family)
@@ -1053,8 +1061,28 @@ impl NoteView {
                     cx.stop_propagation();
                 }
             }))
-            .child(div().max_w(px(820.)).child(editor));
+            .child(editor);
         self.intercept_completion_keys(area, cx)
+    }
+
+    /// Tell the view whether the agent chat is shown.
+    pub fn set_chat_shown(&mut self, shown: bool, cx: &mut Context<Self>) {
+        if self.chat_shown != shown {
+            self.chat_shown = shown;
+            cx.notify();
+        }
+    }
+
+    /// What the top bar's breadcrumb shows, for tests.
+    #[cfg(test)]
+    pub(super) fn breadcrumb(&self) -> Option<(Option<&'static str>, Vec<String>)> {
+        match &self.note {
+            Note::Loaded(loaded) => Some(header::breadcrumb(
+                loaded.session.kind(),
+                &loaded.images.note_dir,
+            )),
+            _ => None,
+        }
     }
 
     /// Whether an undo now would step back past the loaded body into the
@@ -1194,28 +1222,41 @@ impl Render for NoteView {
             .h_full()
             .flex()
             .flex_col();
-        let session = match &self.note {
+        let (session, folder) = match &self.note {
             Note::Empty => {
+                let muted = theme.muted_foreground;
                 return container
-                    .items_center()
-                    .justify_center()
+                    .child(self.render_top_bar(None, "", cx))
                     .child(
                         div()
-                            .text_color(theme.muted_foreground)
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_color(muted)
                             .child("Select a note in the explorer"),
                     )
                     .into_any_element();
             }
             Note::Failed { message, .. } => {
+                let (danger, message) = (theme.danger, message.clone());
                 return container
-                    .items_center()
-                    .justify_center()
-                    .p_6()
-                    .child(div().text_color(theme.danger).child(message.clone()))
+                    .child(self.render_top_bar(None, "", cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .p_6()
+                            .text_color(danger)
+                            .child(message),
+                    )
                     .into_any_element();
             }
-            Note::Loaded(loaded) => &loaded.session,
+            Note::Loaded(loaded) => (&loaded.session, loaded.images.note_dir.as_str()),
         };
+        let top_bar = self.render_top_bar(Some(session), folder, cx);
         let header = self.render_header(session, cx);
         let find_bar = self.render_find_bar(cx);
         let body = match self.editor.clone() {
@@ -1223,8 +1264,26 @@ impl Render for NoteView {
             None => div().into_any_element(),
         };
         let completion = self.render_completion(cx);
-        container
+        // The page: the header and the editor share one centred column and
+        // one scroll container, so the header scrolls away with the note.
+        // The editor lays out at its full height and never scrolls itself;
+        // caret and reveal scrolling work in window coordinates, so content
+        // above the editor does not disturb them.
+        let page = div()
+            .debug_selector(|| "note-page".into())
+            .w_full()
+            .max_w(PAGE_WIDTH + PAGE_PADDING * 2.)
+            .min_h_full()
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .px(PAGE_PADDING)
+            .pt_8()
+            .pb(px(80.))
             .child(header)
+            .child(body);
+        container
+            .child(top_bar)
             .children(find_bar)
             .child(
                 div()
@@ -1233,7 +1292,7 @@ impl Render for NoteView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
-                    .child(body),
+                    .child(page),
             )
             .children(completion)
             .into_any_element()

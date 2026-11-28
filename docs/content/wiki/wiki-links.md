@@ -48,4 +48,4 @@ In a [[templates|template]] or an agent [[skills-and-tasks#tasks|task]], links m
 
 # Backlinks
 
-Granit tracks backlinks: for any note, it knows which other notes link to it. Backlinks are maintained automatically as you edit, and the note header lists them under a foldable **Backlinks** section — see [[notes-and-markdown#the-note-header]].
+Granit tracks backlinks: for any note, it knows which other notes link to it. Backlinks are maintained automatically as you edit, and the note header counts them; a click on the count lists them — see [[notes-and-markdown#the-note-header]].
