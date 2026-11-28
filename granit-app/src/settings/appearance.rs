@@ -1,10 +1,11 @@
-//! The Appearance page: theme, dark flavour, editor font and chat font.
+//! The Appearance page: theme, dark flavour, accent, editor font and chat
+//! font.
 
 use gpui::SharedString;
 use gpui_kit::component::setting::{
     NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage,
 };
-use granit_types::{AppConfig, DarkFlavour, FontConfig, ThemeChoice};
+use granit_types::{Accent, AppConfig, DarkFlavour, FontConfig, ThemeChoice};
 
 use super::fields::{font_field, number_field};
 use super::{getter, SettingsCtx};
@@ -21,6 +22,10 @@ pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
     let flavours = DarkFlavour::ALL
         .into_iter()
         .map(|flavour| (flavour.config_value().into(), flavour.label().into()))
+        .collect();
+    let accents = Accent::ALL
+        .into_iter()
+        .map(|accent| (accent.config_value().into(), accent.label().into()))
         .collect();
     SettingPage::new("Appearance")
         .icon(AppIcon::Palette)
@@ -59,6 +64,22 @@ pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
                         ),
                     )
                     .description("The Catppuccin flavour the dark theme shows."),
+                )
+                .item(
+                    SettingItem::new(
+                        "Accent",
+                        SettingField::dropdown(
+                            accents,
+                            getter(|config| config.accent.config_value().into()),
+                            ctx.setter(|config, value: SharedString| {
+                                config.accent = Accent::from_config(&value);
+                            }),
+                        ),
+                    )
+                    .description(
+                        "The colour of links, the selected row, primary buttons and focus rings, \
+                         in light and dark.",
+                    ),
                 ),
         )
         .group(font_group(

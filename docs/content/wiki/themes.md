@@ -4,7 +4,7 @@ category: Reference
 tags: [themes, fonts, appearance]
 ---
 
-Granit uses the four [Catppuccin](https://catppuccin.com) flavours, Latte for light and your choice of Frappé, Macchiato or Mocha for dark, and lets you pick the fonts of your notes and of the agent chat, all stored per cave in `.granit/config.yml` and set on the **Appearance** page of the settings (`Cmd/Ctrl+,`). For the full configuration reference, see [[configuration]].
+Granit uses the four [Catppuccin](https://catppuccin.com) flavours, Latte for light and your choice of Frappé, Macchiato or Mocha for dark, with one of Catppuccin's accent colours, and lets you pick the fonts of your notes and of the agent chat, all stored per cave in `.granit/config.yml` and set on the **Appearance** page of the settings (`Cmd/Ctrl+,`). For the full configuration reference, see [[configuration]].
 
 # Themes
 
@@ -37,6 +37,20 @@ Because the theme is stored per cave, different caves can use different themes.
 
 > [!NOTE]
 > Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system. The old name never chooses the flavour: a cave with `theme: catppuccin-mocha` shows Frappé until you set **Dark flavour** to Mocha.
+
+# Accent
+
+The **Accent** setting picks the colour of links, the selected row in the sidebar and lists, the caret in text fields, primary buttons and focus rings, from Catppuccin's 14 accents: Rosewater, Flamingo, Pink, Mauve, Red, Maroon, Peach, Yellow, Green, Teal, Sky, Sapphire, Blue and Lavender. Each flavour has its own shade of every accent, so one choice covers light and dark. The default is Mauve.
+
+It is stored per cave in the `accent` key (the lowercase name) and applies at once. A missing or unknown value reads as `mauve`.
+
+```yml
+accent: blue
+```
+
+The text drawn on the accent, as on a primary button, keeps a contrast of at least 4.5:1: Latte's base or the dark flavours' crust where that reads, else Latte's text colour, black or white.
+
+The accent does not change the colours of code highlighting, of the text selection, or of the info, success, warning and danger colours. With Red, Yellow, Green or Blue as the accent, a primary button can therefore look like a danger, warning, success or info one.
 
 # Fonts
 

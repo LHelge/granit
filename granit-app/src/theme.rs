@@ -6,24 +6,32 @@
 //! way: `base` is the window background, `mantle` the sidebar, secondary and
 //! muted surfaces, `crust` the accent (hover) surface, `surface0` the
 //! borders, `subtext0` the muted text, `text` the foreground and caret, and
-//! `mauve` the primary colour, ring and links. Code-block token colors follow
-//! the Catppuccin syntax palette of each flavour (`highlight`).
+//! `mauve` the primary colour, ring, links and selected-row tint. Code-block
+//! token colors follow the Catppuccin syntax palette of each flavour
+//! (`highlight`).
+//!
+//! **The accent** (`AppConfig::accent`, one of Catppuccin's 14, default
+//! Mauve) replaces mauve: [`with_accent`] patches the parsed theme config
+//! with the accent's colour in that flavour ([`accent_rgb`], from the palette
+//! tables here) and a text colour on it that keeps [`MIN_CONTRAST`]
+//! ([`accent_foreground_rgb`]). Syntax colours and the semantic info /
+//! success / warning / danger colours never follow the accent.
 //!
 //! Views read colors with `cx.theme()` (`gpui_kit::component::ActiveTheme`),
 //! e.g. `cx.theme().sidebar`. Which theme shows is the cave config's
 //! [`ThemeChoice`] (`AppConfig::theme_choice`: light, dark, or the one
 //! matching the window's appearance) and, for dark, its [`DarkFlavour`]
-//! (`AppConfig::dark_flavour`), both settable in the settings view. The root
+//! (`AppConfig::dark_flavour`), all settable in the settings view. The root
 //! view calls [`sync`] when the appearance, the open cave or a theme setting
-//! changes: it installs [`dark_theme`] of the configured flavour as the Kit's
-//! dark theme, then switches the mode. Fonts from the config go through
-//! [`resolve_font`].
+//! changes: it installs Latte and [`dark_theme`] of the configured flavour,
+//! both with the accent, as the Kit's light and dark theme, then switches the
+//! mode. Fonts from the config go through [`resolve_font`].
 
 use std::rc::Rc;
 
-use gpui::{px, App, Pixels, SharedString, Window, WindowAppearance};
+use gpui::{px, App, Hsla, Pixels, SharedString, Window, WindowAppearance};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
-use granit_types::{DarkFlavour, FontConfig, ThemeChoice};
+use granit_types::{Accent, DarkFlavour, FontConfig, ThemeChoice};
 
 use crate::host::Host;
 
@@ -60,36 +68,195 @@ pub fn dark_theme(flavour: DarkFlavour) -> ThemeConfig {
     embedded_theme(dark_theme_name(flavour))
 }
 
+/// A Catppuccin flavour: Latte, the light one, or a dark one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flavour {
+    Latte,
+    Dark(DarkFlavour),
+}
+
+impl Flavour {
+    /// Every flavour, Latte first, then the dark ones lightest first.
+    #[allow(dead_code)] // first used by the preview cards of the Appearance page
+    pub const ALL: [Self; 4] = [
+        Self::Latte,
+        Self::Dark(DarkFlavour::Frappe),
+        Self::Dark(DarkFlavour::Macchiato),
+        Self::Dark(DarkFlavour::Mocha),
+    ];
+
+    /// The flavour's 14 accents, in [`Accent::ALL`]'s order.
+    fn accents(self) -> &'static [u32; 14] {
+        match self {
+            Self::Latte => &LATTE_ACCENTS,
+            Self::Dark(DarkFlavour::Frappe) => &FRAPPE_ACCENTS,
+            Self::Dark(DarkFlavour::Macchiato) => &MACCHIATO_ACCENTS,
+            Self::Dark(DarkFlavour::Mocha) => &MOCHA_ACCENTS,
+        }
+    }
+
+    /// The text on an accent as `themes.json` has it: `base` on Latte,
+    /// `crust` on the dark flavours.
+    fn on_accent(self) -> u32 {
+        match self {
+            Self::Latte => 0xeff1f5,
+            Self::Dark(DarkFlavour::Frappe) => 0x232634,
+            Self::Dark(DarkFlavour::Macchiato) => 0x181926,
+            Self::Dark(DarkFlavour::Mocha) => 0x11111b,
+        }
+    }
+
+    /// The flavour's `text`.
+    fn text(self) -> u32 {
+        match self {
+            Self::Latte => 0x4c4f69,
+            Self::Dark(DarkFlavour::Frappe) => 0xc6d0f5,
+            Self::Dark(DarkFlavour::Macchiato) => 0xcad3f5,
+            Self::Dark(DarkFlavour::Mocha) => 0xcdd6f4,
+        }
+    }
+}
+
+// The accents of the official palette (<https://catppuccin.com/palette>),
+// in `Accent::ALL`'s order: rosewater, flamingo, pink, mauve, red, maroon,
+// peach, yellow, green, teal, sky, sapphire, blue, lavender.
+const LATTE_ACCENTS: [u32; 14] = [
+    0xdc8a78, 0xdd7878, 0xea76cb, 0x8839ef, 0xd20f39, 0xe64553, 0xfe640b, 0xdf8e1d, 0x40a02b,
+    0x179299, 0x04a5e5, 0x209fb5, 0x1e66f5, 0x7287fd,
+];
+const FRAPPE_ACCENTS: [u32; 14] = [
+    0xf2d5cf, 0xeebebe, 0xf4b8e4, 0xca9ee6, 0xe78284, 0xea999c, 0xef9f76, 0xe5c890, 0xa6d189,
+    0x81c8be, 0x99d1db, 0x85c1dc, 0x8caaee, 0xbabbf1,
+];
+const MACCHIATO_ACCENTS: [u32; 14] = [
+    0xf4dbd6, 0xf0c6c6, 0xf5bde6, 0xc6a0f6, 0xed8796, 0xee99a0, 0xf5a97f, 0xeed49f, 0xa6da95,
+    0x8bd5ca, 0x91d7e3, 0x7dc4e4, 0x8aadf4, 0xb7bdf8,
+];
+const MOCHA_ACCENTS: [u32; 14] = [
+    0xf5e0dc, 0xf2cdcd, 0xf5c2e7, 0xcba6f7, 0xf38ba8, 0xeba0ac, 0xfab387, 0xf9e2af, 0xa6e3a1,
+    0x94e2d5, 0x89dceb, 0x74c7ec, 0x89b4fa, 0xb4befe,
+];
+
+/// The contrast the text on the accent keeps (WCAG AA for normal text).
+pub const MIN_CONTRAST: f32 = 4.5;
+
+/// The selected row's tint of the accent in `themes.json`: `29` is 16 % (of
+/// 255), [`crate::ui::accent_tint`]'s alpha.
+const TINT_ALPHA_HEX: &str = "29";
+
+/// `accent`'s colour in `flavour`, as `0xrrggbb`.
+pub fn accent_rgb(accent: Accent, flavour: Flavour) -> u32 {
+    let index = Accent::ALL
+        .iter()
+        .position(|candidate| *candidate == accent)
+        .expect("Accent::ALL has every accent");
+    flavour.accents()[index]
+}
+
+/// `accent`'s colour in `flavour`.
+#[allow(dead_code)] // first used by the accent swatches of the Appearance page
+pub fn accent_color(accent: Accent, flavour: Flavour) -> Hsla {
+    gpui::rgb(accent_rgb(accent, flavour)).into()
+}
+
+/// The text colour drawn on `accent` in `flavour` (`0xrrggbb`): the
+/// flavour's `base` (Latte) or `crust` (dark) as `themes.json` has it, else
+/// its `text`, else black or white, the first that keeps [`MIN_CONTRAST`]
+/// against the accent. Latte's lighter accents and its blue reach it with
+/// none of Latte's own colours.
+pub fn accent_foreground_rgb(accent: Accent, flavour: Flavour) -> u32 {
+    let background = accent_rgb(accent, flavour);
+    let candidates = [flavour.on_accent(), flavour.text(), 0x000000, 0xffffff];
+    candidates
+        .into_iter()
+        .find(|fg| contrast(*fg, background) >= MIN_CONTRAST)
+        .unwrap_or_else(|| {
+            // Unreachable for the palette (a test checks); pick the best.
+            if contrast(0x000000, background) >= contrast(0xffffff, background) {
+                0x000000
+            } else {
+                0xffffff
+            }
+        })
+}
+
+/// The WCAG contrast ratio of two `0xrrggbb` colours, from 1 to 21.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+/// The WCAG relative luminance of a `0xrrggbb` colour.
+fn luminance(rgb: u32) -> f32 {
+    let channel = |shift: u32| {
+        let c = ((rgb >> shift) & 0xff) as f32 / 255.;
+        if c <= 0.039_28 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// `config` (the theme of `flavour`) with `accent` as its primary colour,
+/// focus ring, links, sidebar primary and selected-row tint, and the text on
+/// the primary colour from [`accent_foreground_rgb`]; the caret of text
+/// fields takes the accent too. The text selection (`lavender`) is not the
+/// accent and stays.
+pub fn with_accent(mut config: ThemeConfig, flavour: Flavour, accent: Accent) -> ThemeConfig {
+    let hex = |rgb: u32| SharedString::from(format!("#{rgb:06x}"));
+    let color = hex(accent_rgb(accent, flavour));
+    let foreground = hex(accent_foreground_rgb(accent, flavour));
+    let colors = &mut config.colors;
+    colors.primary = Some(color.clone());
+    colors.ring = Some(color.clone());
+    colors.link = Some(color.clone());
+    colors.sidebar_primary = Some(color.clone());
+    colors.caret = Some(color.clone());
+    colors.list_active = Some(format!("{color}{TINT_ALPHA_HEX}").into());
+    colors.primary_foreground = Some(foreground.clone());
+    colors.sidebar_primary_foreground = Some(foreground);
+    config
+}
+
 /// Install the themes and apply the one the config and the window's
 /// appearance ask for.
 ///
 /// Call after `gpui_kit::init`.
 pub fn install(window: &mut Window, cx: &mut App) {
-    let light = light_theme();
-    Theme::update(cx, |theme| theme.light_theme = Rc::new(light));
     sync(window, cx);
 }
 
 /// Re-apply the theme the config asks for, the window's appearance deciding
-/// when it follows the system: the configured dark flavour becomes the Kit's
-/// dark theme, then [`Theme::change`] loads the theme of the mode (also when
-/// the mode is unchanged, so a new flavour shows at once).
+/// when it follows the system: Latte and the configured dark flavour, each
+/// with the configured accent, become the Kit's light and dark theme, then
+/// [`Theme::change`] loads the theme of the mode (also when the mode is
+/// unchanged, so a new flavour or accent shows at once).
 pub fn sync(window: &mut Window, cx: &mut App) {
-    let (choice, flavour) = configured(cx);
-    let dark = dark_theme(flavour);
-    Theme::update(cx, |theme| theme.dark_theme = Rc::new(dark));
+    let (choice, flavour, accent) = configured(cx);
+    let light = with_accent(light_theme(), Flavour::Latte, accent);
+    let dark = with_accent(dark_theme(flavour), Flavour::Dark(flavour), accent);
+    Theme::update(cx, |theme| {
+        theme.light_theme = Rc::new(light);
+        theme.dark_theme = Rc::new(dark);
+    });
     Theme::change(mode_for(choice, window.appearance()), None, cx);
 }
 
-/// The open cave's theme choice and dark flavour (following the system with
-/// the default flavour before the host is set up).
-fn configured(cx: &App) -> (ThemeChoice, DarkFlavour) {
+/// The open cave's theme choice, dark flavour and accent (following the
+/// system with the defaults before the host is set up).
+fn configured(cx: &App) -> (ThemeChoice, DarkFlavour, Accent) {
     if cx.has_global::<Host>() {
         let core = Host::core(cx);
         let config = core.lock_config();
-        (config.theme_choice(), config.dark_flavour)
+        (config.theme_choice(), config.dark_flavour, config.accent)
     } else {
-        (ThemeChoice::System, DarkFlavour::default())
+        (
+            ThemeChoice::System,
+            DarkFlavour::default(),
+            Accent::default(),
+        )
     }
 }
 
@@ -213,6 +380,127 @@ mod tests {
                 .and_then(|style| style.color);
             assert_eq!(keyword, Some(gpui::rgb(mauve).into()), "{name}");
         }
+    }
+
+    /// The flavour's theme config as parsed from `themes.json`.
+    fn embedded(flavour: Flavour) -> ThemeConfig {
+        match flavour {
+            Flavour::Latte => light_theme(),
+            Flavour::Dark(dark) => dark_theme(dark),
+        }
+    }
+
+    #[test]
+    fn mauve_and_blue_are_the_official_palettes() {
+        // From https://catppuccin.com/palette.
+        let expected = [
+            (Flavour::Latte, 0x8839ef, 0x1e66f5),
+            (Flavour::Dark(DarkFlavour::Frappe), 0xca9ee6, 0x8caaee),
+            (Flavour::Dark(DarkFlavour::Macchiato), 0xc6a0f6, 0x8aadf4),
+            (Flavour::Dark(DarkFlavour::Mocha), 0xcba6f7, 0x89b4fa),
+        ];
+        for (flavour, mauve, blue) in expected {
+            assert_eq!(accent_rgb(Accent::Mauve, flavour), mauve, "{flavour:?}");
+            assert_eq!(accent_rgb(Accent::Blue, flavour), blue, "{flavour:?}");
+        }
+        assert_eq!(
+            accent_color(Accent::Blue, Flavour::Latte),
+            gpui::rgb(0x1e66f5).into()
+        );
+        // A few more, one per flavour.
+        assert_eq!(accent_rgb(Accent::Yellow, Flavour::Latte), 0xdf8e1d);
+        assert_eq!(
+            accent_rgb(Accent::Rosewater, Flavour::Dark(DarkFlavour::Frappe)),
+            0xf2d5cf
+        );
+        assert_eq!(
+            accent_rgb(Accent::Teal, Flavour::Dark(DarkFlavour::Macchiato)),
+            0x8bd5ca
+        );
+        assert_eq!(
+            accent_rgb(Accent::Lavender, Flavour::Dark(DarkFlavour::Mocha)),
+            0xb4befe
+        );
+    }
+
+    #[test]
+    fn the_accents_of_a_flavour_are_distinct() {
+        for flavour in Flavour::ALL {
+            let mut colours = flavour.accents().to_vec();
+            colours.sort();
+            colours.dedup();
+            assert_eq!(colours.len(), 14, "{flavour:?}");
+        }
+    }
+
+    #[test]
+    fn mauve_leaves_the_embedded_themes_unchanged() {
+        for flavour in Flavour::ALL {
+            let plain = embedded(flavour).colors;
+            let accented = with_accent(embedded(flavour), flavour, Accent::Mauve).colors;
+            assert_eq!(accented.primary, plain.primary, "{flavour:?}");
+            assert_eq!(accented.ring, plain.ring, "{flavour:?}");
+            assert_eq!(accented.link, plain.link, "{flavour:?}");
+            assert_eq!(accented.sidebar_primary, plain.sidebar_primary);
+            assert_eq!(accented.list_active, plain.list_active, "{flavour:?}");
+            assert_eq!(accented.primary_foreground, plain.primary_foreground);
+            assert_eq!(
+                accented.sidebar_primary_foreground,
+                plain.sidebar_primary_foreground
+            );
+        }
+    }
+
+    #[test]
+    fn an_accent_patches_the_accent_keys_only() {
+        let flavour = Flavour::Dark(DarkFlavour::Mocha);
+        let plain = embedded(flavour).colors;
+        let blue = with_accent(embedded(flavour), flavour, Accent::Blue).colors;
+        let hex = Some(SharedString::from("#89b4fa"));
+        assert_eq!(blue.primary, hex);
+        assert_eq!(blue.ring, hex);
+        assert_eq!(blue.link, hex);
+        assert_eq!(blue.sidebar_primary, hex);
+        assert_eq!(blue.list_active.as_deref(), Some("#89b4fa29"));
+        assert_eq!(blue.primary_foreground.as_deref(), Some("#11111b"));
+        assert_eq!(blue.caret, hex);
+        assert_eq!(blue.selection, plain.selection);
+        assert_eq!(blue.danger, plain.danger);
+        assert_eq!(blue.background, plain.background);
+    }
+
+    #[test]
+    fn the_text_on_every_accent_keeps_its_contrast() {
+        for flavour in Flavour::ALL {
+            for accent in Accent::ALL {
+                let background = accent_rgb(accent, flavour);
+                let foreground = accent_foreground_rgb(accent, flavour);
+                let ratio = contrast(foreground, background);
+                assert!(
+                    ratio >= MIN_CONTRAST,
+                    "{accent:?} in {flavour:?}: {foreground:06x} on {background:06x} is {ratio:.2}"
+                );
+            }
+            // The dark flavours keep `crust` on every accent, as today.
+            if flavour != Flavour::Latte {
+                for accent in Accent::ALL {
+                    assert_eq!(accent_foreground_rgb(accent, flavour), flavour.on_accent());
+                }
+            }
+        }
+        // Latte keeps `base` where it reads, as on mauve today.
+        assert_eq!(
+            accent_foreground_rgb(Accent::Mauve, Flavour::Latte),
+            0xeff1f5
+        );
+    }
+
+    #[test]
+    fn contrast_matches_wcag() {
+        assert!((contrast(0x000000, 0xffffff) - 21.).abs() < 0.01);
+        assert!((contrast(0x777777, 0x777777) - 1.).abs() < 0.001);
+        // #767676 on white is the well-known 4.54:1.
+        assert!((contrast(0x767676, 0xffffff) - 4.54).abs() < 0.01);
     }
 
     #[test]

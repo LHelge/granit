@@ -45,7 +45,8 @@ pub struct ConfigChange {
     pub agent: bool,
     /// What the host should do with the RAG index.
     pub rag: RagIndexAction,
-    /// The theme changed: its mode (`theme`) or the dark flavour.
+    /// The theme changed: its mode (`theme`), the dark flavour or the
+    /// accent.
     pub theme: bool,
     /// A font setting (`markdown_font`, `reading_font`, `agent_font`) changed.
     pub fonts: bool,
@@ -98,7 +99,9 @@ impl CoreState {
         Ok(Some(ConfigChange {
             agent,
             rag: rag_index_action(&old.agent.rag, &new.agent.rag),
-            theme: new.theme != old.theme || new.dark_flavour != old.dark_flavour,
+            theme: new.theme != old.theme
+                || new.dark_flavour != old.dark_flavour
+                || new.accent != old.accent,
             fonts: new.markdown_font != old.markdown_font
                 || new.reading_font != old.reading_font
                 || new.agent_font != old.agent_font,
@@ -259,6 +262,22 @@ mod tests {
         assert!(change.theme);
         assert!(!change.agent);
         assert!(saved_yaml(&dir).contains("dark_flavour: mocha"));
+    }
+
+    #[test]
+    fn an_accent_change_is_a_theme_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+
+        let change = state
+            .update_config(|config| config.accent = granit_types::Accent::Blue)
+            .unwrap()
+            .expect("a change");
+
+        assert!(change.theme);
+        assert!(!change.agent);
+        assert!(!change.fonts);
+        assert!(saved_yaml(&dir).contains("accent: blue"));
     }
 
     #[test]
