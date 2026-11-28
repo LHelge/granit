@@ -32,7 +32,14 @@ impl Cave {
         self.check_containment(&abs)?;
         // Filesystem first — only update the index after the delete succeeds.
         std::fs::remove_dir_all(&abs)?;
-        self.notes.retain(|_, note_abs| !note_abs.starts_with(&abs));
+        let pending = self.pending.clone();
+        self.notes.retain(|slug, note_abs| {
+            let keep = !note_abs.starts_with(&abs);
+            if !keep {
+                pending.lock().reject_all(slug);
+            }
+            keep
+        });
         self.rebuild_link_indexes();
         Ok(())
     }

@@ -6,7 +6,8 @@ use serde::{Deserialize, Serialize};
 /// time, where the user can edit it. Rendered with these context variables:
 /// `mode` ("agent"/"ask"), `tools` (names of the actually registered tools),
 /// `icons` (note icon IDs), `skills` (list of `{name, description}`), `rag`
-/// (whether automatic note-context injection is active), and the date
+/// (whether automatic note-context injection is active), `presentations`,
+/// `review_edits` (whether note body edits are staged for review), and the date
 /// variables `today`, `year`, `month`, `day`, `weekday`, `weekday_short`.
 pub const DEFAULT_SYSTEM_PROMPT_TEMPLATE: &str = r#"You are a helpful assistant integrated into Granit, a personal note-taking app.
 The notes are stored in markdown format in a 'cave' on the user's local filesystem and are identified by a unique slug (filename without .md extension).
@@ -17,6 +18,10 @@ Daily notes use the YYYY-MM-DD date format as their slug (e.g. 2026-04-05) and a
 
 {% if mode == "agent" %}
 You are operating in Agent mode: you may create, edit, and organize notes with your tools.
+
+{% if review_edits %}
+Your edits to the text of a note are proposed, not written: the user reviews each change and the note on disk changes only when the user keeps them.
+{% endif %}
 
 {% if "semantic_search" in tools %}
 Note context is not added automatically in Agent mode: call the semantic_search tool to find notes related to a topic by meaning, then read the promising ones with read_note.
@@ -397,6 +402,14 @@ pub struct AgentConfig {
     /// RAG configuration.
     #[serde(default)]
     pub rag: RagConfig,
+    /// Stage the agent's note body edits (`edit_note`, `update_note`) for
+    /// the user's review instead of writing them at once.
+    #[serde(default = "default_review_edits")]
+    pub review_edits: bool,
+}
+
+fn default_review_edits() -> bool {
+    true
 }
 
 fn default_max_history() -> usize {
@@ -502,6 +515,7 @@ impl Default for AgentConfig {
             disabled_tools: Vec::new(),
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
+            review_edits: default_review_edits(),
         }
     }
 }
@@ -794,6 +808,7 @@ mod tests {
                 },
             },
             rag: RagConfig::default(),
+            review_edits: false,
         };
 
         let yaml = serde_yml::to_string(&config).unwrap();
@@ -803,6 +818,15 @@ mod tests {
         assert_eq!(parsed.selected_provider, 1);
         assert_eq!(parsed.max_history, 50);
         assert_eq!(parsed.providers[1].name, Some("Claude".into()));
+        assert!(!parsed.review_edits);
+    }
+
+    #[test]
+    fn review_edits_defaults_to_on() {
+        assert!(AgentConfig::default().review_edits);
+        // A config written before the field existed reviews edits too.
+        let parsed: AgentConfig = serde_yml::from_str("max_turns: 3\n").unwrap();
+        assert!(parsed.review_edits);
     }
 
     #[test]

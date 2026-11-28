@@ -346,6 +346,8 @@ pub async fn restore_with<A: BackupApi>(
                 }
                 *open = None;
             }
+            // The closed cave's staged agent edits go with it.
+            state.pending_edits().clear();
             state.reset_agent();
             let swap_root = cave_path.clone();
             match blocking(move || restore::restore_in_place(&plaintext, &swap_root)).await {

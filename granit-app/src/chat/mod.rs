@@ -255,6 +255,9 @@ impl ChatPanel {
         if self.stream.take().is_none() {
             return;
         }
+        // Interim until the review view (Bears dpa.jc): a tool that staged
+        // an edit before the stop delivered no result.
+        cave_ops::keep_all_pending(cx);
         self.running = None;
         #[cfg(test)]
         {
@@ -572,6 +575,8 @@ impl ChatPanel {
                         this.update(cx, |this, cx| this.on_tool_call(&info, cx))
                     }
                     Some(Ok(AgentStreamItem::ToolResult)) => this.update(cx, |_, cx| {
+                        // Interim until the review view (Bears dpa.jc).
+                        cave_ops::keep_all_pending(cx);
                         CaveEvents::emit(CaveEvent::NotesChanged, cx);
                     }),
                     Some(Ok(AgentStreamItem::Other)) => Ok(()),
@@ -610,6 +615,8 @@ impl ChatPanel {
     fn finish(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
         self.stream = None;
         self.running = None;
+        // Interim until the review view (Bears dpa.jc).
+        cave_ops::keep_all_pending(cx);
         let pushed = self.transcript.finish_reply();
         self.push_view(pushed, cx);
         self.record(message, reply, generation, cx);
@@ -623,6 +630,8 @@ impl ChatPanel {
         warn!("The agent reply failed: {message}");
         self.stream = None;
         self.running = None;
+        // Interim until the review view (Bears dpa.jc).
+        cave_ops::keep_all_pending(cx);
         self.show_error(message, cx);
     }
 

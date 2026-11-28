@@ -262,6 +262,7 @@ impl Cave {
 
         std::fs::remove_file(&abs_path)?;
         self.notes.remove(slug);
+        self.pending.lock().reject_all(slug);
         self.rebuild_link_indexes();
         Ok(())
     }
@@ -356,6 +357,7 @@ impl Cave {
         self.notes.remove(old_slug);
         self.notes.insert(new_name.to_string(), new_abs.clone());
         self.rewrite_wiki_links_for_rename(old_slug, new_name);
+        self.pending.lock().rename_note(old_slug, new_name);
         self.rebuild_link_indexes();
 
         let rel = self.relative_path(&new_abs);
@@ -441,6 +443,7 @@ impl Cave {
             self.notes.remove(old_slug);
             self.notes.insert(new_name.to_string(), final_abs.clone());
             self.rewrite_wiki_links_for_rename(old_slug, new_name);
+            self.pending.lock().rename_note(old_slug, new_name);
         }
         self.rebuild_link_indexes();
 

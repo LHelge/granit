@@ -386,6 +386,31 @@ fn note_rows_show_their_icon_and_favorite_star(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn staged_agent_edits_are_written_by_the_interim_keep(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let _app = App::with_cave(dir.path(), cx);
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body("b", "# B\n\nStaged.\n"))
+            .unwrap();
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
+        NOTE_B,
+        "staging writes nothing"
+    );
+
+    cx.update(crate::cave_ops::keep_all_pending);
+    cx.run_until_parked();
+
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
+        "# B\n\nStaged.\n"
+    );
+    assert!(cx.update(|cx| Host::core(cx).pending_edits().is_empty()));
+}
+
+#[gpui::test]
 fn no_cave_at_startup_paints_the_open_prompt(cx: &mut TestAppContext) {
     let app = App::start(HostOptions::default(), StartupCave::None, cx);
     assert!(!cx.did_prompt_for_paths());

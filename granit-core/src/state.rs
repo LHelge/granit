@@ -6,7 +6,7 @@ use parking_lot::{Mutex, MutexGuard};
 use crate::agent::vectordb::CaveVectorIndex;
 use crate::agent::{Agent, AgentError};
 use crate::backup::OperationGuard;
-use crate::cave::{Cave, CaveError};
+use crate::cave::{Cave, CaveError, PendingEdits, SharedPendingEdits};
 use granit_types::AppConfig;
 
 /// Shared handle to the currently open cave, used by `CoreState` and agent tools.
@@ -39,6 +39,8 @@ pub struct CoreState {
     agent: Mutex<Option<Agent>>,
     agent_generation: AtomicU64,
     vector_index: Mutex<Option<CaveVectorIndex>>,
+    /// The agent's staged note edits, shared with the installed cave.
+    pending_edits: SharedPendingEdits,
     /// Held by the running backup or restore (`backup_guard`).
     pub(crate) backup_guard: OperationGuard,
 }
@@ -51,8 +53,16 @@ impl CoreState {
             agent: Mutex::new(None),
             agent_generation: AtomicU64::new(0),
             vector_index: Mutex::new(None),
+            pending_edits: SharedPendingEdits::default(),
             backup_guard: OperationGuard::default(),
         }
+    }
+
+    /// The agent's staged, unreviewed note edits of the open cave. Read
+    /// what you need and drop the guard: never call into the cave while
+    /// holding it (the cave's own operations take this lock under theirs).
+    pub fn pending_edits(&self) -> MutexGuard<'_, PendingEdits> {
+        self.pending_edits.lock()
     }
 
     pub fn lock_config(&self) -> MutexGuard<'_, AppConfig> {
@@ -75,8 +85,16 @@ impl CoreState {
         self.lock_cave().as_ref().map(|c| c.path().to_path_buf())
     }
 
+    /// Replace the open cave (`None` closes it). The staged edits belong to
+    /// the old cave and are dropped; a new cave shares the core's staging
+    /// area.
     pub fn set_cave(&self, cave: Option<Cave>) {
-        *self.lock_cave() = cave;
+        let mut guard = self.lock_cave();
+        *guard = cave.map(|mut cave| {
+            cave.attach_pending_edits(self.pending_edits.clone());
+            cave
+        });
+        self.pending_edits.lock().clear();
     }
 
     pub fn set_vector_index(&self, index: Option<CaveVectorIndex>) {

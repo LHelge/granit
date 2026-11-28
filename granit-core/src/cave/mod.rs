@@ -4,6 +4,7 @@ mod folders;
 mod header;
 mod helpers;
 mod notes;
+pub mod pending;
 mod presentations;
 mod search;
 mod tags;
@@ -16,6 +17,9 @@ pub use header::{normalize_tag, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
 pub use helpers::{Document, DocumentMeta, RenderedDocument};
+pub use pending::{
+    Change, PendingEdits, PendingError, PendingSummary, SharedPendingEdits, WordRanges,
+};
 pub use presentations::PRESENTATIONS_DIR;
 pub use search::{LineMatch, NoteMatches};
 use std::collections::HashMap;
@@ -54,6 +58,10 @@ pub struct Cave {
     active_slug: Option<String>,
     /// Whether the notes/backlinks/templates indexes have been populated.
     scanned: bool,
+    /// The agent's staged edits, shared with the `CoreState` that installs
+    /// this cave (`attach_pending_edits`); renames and deletes keep them in
+    /// step.
+    pending: SharedPendingEdits,
 }
 
 impl Cave {
@@ -73,7 +81,37 @@ impl Cave {
             presentations: HashMap::new(),
             active_slug: None,
             scanned: false,
+            pending: SharedPendingEdits::default(),
         }
+    }
+
+    /// The agent's staged edits of this cave's notes.
+    pub fn pending_edits(&self) -> &SharedPendingEdits {
+        &self.pending
+    }
+
+    /// Share `pending` as this cave's staging area (the `CoreState`'s, when
+    /// it installs the cave).
+    pub fn attach_pending_edits(&mut self, pending: SharedPendingEdits) {
+        self.pending = pending;
+    }
+
+    /// The body the agent's next edit of `slug` builds on: its staged
+    /// proposal when it has one, else the body on disk.
+    pub fn staged_or_disk_body(&self, slug: &str) -> Result<String, CaveError> {
+        if let Some(body) = self.pending.lock().staged_body(slug) {
+            return Ok(body);
+        }
+        Ok(self.read_note(slug)?.content)
+    }
+
+    /// Stage `proposed` as the new body of `slug` for the user's review
+    /// instead of writing it (the agent's edits with `agent.review_edits`
+    /// on). The note must exist.
+    pub fn stage_note_body(&self, slug: &str, proposed: &str) -> Result<(), CaveError> {
+        let disk = self.read_note(slug)?.content;
+        self.pending.lock().stage(slug, &disk, proposed);
+        Ok(())
     }
 
     /// Populate the in-memory indexes (notes, backlinks, templates) by

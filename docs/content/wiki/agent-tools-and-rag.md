@@ -44,6 +44,19 @@ The agent has access to the following tools. Read-only tools are available in bo
 > [!WARNING]
 > In Agent mode the agent can create, edit, move, and delete notes and folders. These actions write to your files. Review what the agent proposes, and keep your cave under version control or backed up if you let the agent make changes unattended.
 
+# Reviewed edits {#reviewed-edits}
+
+With `agent.review_edits` on (the default, see [[configuration]]), `edit_note` and `update_note` do not write the note's text: they stage the new text, and the note on disk keeps its old text until the change is kept. The agent is told so in its tool results (`"staged": true`) and in the [[system-prompt|default system prompt]]. Several edits to the same note in one conversation add up to one set of changes against the text the note had before the first of them.
+
+- `read_note` returns the staged text of a note that has unreviewed changes and says so, so the agent's next edit builds on its earlier ones. The other read tools (`search_content`, `list_todos`, `semantic_search`) read the notes on disk and do not see staged text.
+- Only the text is staged. An icon or presentation change in `update_note` is written at once, as are creating, renaming, moving and deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
+- Renaming or moving a note keeps its staged changes; deleting it drops them. Staged changes are kept in memory only: opening another cave or closing the app drops them.
+
+> [!NOTE]
+> The review view is not in the app yet. Until it is, Granit keeps every staged change as soon as the tool that made it finishes, so the agent's edits are written as before.
+
+With `review_edits` off, both tools write the note at once.
+
 # Disabling tools
 
 You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
