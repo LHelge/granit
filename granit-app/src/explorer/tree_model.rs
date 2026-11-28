@@ -175,6 +175,19 @@ fn collect_visible(nodes: &[TreeNode], expanded: &HashSet<String>, slugs: &mut V
     }
 }
 
+/// The slugs of every note of the tree, top to bottom, collapsed folders
+/// included.
+pub fn all_note_slugs(nodes: &[TreeNode]) -> Vec<String> {
+    let mut slugs = Vec::new();
+    for node in nodes {
+        match node {
+            TreeNode::Note(meta) => slugs.push(meta.slug.clone()),
+            TreeNode::Folder { children, .. } => slugs.extend(all_note_slugs(children)),
+        }
+    }
+    slugs
+}
+
 /// The folders containing the cave-relative `relative_path`, outermost first:
 /// `"a/b/note.md"` gives `["a", "a/b"]`.
 pub fn ancestor_folders(relative_path: &str) -> Vec<String> {
@@ -234,6 +247,19 @@ mod tests {
                 TreeNode::Folder { name, .. } => name.as_str(),
             })
             .collect()
+    }
+
+    #[test]
+    fn all_note_slugs_list_every_note_in_tree_order() {
+        let nodes = build_tree(
+            vec![
+                note("z", "z.md"),
+                note("b", "sub/b.md"),
+                note("c", "sub/deep/c.md"),
+            ],
+            vec!["empty".into()],
+        );
+        assert_eq!(all_note_slugs(&nodes), ["b", "c", "z"]);
     }
 
     #[test]

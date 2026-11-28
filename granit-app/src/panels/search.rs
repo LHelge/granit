@@ -10,6 +10,8 @@
 
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder as _;
+use gpui::InteractiveElement as _;
 use gpui::{
     div, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
     SharedString, Styled, Subscription, Task, Window,
@@ -72,6 +74,8 @@ fn search_rows(results: Vec<NoteMatches>) -> Vec<SearchRow> {
 pub struct SearchRows {
     query: String,
     rows: Vec<SearchRow>,
+    /// The notes whose agent changes wait for review, by slug.
+    pending: std::collections::HashSet<String>,
     error: Option<SharedString>,
 }
 
@@ -165,6 +169,13 @@ impl ListDelegate for SearchRows {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(slug.clone()),
                     )
+                    .when(self.pending.contains(slug), |row| {
+                        let selector = format!("search-review-{slug}");
+                        row.child(
+                            ui::review_dot(("search-review", ix.row), cx)
+                                .debug_selector(move || selector),
+                        )
+                    })
                     .child(ui::count(*matches, cx)),
             ),
             SearchRow::Line { text, .. } => item.child(
@@ -217,6 +228,7 @@ impl SearchPanel {
         let rows = SearchRows {
             query: String::new(),
             rows: Vec::new(),
+            pending: Default::default(),
             error: None,
         };
         let list = cx.new(|cx| ListState::new(rows, window, cx).searchable(true));
@@ -227,6 +239,15 @@ impl SearchPanel {
                 }
             }),
             cx.subscribe(&CaveEvents::entity(cx), |this, _, _, cx| {
+                // The review dots of the rows already listed.
+                let pending = crate::review_ops::pending_summary(cx)
+                    .into_iter()
+                    .map(|entry| entry.slug)
+                    .collect();
+                this.list.update(cx, |list, cx| {
+                    list.delegate_mut().pending = pending;
+                    cx.notify();
+                });
                 if this.visible {
                     this.refresh(cx);
                 } else {

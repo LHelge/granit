@@ -2,10 +2,10 @@
 id: dpa
 title: "Epic: Review the agent's edits before they are written"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:40:52.086372220Z"
-updated: "2026-11-28T21:40:52.086372220Z"
+updated: "2026-11-28T23:38:06.075769809Z"
 tags:
   - agent
   - frontend

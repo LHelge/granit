@@ -80,6 +80,12 @@ fn render_row(
 ) -> ListItem {
     let item = entry.item();
     let target = Entry::from_item_id(&item.id);
+    let review = match (explorer.upgrade(), &target) {
+        (Some(explorer), Some(target)) => {
+            explorer.read(cx).marks_review(target, entry.is_expanded())
+        }
+        _ => false,
+    };
     let (meta, rename_input, multi_selected, dragged) = match (explorer.upgrade(), &target) {
         (Some(explorer), Some(target)) => {
             let explorer = explorer.read(cx);
@@ -149,6 +155,13 @@ fn render_row(
             .text_color(theme.warning)
     });
 
+    // Left of the star: agent changes wait for review in this note, or in
+    // a note of this collapsed folder.
+    let review_dot = review.then(|| {
+        let selector = format!("review-dot-{}", item.id);
+        ui::review_dot(("review-dot", ix), cx).debug_selector(move || selector)
+    });
+
     let renaming = rename_input.is_some();
     let label = match rename_input {
         Some(input) => div()
@@ -184,6 +197,7 @@ fn render_row(
                 .child(chevron)
                 .child(icon)
                 .child(label)
+                .children(review_dot)
                 .children(star),
         );
 
