@@ -19,7 +19,7 @@ The port starts on a pinned, slightly old stack: gpui-kit 0.10 (0.11 pins a gpui
 
 ## Acceptance Criteria
 
-- [ ] When packetThrower/zorite-editor#5 is in a release, the `[patch.crates-io]` fork pin is removed (closes the last criterion of `baa.ac`); decide then whether the fresh-editor-per-note workaround stays
+- [x] When packetThrower/zorite-editor#5 is in a release, the `[patch.crates-io]` fork pin is removed (closes the last criterion of `baa.ac`); decide then whether the fresh-editor-per-note workaround stays
 - [ ] When packetThrower/zorite-editor#6 (cached `line_starts`; layout was quadratic in note size, see `baa.s9`) is in a release, check that the 6,907-line fixture note scrolls smoothly. Until then the fork pin does not carry it, so large notes are slow
 - [ ] When a zorite-editor release builds on the gpui-pre that a newer gpui-kit pins, move both, with one gpui-pre in `cargo tree`
 - [ ] Note whether the official `gpui` crate (0.2.2 on 2026-11-26) has caught up and whether to switch from `gpui-pre`
@@ -43,3 +43,7 @@ Workarounds in `granit-app/src/note_view/` that an upstream zorite-editor change
 - No selection setter: `NoteView::select_range` fakes one with `replace_and_mark_text_in_range` + `unmark_text` and swallows the `Changed` echo (`selection_echo`). Needs a public `select_range(range)`. Re-check this workaround whenever the zorite pin moves: if the echo stops firing, the next real edit is swallowed.
 - No multi-cursor: select-next moves the single selection instead of adding one.
 - Optional: route Copy/Cut through `set_clipboard_writer` to put HTML on normal copies (`granit-app/src/clipboard.rs`).
+
+## zorite-editor 0.11.8 (2026-11-28)
+
+Both PRs (#5, #6) are in 0.11.8; the `[patch.crates-io]` fork pin is gone and `granit-app` requires 0.11.8. Still one `gpui-pre` in the lock file; the app's 248 tests pass. Not yet done by hand: scrolling the 6,907-line note, and the decision on the fresh-editor-per-note workaround.

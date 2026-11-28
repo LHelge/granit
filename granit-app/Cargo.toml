@@ -26,9 +26,9 @@ gpui-kit = { version = "0.10", features = [
     "tree-sitter-typescript",
     "tree-sitter-yaml",
 ] }
-# The live-preview note editor. Patched to the fork with the stale-layout
-# input fix in the workspace `Cargo.toml` until a release carries it.
-zorite-editor = "0.11"
+# The live-preview note editor. 0.11.8 is the first release with the
+# stale-layout input fix and the cached line starts.
+zorite-editor = "0.11.8"
 granit-core = { path = "../granit-core" }
 granit-types = { path = "../granit-types" }
 icondata_core = "0.1.0"
