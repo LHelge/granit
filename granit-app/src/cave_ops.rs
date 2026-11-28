@@ -134,41 +134,6 @@ pub fn save_note(slug: &str, body: &str, cx: &mut App) -> Result<DocumentMeta, C
     Ok(meta)
 }
 
-/// Interim, until the review view lands (Bears `dpa.jc`): write every edit
-/// the agent staged, so the user sees the agent's edits written as before.
-/// Each note is kept whole through the core's save path; a note that
-/// changed on disk since its edit was staged is skipped and stays staged.
-/// Emits `NotesChanged` when anything was written.
-pub fn keep_all_pending(cx: &mut App) {
-    let core = Host::core(cx);
-    let slugs: Vec<String> = core
-        .pending_edits()
-        .summary()
-        .into_iter()
-        .map(|entry| entry.slug)
-        .collect();
-    let mut written = false;
-    for slug in slugs {
-        let kept = core.with_cave(|cave| {
-            let disk = cave.read_note(&slug)?.content;
-            let body = cave.pending_edits().lock().keep_all(&slug, &disk)?;
-            cave.save_note(&slug, &body)?;
-            cave.pending_edits().lock().advance_base(&slug, &body);
-            Ok(())
-        });
-        match kept {
-            Ok(()) => {
-                schedule_index_update(slug, cx);
-                written = true;
-            }
-            Err(err) => warn!("Failed to write the agent's edit of {slug}: {err}"),
-        }
-    }
-    if written {
-        CaveEvents::emit(CaveEvent::NotesChanged, cx);
-    }
-}
-
 /// What the header of the note `slug` shows: its tags, icon and favorite
 /// flag, dates, word count, reading time and backlinks.
 pub fn note_header(slug: &str, cx: &App) -> Result<DocumentHeader, CaveError> {

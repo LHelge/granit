@@ -80,6 +80,9 @@ with two targets:
   are saved before the restore starts, and the open note cannot be edited until the
   restore is done.
 
+Neither restore starts while changes of the agent wait for
+[[ai-agent#reviewing-edits|review]]: keep or reject them first.
+
 After a roll-back the previous contents are kept beside the cave folder as
 `<cave>.pre-restore-<timestamp>`. That directory is your escape hatch: nothing deletes
 it automatically, so once you have confirmed the restore did what you wanted, delete it

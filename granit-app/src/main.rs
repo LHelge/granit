@@ -45,6 +45,7 @@ mod last_cave;
 mod note_view;
 mod panels;
 mod resize;
+mod review_ops;
 mod runtime;
 mod settings;
 mod shortcuts;
@@ -87,7 +88,7 @@ fn main() {
             clipboard::init(cx);
             workspace::bind_keys(cx);
             cx.bind_keys([KeyBinding::new(workspace::QUIT_KEY, Quit, None)]);
-            cx.on_action(|_: &Quit, cx: &mut App| cx.quit());
+            cx.on_action(|_: &Quit, cx: &mut App| workspace::quit(cx));
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

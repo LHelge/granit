@@ -34,6 +34,7 @@
 
 use std::path::PathBuf;
 
+use gpui::PromptLevel;
 use gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, Context, Entity, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathPromptOptions,
@@ -66,6 +67,7 @@ use crate::panels::{
     TemplatesPanel, TodosPanel,
 };
 use crate::resize::PanelResize;
+use crate::review_ops;
 use crate::settings::{SettingsEvent, SettingsView};
 use crate::theme;
 use crate::ui;
@@ -131,7 +133,23 @@ enum CaveStatus {
     Open(PathBuf),
 }
 
+/// The answers of the dialog that asks about the agent's unreviewed
+/// changes before the cave is switched or the app closes.
+pub const KEEP_PENDING_ANSWER: &str = "Keep all";
+pub const DISCARD_PENDING_ANSWER: &str = "Discard";
+
+/// What the user was doing when the agent's unreviewed changes were asked
+/// about, done once they are kept or discarded.
+enum AfterReview {
+    OpenCave(PathBuf),
+    CloseWindow,
+    Quit,
+}
+
 pub struct Workspace {
+    window: gpui::AnyWindowHandle,
+    /// The dialog about the agent's unreviewed changes is open.
+    asking_about_pending: bool,
     status: CaveStatus,
     /// Why the last attempt to open a cave failed. Any cave that was open
     /// stays open.
@@ -188,6 +206,23 @@ impl Workspace {
         let agent_files = cx.new(AgentFilesPanel::new);
         let note_view = cx.new(|cx| NoteView::new(window, cx));
         let chat = cx.new(|cx| ChatPanel::new(window, cx));
+        // The agent reads the open note as the editor shows it.
+        let open_note = note_view.downgrade();
+        chat.update(cx, |chat, _| {
+            chat.set_before_send(move |cx| {
+                open_note
+                    .update(cx, |view, cx| view.save_before_leaving(cx))
+                    .unwrap_or(Ok(()))
+            })
+        });
+        // Closing the window writes pending edits first (a failed save
+        // keeps it open, with the error shown) and asks about the agent's
+        // unreviewed changes.
+        let this = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            this.update(cx, |this, cx| this.may_close(cx))
+                .unwrap_or(true)
+        });
         let on_panel = |this: &mut Self, event: &PanelEvent, cx: &mut Context<Self>| match event {
             PanelEvent::OpenNote { slug, reveal } => {
                 this.open_note_at(slug.clone(), reveal.clone(), cx)
@@ -290,6 +325,8 @@ impl Workspace {
             }),
         ];
         let mut this = Self {
+            window: window.window_handle(),
+            asking_about_pending: false,
             status: CaveStatus::Closed,
             open_error: None,
             explorer,
@@ -668,7 +705,111 @@ impl Workspace {
             cx.notify();
             return;
         }
+        // The agent's staged changes live in memory, with the open cave.
+        if review_ops::has_pending(cx) {
+            self.ask_about_pending(AfterReview::OpenCave(path), cx);
+            return;
+        }
         self.open_cave_with_notice(path, None, cx);
+    }
+
+    /// Whether the window may close now: pending edits are written, and no
+    /// change of the agent waits for review (then the user is asked, and
+    /// the window closes once they are kept or discarded).
+    fn may_close(&mut self, cx: &mut Context<Self>) -> bool {
+        let failed = self
+            .note_view
+            .update(cx, |view, cx| view.save_before_leaving(cx))
+            .is_err();
+        if failed {
+            return false;
+        }
+        if review_ops::has_pending(cx) {
+            self.ask_about_pending(AfterReview::CloseWindow, cx);
+            return false;
+        }
+        true
+    }
+
+    /// Ask what to do with the agent's unreviewed changes, which do not
+    /// outlive the open cave: keep them all, discard them all, or cancel.
+    /// `then` runs once they are kept or discarded.
+    fn ask_about_pending(&mut self, then: AfterReview, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.asking_about_pending, true) {
+            return;
+        }
+        let notes = review_ops::pending_summary(cx).len();
+        let detail = format!(
+            "The agent changed {} that you have neither kept nor rejected. Unreviewed changes \
+             are not saved: keep them all, or discard them.",
+            match notes {
+                1 => "1 note".to_string(),
+                notes => format!("{notes} notes"),
+            }
+        );
+        let window = self.window;
+        cx.spawn(async move |this, cx| {
+            // Asked from a task: the window is not at hand while it
+            // dispatches the event that got us here.
+            let answer = cx.update_window(window, |_, window, cx| {
+                window.prompt(
+                    PromptLevel::Warning,
+                    "Keep the agent's unreviewed changes?",
+                    Some(&detail),
+                    &[KEEP_PENDING_ANSWER, DISCARD_PENDING_ANSWER, "Cancel"],
+                    cx,
+                )
+            });
+            let answer = match answer {
+                Ok(answer) => answer.await.ok(),
+                Err(_) => None,
+            };
+            this.update(cx, |this, cx| this.answer_about_pending(answer, then, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    fn answer_about_pending(
+        &mut self,
+        answer: Option<usize>,
+        then: AfterReview,
+        cx: &mut Context<Self>,
+    ) {
+        self.asking_about_pending = false;
+        if matches!(answer, Some(0 | 1)) {
+            // A reply still running must not stage more once the answer
+            // is acted on: what it staged then would be dropped unasked.
+            self.chat.update(cx, |chat, cx| chat.stop_reply(cx));
+        }
+        match answer {
+            Some(0) => {
+                // A note that changed on disk cannot be kept: stay, so its
+                // review can be looked at.
+                if let Some((slug, err)) = review_ops::keep_everything(cx).first() {
+                    self.open_error =
+                        Some(format!("The agent's changes to {slug} were not kept: {err}").into());
+                    cx.notify();
+                    return;
+                }
+            }
+            Some(1) => review_ops::reject_everything(cx),
+            _ => return,
+        }
+        match then {
+            AfterReview::OpenCave(path) => self.open_cave_with_notice(path, None, cx),
+            AfterReview::Quit => cx.quit(),
+            AfterReview::CloseWindow => {
+                let window = self.window;
+                // Once this update is over: the window cannot be reached
+                // from inside it.
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, _| window.remove_window())
+                        .ok();
+                });
+            }
+        }
     }
 
     /// [`Self::open_cave`], showing `notice` in the sidebar once it is open
@@ -742,6 +883,16 @@ impl Workspace {
     /// failures reach the backup views through [`BackupOps`].
     pub fn restore_backup(&mut self, request: RestoreRequest, cx: &mut Context<Self>) {
         let in_place = matches!(request.target, RestoreTarget::CurrentCave);
+        // A restore ends with another cave open (or this one replaced),
+        // which drops the agent's staged changes: they are decided first.
+        if review_ops::has_pending(cx) {
+            backup_ops::report_restore_failure(
+                "Not restoring: keep or reject the agent's changes that wait for review first"
+                    .into(),
+                cx,
+            );
+            return;
+        }
         if in_place {
             if let Err(err) = self.save_before_switch(cx) {
                 warn!("Not restoring over the open cave: {err}");
@@ -1486,6 +1637,25 @@ pub const QUIT_KEY: &str = "cmd-q";
 #[cfg(not(target_os = "macos"))]
 pub const QUIT_KEY: &str = "ctrl-q";
 
+/// The main window's workspace, for [`quit`].
+struct MainWorkspace(gpui::WeakEntity<Workspace>);
+
+impl gpui::Global for MainWorkspace {}
+
+/// Quit the app. While changes of the agent wait for review the workspace
+/// asks first what to do with them, wherever the focus is.
+pub fn quit(cx: &mut App) {
+    let workspace = cx
+        .try_global::<MainWorkspace>()
+        .and_then(|main| main.0.upgrade());
+    match workspace {
+        Some(workspace) if review_ops::has_pending(cx) => workspace.update(cx, |workspace, cx| {
+            workspace.ask_about_pending(AfterReview::Quit, cx)
+        }),
+        _ => cx.quit(),
+    }
+}
+
 /// Open the main window with the Catppuccin theme installed and a
 /// [`Workspace`] as its content (inside GPUI Kit's root, which hosts menus
 /// and popovers). Call after [`Host::init`].
@@ -1508,6 +1678,8 @@ pub fn open_main_window(
     };
     gpui_kit::open_window(options, cx, |window, cx| {
         theme::install(window, cx);
-        cx.new(|cx| Workspace::new(startup, window, cx))
+        let workspace = cx.new(|cx| Workspace::new(startup, window, cx));
+        cx.set_global(MainWorkspace(workspace.downgrade()));
+        workspace
     })
 }

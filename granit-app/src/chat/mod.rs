@@ -54,6 +54,7 @@ use crate::config_ops::{self, ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::resize::PanelResize;
+use crate::review_ops;
 use crate::runtime;
 use crate::ui;
 use links::{classify, LinkTarget, LinkTargets};
@@ -103,6 +104,9 @@ struct Exchange {
     generation: u64,
 }
 
+/// What runs before a message is sent, and may refuse it.
+type BeforeSend = Box<dyn Fn(&mut gpui::App) -> Result<(), String>>;
+
 pub struct ChatPanel {
     /// The rendered conversation.
     view: Entity<TextViewState>,
@@ -136,6 +140,12 @@ pub struct ChatPanel {
     attached: Vec<AttachedNote>,
     /// The panel's width follows a drag of its left edge.
     resize: PanelResize,
+    /// Run before a message goes to the agent; an error keeps it from
+    /// being sent (see [`Self::set_before_send`]).
+    before_send: Option<BeforeSend>,
+    /// The revision of the core's staged edits last announced (see
+    /// [`Self::announce_staged`]).
+    staged_revision: u64,
     /// The prompt last handed to the agent, for tests.
     #[cfg(test)]
     last_prompt: Option<String>,
@@ -200,6 +210,8 @@ impl ChatPanel {
             active_note: None,
             attached: Vec::new(),
             resize: PanelResize::new("chat-panel-edge", HandleEdge::Leading, MIN_WIDTH, MAX_WIDTH),
+            before_send: None,
+            staged_revision: Host::core(cx).pending_edits().revision(),
             #[cfg(test)]
             last_prompt: None,
             running: None,
@@ -216,6 +228,44 @@ impl ChatPanel {
         this.follow_tail(cx);
         this.tasks = agent_ops::list_tasks(cx);
         this
+    }
+
+    /// Announce [`CaveEvent::PendingEditsChanged`] if the agent's tools
+    /// staged an edit for review since this last looked. Called after every
+    /// tool result and when a reply ends, since the tools stage on the
+    /// tokio runtime and cannot announce it themselves.
+    fn announce_staged(&mut self, cx: &mut Context<Self>) {
+        let revision = Host::core(cx).pending_edits().revision();
+        if std::mem::replace(&mut self.staged_revision, revision) != revision {
+            review_ops::announce(cx);
+        }
+    }
+
+    /// Run `hook` before every message goes to the agent. The workspace
+    /// writes the open note's unsaved edits in it, so the agent reads (and
+    /// stages its edits against) the note as the editor shows it; if they
+    /// cannot be written, the message is not sent and the error is shown.
+    pub fn set_before_send(
+        &mut self,
+        hook: impl Fn(&mut gpui::App) -> Result<(), String> + 'static,
+    ) {
+        self.before_send = Some(Box::new(hook));
+    }
+
+    /// Run the before-send hook; `false`, with the error shown, when it
+    /// refuses the message.
+    fn ready_to_send(&mut self, cx: &mut Context<Self>) -> bool {
+        let result = match &self.before_send {
+            Some(hook) => hook(cx),
+            None => Ok(()),
+        };
+        match result {
+            Ok(()) => true,
+            Err(err) => {
+                self.show_error(&format!("The message was not sent: {err}"), cx);
+                false
+            }
+        }
     }
 
     /// Whether a reply is streaming.
@@ -255,9 +305,8 @@ impl ChatPanel {
         if self.stream.take().is_none() {
             return;
         }
-        // Interim until the review view (Bears dpa.jc): a tool that staged
-        // an edit before the stop delivered no result.
-        cave_ops::keep_all_pending(cx);
+        // A tool that staged an edit before the stop delivered no result.
+        self.announce_staged(cx);
         self.running = None;
         #[cfg(test)]
         {
@@ -406,6 +455,9 @@ impl ChatPanel {
 
     fn on_cave_event(&mut self, event: &CaveEvent, cx: &mut Context<Self>) {
         self.tasks = agent_ops::list_tasks(cx);
+        // Whatever was staged, kept or rejected until now has been (or is
+        // being) announced.
+        self.staged_revision = Host::core(cx).pending_edits().revision();
         if *event == CaveEvent::Opened {
             // A new cave brings its own config; its agent starts empty.
             // The workspace calls `shown` next when the panel is shown.
@@ -475,6 +527,11 @@ impl ChatPanel {
         if raw.trim().is_empty() || !self.can_send(cx) {
             return;
         }
+        // Checked before the input is cleared, so a refused message stays
+        // typed.
+        if !self.ready_to_send(cx) {
+            return;
+        }
         self.input
             .update(cx, |input, cx| input.set_value("", window, cx));
         self.submit(raw, cx);
@@ -483,6 +540,9 @@ impl ChatPanel {
     /// Send `raw` as typed: a `/task` invocation renders the task's prompt
     /// with the rest as its input, anything else is sent as it is.
     pub fn submit(&mut self, raw: String, cx: &mut Context<Self>) {
+        if !self.ready_to_send(cx) {
+            return;
+        }
         let invocation = parse_task_invocation(&raw, &self.tasks);
         // A new message brings the view back to the bottom.
         self.follow_tail(cx);
@@ -574,10 +634,9 @@ impl ChatPanel {
                     Some(Ok(AgentStreamItem::ToolCall(info))) => {
                         this.update(cx, |this, cx| this.on_tool_call(&info, cx))
                     }
-                    Some(Ok(AgentStreamItem::ToolResult)) => this.update(cx, |_, cx| {
-                        // Interim until the review view (Bears dpa.jc).
-                        cave_ops::keep_all_pending(cx);
+                    Some(Ok(AgentStreamItem::ToolResult)) => this.update(cx, |this, cx| {
                         CaveEvents::emit(CaveEvent::NotesChanged, cx);
+                        this.announce_staged(cx);
                     }),
                     Some(Ok(AgentStreamItem::Other)) => Ok(()),
                     Some(Ok(AgentStreamItem::Done)) | None => break,
@@ -615,8 +674,7 @@ impl ChatPanel {
     fn finish(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
         self.stream = None;
         self.running = None;
-        // Interim until the review view (Bears dpa.jc).
-        cave_ops::keep_all_pending(cx);
+        self.announce_staged(cx);
         let pushed = self.transcript.finish_reply();
         self.push_view(pushed, cx);
         self.record(message, reply, generation, cx);
@@ -630,8 +688,7 @@ impl ChatPanel {
         warn!("The agent reply failed: {message}");
         self.stream = None;
         self.running = None;
-        // Interim until the review view (Bears dpa.jc).
-        cave_ops::keep_all_pending(cx);
+        self.announce_staged(cx);
         self.show_error(message, cx);
     }
 

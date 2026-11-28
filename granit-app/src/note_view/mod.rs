@@ -23,7 +23,8 @@
 //! backlinks above the editor), [`save`] (save bookkeeping), [`wiki_links`]
 //! (link parsing and completion ranking), [`links`] (navigation and the
 //! `[[` popup), [`alerts`] (`> [!` alert completion in the same popup),
-//! [`find`] (the find and replace bar), [`images`], [`style`] and
+//! [`find`] (the find and replace bar), [`review`] (the agent's staged
+//! changes, shown instead of the editor), [`images`], [`style`] and
 //! [`commands`] (link, task and select-next shortcuts, copy as HTML).
 
 mod alerts;
@@ -32,6 +33,7 @@ mod find;
 mod header;
 mod images;
 mod links;
+mod review;
 mod save;
 mod style;
 mod wiki_links;
@@ -43,10 +45,10 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    div, px, AnyWindowHandle, App, AppContext as _, Context, Entity, EventEmitter, Focusable,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels,
-    Point, Render, ScrollHandle, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Task, Window,
+    div, prelude::FluentBuilder as _, px, AnyWindowHandle, App, AppContext as _, Context, Entity,
+    EventEmitter, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{kbd::Kbd, v_flex, ActiveTheme, Icon, IconName, Sizable as _, Theme};
 
@@ -96,6 +98,22 @@ gpui_kit::actions!(
         /// Select the word at the caret, or the next occurrence of the
         /// selection.
         SelectNext,
+        /// Next agent change.
+        ///
+        /// Make the next of the agent's changes current, while reviewing.
+        NextChange,
+        /// Previous agent change.
+        ///
+        /// Make the previous of the agent's changes current, while reviewing.
+        PreviousChange,
+        /// Keep the agent's change.
+        ///
+        /// Write the current change of the agent to the note.
+        KeepChange,
+        /// Reject the agent's change.
+        ///
+        /// Drop the current change of the agent.
+        RejectChange,
     ]
 );
 
@@ -150,6 +168,30 @@ pub const SELECT_NEXT_KEY: &str = "cmd-d";
 #[cfg(not(target_os = "macos"))]
 pub const SELECT_NEXT_KEY: &str = "ctrl-d";
 
+/// The next of the agent's changes, while its review is shown.
+#[cfg(target_os = "macos")]
+pub const NEXT_CHANGE_KEY: &str = "cmd-down";
+#[cfg(not(target_os = "macos"))]
+pub const NEXT_CHANGE_KEY: &str = "ctrl-down";
+
+/// The previous of the agent's changes.
+#[cfg(target_os = "macos")]
+pub const PREVIOUS_CHANGE_KEY: &str = "cmd-up";
+#[cfg(not(target_os = "macos"))]
+pub const PREVIOUS_CHANGE_KEY: &str = "ctrl-up";
+
+/// Keep the current change of the agent.
+#[cfg(target_os = "macos")]
+pub const KEEP_CHANGE_KEY: &str = "cmd-enter";
+#[cfg(not(target_os = "macos"))]
+pub const KEEP_CHANGE_KEY: &str = "ctrl-enter";
+
+/// Reject the current change of the agent.
+#[cfg(target_os = "macos")]
+pub const REJECT_CHANGE_KEY: &str = "cmd-backspace";
+#[cfg(not(target_os = "macos"))]
+pub const REJECT_CHANGE_KEY: &str = "ctrl-backspace";
+
 /// The editor inside the note view. zorite-editor's own bindings live in its
 /// `Editor` context, one level deeper than [`KEY_CONTEXT`], so a key that
 /// replaces one of them is bound here: at the same depth, the later binding
@@ -169,6 +211,13 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new(INSERT_LINK_KEY, InsertLink, context),
         gpui::KeyBinding::new(TOGGLE_TASK_KEY, ToggleTask, context),
         gpui::KeyBinding::new(SELECT_NEXT_KEY, SelectNext, Some(EDITOR_KEY_CONTEXT)),
+    ]);
+    let review = Some(review::REVIEW_KEY_CONTEXT);
+    cx.bind_keys([
+        gpui::KeyBinding::new(NEXT_CHANGE_KEY, NextChange, review),
+        gpui::KeyBinding::new(PREVIOUS_CHANGE_KEY, PreviousChange, review),
+        gpui::KeyBinding::new(KEEP_CHANGE_KEY, KeepChange, review),
+        gpui::KeyBinding::new(REJECT_CHANGE_KEY, RejectChange, review),
     ]);
 }
 
@@ -339,6 +388,13 @@ pub struct NoteView {
     /// Why the note cannot be edited now (a restore replaces the cave);
     /// shown instead of the note while set.
     locked: Option<SharedString>,
+    /// The review of the agent's staged changes to the open note, shown
+    /// instead of the editor while it has any.
+    review: Option<review::Review>,
+    /// Focus of the review, for its keys.
+    review_focus: gpui::FocusHandle,
+    /// A review just began: it takes the focus if the editor had it.
+    review_wants_focus: bool,
     /// The font the editor area was last drawn with, for tests.
     #[cfg(test)]
     drawn_font: std::cell::Cell<Option<(SharedString, Pixels)>>,
@@ -349,15 +405,6 @@ impl EventEmitter<NoteViewEvent> for NoteView {}
 
 impl NoteView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Write pending edits before the window closes; a failed save keeps
-        // the window open so the error stays visible.
-        let this = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            this.update(cx, |this, cx| {
-                !matches!(this.flush(cx), FlushOutcome::Failed(_))
-            })
-            .unwrap_or(true)
-        });
         let subscriptions = vec![
             cx.on_app_quit(|this, cx| {
                 this.flush(cx);
@@ -407,6 +454,9 @@ impl NoteView {
             copied: None,
             header,
             locked: None,
+            review: None,
+            review_focus: cx.focus_handle(),
+            review_wants_focus: false,
             chat_shown: false,
             #[cfg(test)]
             drawn_font: Default::default(),
@@ -607,6 +657,9 @@ impl NoteView {
         self.follow_note_dir(cx);
         // Frontmatter, dates and backlinks may have changed either way.
         self.refresh_header(cx);
+        // The agent may have staged changes to the note, or the last one
+        // was kept or rejected.
+        self.refresh_review(cx);
         let Note::Loaded(loaded) = &self.note else {
             return;
         };
@@ -753,6 +806,8 @@ impl NoteView {
         self.refresh_links(cx);
         self.header.reset();
         self.refresh_header(cx);
+        self.review = None;
+        self.refresh_review(cx);
         if matches!(self.note, Note::Loaded(_)) {
             let generation = self.load_generation;
             let window = self.window;
@@ -1261,6 +1316,8 @@ fn load_text(editor: &mut EditorState, body: &str, cx: &mut Context<EditorState>
 impl Render for NoteView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.apply_pending_scroll(window, cx);
+        self.sync_review_focus(window, cx);
+        let reviewing = self.review.is_some();
         let theme = cx.theme();
         // Locked: neither the editor, the header nor the find bar is drawn,
         // and the view's actions are not bound, so nothing reaches the note.
@@ -1283,12 +1340,17 @@ impl Render for NoteView {
         let container = div()
             .key_context(KEY_CONTEXT)
             .on_action(cx.listener(Self::on_save))
-            .on_action(cx.listener(Self::on_find))
-            .on_action(cx.listener(Self::on_find_next))
-            .on_action(cx.listener(Self::on_find_previous))
-            .on_action(cx.listener(Self::on_insert_link))
-            .on_action(cx.listener(Self::on_toggle_task))
-            .on_action(cx.listener(Self::on_select_next))
+            // While the agent's changes are reviewed the editor is not
+            // shown, so nothing finds in it or edits it.
+            .when(!reviewing, |container| {
+                container
+                    .on_action(cx.listener(Self::on_find))
+                    .on_action(cx.listener(Self::on_find_next))
+                    .on_action(cx.listener(Self::on_find_previous))
+                    .on_action(cx.listener(Self::on_insert_link))
+                    .on_action(cx.listener(Self::on_toggle_task))
+                    .on_action(cx.listener(Self::on_select_next))
+            })
             .flex_1()
             .min_w_0()
             .h_full()
@@ -1320,6 +1382,9 @@ impl Render for NoteView {
             Note::Loaded(loaded) => (&loaded.session, loaded.images.note_dir.as_str()),
         };
         let top_bar = self.render_top_bar(Some(session), folder, cx);
+        if let Some(review) = self.render_review(cx) {
+            return container.child(top_bar).child(review).into_any_element();
+        }
         let header = self.render_header(session, cx);
         let find_bar = self.render_find_bar(cx);
         let body = match self.editor.clone() {

@@ -253,8 +253,9 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
 
 - `review_edits` (boolean, default `true`) — whether the agent's changes to the text of a note
   (`edit_note`, `update_note`) are staged for your review instead of written to the note at once.
-  `false` makes them write immediately. Not in the settings yet. See
-  [[agent-tools-and-rag#reviewed-edits]].
+  `false` makes them write immediately. It is the **Review edits** switch on the **Agent** page
+  of the settings, which cannot be turned off while changes wait for review. See
+  [[ai-agent#reviewing-edits]] and [[agent-tools-and-rag#reviewed-edits]].
 
 ## RAG
 

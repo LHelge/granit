@@ -50,6 +50,10 @@ pub enum CaveEvent {
     },
     /// The agent skill or task no longer exists.
     AgentDocRemoved { kind: AgentDocKind, name: String },
+    /// The agent's staged edits changed: one was staged, kept or rejected
+    /// (see [`crate::review_ops`]). No file changed by this alone; a kept
+    /// change also announces `NotesChanged`.
+    PendingEditsChanged,
 }
 
 /// The kinds of agent documents in `.granit/agent/`, each a name namespace

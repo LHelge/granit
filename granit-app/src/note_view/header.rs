@@ -37,7 +37,7 @@ use gpui_kit::component::{
     input::{Input, InputEvent, InputState},
     popover::Popover,
     tooltip::Tooltip,
-    v_flex, ActiveTheme, Icon, IconName, Sizable,
+    v_flex, ActiveTheme, Disableable as _, Icon, IconName, Sizable,
 };
 use granit_core::cave::{DocumentHeader, HeaderEdit};
 use granit_types::{search_note_icons, NoteIconEntry};
@@ -581,7 +581,10 @@ impl NoteView {
                 .with_size(px(12.))
                 .text_color(muted.opacity(0.7))
         };
+        let reviewing = self.reviewing();
         let (dot, status, status_color): (_, SharedString, _) = match session.status() {
+            // The agent's changes wait in the review; the file is as saved.
+            _ if reviewing => (theme.warning, "Edited by the agent".into(), muted),
             SaveStatus::Clean => (theme.success, "Saved".into(), muted),
             SaveStatus::Edited => (theme.warning, "Edited".into(), muted),
             SaveStatus::Failed(err) => (
@@ -648,8 +651,17 @@ impl NoteView {
             // The selectors let tests find the buttons to click them.
             .child(
                 div().debug_selector(|| "note-find".into()).child(
-                    ui::icon_button("note-find", IconName::Search, "Find and replace")
-                        .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx))),
+                    ui::icon_button(
+                        "note-find",
+                        IconName::Search,
+                        if reviewing {
+                            super::review::REVIEWING_TOOLTIP
+                        } else {
+                            "Find and replace"
+                        },
+                    )
+                    .disabled(reviewing)
+                    .on_click(cx.listener(|this, _, window, cx| this.open_find(window, cx))),
                 ),
             )
             .child(
@@ -661,12 +673,15 @@ impl NoteView {
                         } else {
                             IconName::Copy
                         },
-                        if self.just_copied() {
+                        if reviewing {
+                            super::review::REVIEWING_TOOLTIP
+                        } else if self.just_copied() {
                             "Copied"
                         } else {
                             "Copy note as rich text"
                         },
                     )
+                    .disabled(reviewing)
                     .on_click(cx.listener(|this, _, _, cx| this.copy_as_html(cx))),
                 ),
             )
