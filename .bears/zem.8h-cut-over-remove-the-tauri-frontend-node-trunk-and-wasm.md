@@ -1,10 +1,10 @@
 ---
 id: zem.8h
 title: "Cut over: remove the Tauri frontend, Node, Trunk and wasm"
-status: open
+status: done
 priority: P1
 created: "2026-11-26T21:10:30.012817Z"
-updated: "2026-11-27T07:09:14.276248274Z"
+updated: "2026-11-28T16:51:55.747541002Z"
 tags:
   - gpui
   - port
@@ -61,3 +61,11 @@ Once the GPUI app has feature parity, delete the old frontend and its toolchain 
 - Mermaid and presentations are not rebuilt first (`zem.t7`): the mermaid bundle and the presentation window go with the Tauri app; the presentation rendering in `granit-core` stays.
 - `granit-core` still offers presentations to the agent: the `presentations` prompt variable, the default system prompt's text about them, the `presentation` argument of the note tools, and templates copying the field. The docs no longer mention any of it; decide here whether the agent keeps it while the app cannot present.
 - `ci.yml` still builds and tests the Tauri app and the wasm frontend; the release workflow no longer does.
+
+## Done (2026-11-28)
+
+Landed as `21844df` (binary `granit`, icons and model in `granit-app/`) and `44a9bc1` (Tauri app and web toolchain removed). Workspace clippy and the tests pass; the Linux packages build under the new names and the AppImage loads the bundled model; CI and a Windows installer build (run 46166831420) are green.
+
+- The agent keeps its presentation knowledge and the core its presentation rendering (owner informed; `74m` may show them in the browser).
+- Left for the first release: the macOS bundle executable name (`Contents/MacOS/granit`, assumed by the workflow's check), the installer run over a real Tauri install, and an old Tauri app updating to this one (`zem.8j`, `zem.nb`).
+- Follow-ups not done: stale `npm`/`wasm-pack` permissions in `.claude/settings.json`; the 98 MB Linux binary; the unreferenced `app-icon.png`; the `TAURI_SIGNING_*` secret names.
