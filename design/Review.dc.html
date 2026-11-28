@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Granit: reviewing the agent's edits</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:var(--accent)}a:hover{color:var(--text)}
+.g,.f-mocha{--base:#1e1e2e;--mantle:#181825;--crust:#11111b;--s0:#313244;--s1:#45475a;--ov:#7f849c;--sub:#a6adc8;--text:#cdd6f4;--mauve:#cba6f7;--blue:#89b4fa;--green:#a6e3a1;--yellow:#f9e2af;--red:#f38ba8;--peach:#fab387;--accent:var(--mauve)}
+.f-macchiato{--base:#24273a;--mantle:#1e2030;--crust:#181926;--s0:#363a4f;--s1:#494d64;--ov:#8087a2;--sub:#a5adcb;--text:#cad3f5;--mauve:#c6a0f6;--blue:#8aadf4;--green:#a6da95;--yellow:#eed49f;--red:#ed8796;--peach:#f5a97f}
+.f-frappe{--base:#303446;--mantle:#292c3c;--crust:#232634;--s0:#414559;--s1:#51576d;--ov:#949cbb;--sub:#a5adce;--text:#c6d0f5;--mauve:#ca9ee6;--blue:#8caaee;--green:#a6d189;--yellow:#e5c890;--red:#e78284;--peach:#ef9f76}
+.f-latte{--base:#eff1f5;--mantle:#e6e9ef;--crust:#dce0e8;--s0:#ccd0da;--s1:#bcc0cc;--ov:#6c6f85;--sub:#5c5f77;--text:#4c4f69;--mauve:#8839ef;--blue:#1e66f5;--green:#40a02b;--yellow:#df8e1d;--red:#d20f39;--peach:#fe640b}
+.g{--tint:color-mix(in srgb,var(--accent) 16%,transparent);--add:color-mix(in srgb,var(--green) 16%,transparent);--del:color-mix(in srgb,var(--red) 14%,transparent)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ib{border:0;background:none;color:var(--sub);width:28px;height:28px;border-radius:6px;display:grid;place-items:center;padding:0;cursor:pointer;flex:none}
+.tb{border:0;background:none;color:var(--sub);width:32px;height:32px;border-radius:8px;display:grid;place-items:center;padding:0;cursor:pointer;flex:none}
+.tb.on{background:var(--tint);color:var(--accent)}
+.row{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:6px;color:var(--text);white-space:nowrap;overflow:hidden}
+.row.on{background:var(--tint);color:var(--accent);font-weight:500}
+.row svg{color:var(--ov)}
+.row.on svg{color:var(--accent)}
+.dot{width:6px;height:6px;border-radius:3px;background:var(--peach);flex:none}
+.btn{border:1px solid var(--s1);background:none;color:var(--text);font:inherit;font-size:12px;height:26px;padding:0 10px;border-radius:6px;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.btn.keep{border-color:transparent;background:var(--accent);color:var(--crust);font-weight:600}
+.btn.sm{height:22px;padding:0 8px;background:var(--mantle)}
+.ln{display:flex;gap:12px;padding:1px 16px 1px 0}
+.ln .s{width:28px;flex:none;text-align:center;font-family:'JetBrains Mono',ui-monospace,monospace;font-size:13px;color:var(--ov);user-select:none}
+.ln.add{background:var(--add)}.ln.add .s{color:var(--green)}
+.ln.del{background:var(--del)}.ln.del .s{color:var(--red)}
+.ln.del .t{text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--red) 60%,transparent);color:var(--sub)}
+.ln .t{flex:1;min-width:0}
+ins{text-decoration:none;background:color-mix(in srgb,var(--green) 30%,transparent);border-radius:3px;padding:0 1px}
+del{background:color-mix(in srgb,var(--red) 28%,transparent);border-radius:3px;padding:0 1px}
+.hunk{border:1px solid var(--s0);border-radius:10px;overflow:hidden;margin:12px 0}
+.hunk.cur{border-color:var(--accent)}
+.hh{display:flex;align-items:center;gap:8px;height:34px;padding:0 8px 0 12px;background:var(--mantle);border-bottom:1px solid var(--s0);font-size:12px;color:var(--sub)}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="height: 100vh; min-height: 820px; display: flex; background: var(--base); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4">
+
+<nav aria-label="Sidebar panels" style="width: 48px; flex: none; background: var(--crust); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0">
+<button class="tb on" aria-label="Explorer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3z"></path></svg></button>
+<button class="tb" aria-label="Search"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16.500 16.500L21 21"></path></svg></button>
+<button class="tb" aria-label="Todos"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6l2 2 3-3M4 15l2 2 3-3M13 7h7M13 16h7"></path></svg></button>
+</nav>
+
+<aside style="width: 272px; flex: none; background: var(--mantle); border-right: 1px solid var(--s0); display: flex; flex-direction: column; min-height: 0">
+<div style="display: flex; align-items: center; height: 44px; padding: 0 12px; font-weight: 600; font-size: 14px; flex: none">My cave</div>
+<div style="display: flex; align-items: center; height: 28px; padding: 0 12px; flex: none"><span style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sub)">Notes</span></div>
+<div style="flex: 1; min-height: 0; padding: 4px 8px; display: flex; flex-direction: column; gap: 1px">
+<div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg>Daily</div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"></path></svg><span style="flex: 1">2026-11-28</span><span class="dot" role="img" aria-label="Has edits to review"></span></div>
+<div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg>Projects</div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg>Design notes</div>
+<div class="row on" style="padding-left: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l6-2 4 2 6-2v16l-6 2-4-2-6 2zM10 3v16M14 5v16"></path></svg><span style="flex: 1">Granit roadmap</span><span class="dot" role="img" aria-label="Has edits to review"></span></div>
+<div class="row" style="padding-left: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg>Reading list</div>
+</div>
+<div style="flex: none; display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-top: 1px solid var(--s0); color: var(--sub); font-size: 12px"><span>8 notes</span><span style="flex: 1"></span><span class="dot" aria-hidden="true"></span><span>2 to review</span></div>
+</aside>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 20px; color: var(--sub); font-size: 12px">
+<span style="color: var(--text)">Granit roadmap</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px"><span class="dot" aria-hidden="true"></span>Edited by the agent</span>
+</div>
+
+<div style="flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 20px; padding: 8px 8px 8px 14px; border-radius: 10px; background: var(--mantle); border: 1px solid var(--s0)">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: var(--accent)"><path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800z"></path></svg>
+<span style="font-weight: 600">3 changes to review</span>
+<span style="color: var(--sub)"><span style="color: var(--green)">+5</span> <span style="color: var(--red)">−2</span> lines · the note on disk is unchanged until you keep them</span>
+<div style="flex: 1"></div>
+<span style="color: var(--sub); font-size: 12px">1 of 3</span>
+<button class="ib" aria-label="Previous change"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 14l5-5 5 5"></path></svg></button>
+<button class="ib" aria-label="Next change"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></button>
+<button class="btn">Reject all</button>
+<button class="btn keep">Keep all</button>
+</div>
+
+<div style="flex: 1; min-height: 0; overflow: auto">
+<article style="max-width: 680px; margin: 0 auto; padding: 20px 40px 80px; font-size: 16px; line-height: 1.5">
+<h1 style="margin: 0 0 8px; font-size: 30px; line-height: 1.2; font-weight: 700">Granit roadmap</h1>
+<div class="ln"><span class="s"></span><span class="t">The GPUI port is done. Next up is a look and feel pass, see <a href="#n" style="text-decoration: none">Design notes</a>.</span></div>
+
+<div class="hunk cur">
+<div class="hh"><span>Change 1 · This month</span><div style="flex: 1"></div><button class="btn sm">Reject</button><button class="btn sm keep">Keep</button></div>
+<div style="padding: 6px 0">
+<div class="ln"><span class="s"></span><span class="t" style="font-size: 22px; font-weight: 650">This month</span></div>
+<div class="ln"><span class="s"></span><span class="t">☑ Port the editor</span></div>
+<div class="ln del"><span class="s">−</span><span class="t">☐ Add the remaining Catppuccin flavours</span></div>
+<div class="ln add"><span class="s">+</span><span class="t">☐ Add the <ins>Macchiato and Mocha</ins> flavours</span></div>
+<div class="ln add"><span class="s">+</span><span class="t">☐ Let the user choose the accent colour</span></div>
+<div class="ln"><span class="s"></span><span class="t">☐ Rework the sidebar</span></div>
+</div>
+</div>
+
+<div class="hunk">
+<div class="hh"><span>Change 2 · Themes table</span><div style="flex: 1"></div><button class="btn sm">Reject</button><button class="btn sm keep">Keep</button></div>
+<div style="padding: 6px 0">
+<div class="ln"><span class="s"></span><span class="t mono" style="font-size: 13px">| Latte | light |</span></div>
+<div class="ln add"><span class="s">+</span><span class="t mono" style="font-size: 13px">| Frappé | dark |</span></div>
+<div class="ln add"><span class="s">+</span><span class="t mono" style="font-size: 13px">| Macchiato | dark |</span></div>
+<div class="ln"><span class="s"></span><span class="t mono" style="font-size: 13px">| Mocha | dark |</span></div>
+</div>
+</div>
+
+<div class="hunk">
+<div class="hh"><span>Change 3 · Last paragraph</span><div style="flex: 1"></div><span style="display: inline-flex; align-items: center; gap: 6px; color: var(--green)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px"><path d="M5 12l5 5 9-10"></path></svg>Kept</span><button class="btn sm">Undo</button></div>
+<div style="padding: 6px 0">
+<div class="ln del"><span class="s">−</span><span class="t">Themes are stored <del>globally</del>.</span></div>
+<div class="ln add"><span class="s">+</span><span class="t">Themes are stored <ins>per cave</ins>.</span></div>
+</div>
+</div>
+</article>
+</div>
+</main>
+
+<aside aria-label="Agent chat" style="width: 340px; flex: none; background: var(--mantle); border-left: 1px solid var(--s0); display: flex; flex-direction: column; min-height: 0">
+<div style="flex: none; height: 44px; display: flex; align-items: center; padding: 0 14px; font-weight: 600; font-size: 14px">Agent</div>
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.55">
+<div style="align-self: flex-end; max-width: 85%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--s0)">Update the roadmap with the theme work and add it to today's note.</div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--green)"><path d="M5 12l5 5 9-10"></path></svg><span class="mono">edit_note</span><span>Granit roadmap</span></div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); margin-top: -6px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--green)"><path d="M5 12l5 5 9-10"></path></svg><span class="mono">edit_note</span><span>2026-11-28</span></div>
+<div>I split the flavours item in two, filled in the themes table and corrected where themes are stored.</div>
+
+<div style="border: 1px solid var(--s1); border-radius: 12px; background: var(--base); overflow: hidden; font-size: 13px">
+<div style="display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-bottom: 1px solid var(--s0); font-weight: 600"><span class="dot" aria-hidden="true"></span>2 notes to review</div>
+<a href="#n" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; background: var(--tint); color: var(--text); text-decoration: none"><span style="flex: 1">Granit roadmap</span><span style="color: var(--green)">+5</span><span style="color: var(--red)">−2</span></a>
+<a href="#n" style="display: flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; color: var(--text); text-decoration: none"><span style="flex: 1">2026-11-28</span><span style="color: var(--green)">+3</span><span style="color: var(--red)">−0</span></a>
+<div style="display: flex; gap: 8px; justify-content: flex-end; padding: 8px; border-top: 1px solid var(--s0)"><button class="btn">Reject all</button><button class="btn keep">Keep all</button></div>
+</div>
+</div>
+<div style="flex: none; padding: 0 12px 12px">
+<label for="review-input" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Message the agent</label>
+<textarea id="review-input" rows="2" placeholder="Ask for another change" style="display: block; width: 100%; box-sizing: border-box; border: 1px solid var(--s1); border-radius: 12px; outline: 0; resize: none; background: var(--base); color: var(--text); font: inherit; font-size: 14px; padding: 10px 12px"></textarea>
+</div>
+</aside>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"flavour":{"editor":"enum","options":["Latte","Frappé","Macchiato","Mocha"],"default":"Mocha"},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const flavour = { 'Latte': 'latte', 'Frappé': 'frappe', 'Macchiato': 'macchiato', 'Mocha': 'mocha' }[this.props.flavour ?? 'Mocha'] || 'mocha';
+return { themeClass: 'g f-' + flavour };
+}
+}
+</script>
+</body>
+</html>

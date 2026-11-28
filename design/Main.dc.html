@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Granit main window</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+a{color:var(--accent)}a:hover{color:var(--text)}
+.g,.f-mocha{--base:#1e1e2e;--mantle:#181825;--crust:#11111b;--s0:#313244;--s1:#45475a;--ov:#7f849c;--sub:#a6adc8;--text:#cdd6f4;--mauve:#cba6f7;--blue:#89b4fa;--green:#a6e3a1;--yellow:#f9e2af;--red:#f38ba8;--peach:#fab387;--teal:#94e2d5;--pink:#f5c2e7;--accent:var(--mauve)}
+.f-macchiato{--base:#24273a;--mantle:#1e2030;--crust:#181926;--s0:#363a4f;--s1:#494d64;--ov:#8087a2;--sub:#a5adcb;--text:#cad3f5;--mauve:#c6a0f6;--blue:#8aadf4;--green:#a6da95;--yellow:#eed49f;--red:#ed8796;--peach:#f5a97f;--teal:#8bd5ca;--pink:#f5bde6}
+.f-frappe{--base:#303446;--mantle:#292c3c;--crust:#232634;--s0:#414559;--s1:#51576d;--ov:#949cbb;--sub:#a5adce;--text:#c6d0f5;--mauve:#ca9ee6;--blue:#8caaee;--green:#a6d189;--yellow:#e5c890;--red:#e78284;--peach:#ef9f76;--teal:#81c8be;--pink:#f4b8e4}
+.f-latte{--base:#eff1f5;--mantle:#e6e9ef;--crust:#dce0e8;--s0:#ccd0da;--s1:#bcc0cc;--ov:#6c6f85;--sub:#5c5f77;--text:#4c4f69;--mauve:#8839ef;--blue:#1e66f5;--green:#40a02b;--yellow:#df8e1d;--red:#d20f39;--peach:#fe640b;--teal:#179299;--pink:#ea76cb}
+.a-mauve{--accent:var(--mauve)}.a-blue{--accent:var(--blue)}.a-teal{--accent:var(--teal)}.a-green{--accent:var(--green)}.a-peach{--accent:var(--peach)}.a-pink{--accent:var(--pink)}
+.g{--tint:color-mix(in srgb,var(--accent) 16%,transparent)}
+svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.ib{border:0;background:none;color:var(--sub);width:28px;height:28px;border-radius:6px;display:grid;place-items:center;padding:0;cursor:pointer;flex:none}
+.ib:hover{background:var(--s0);color:var(--text)}
+.tb{border:0;background:none;color:var(--sub);width:32px;height:32px;border-radius:8px;display:grid;place-items:center;padding:0;cursor:pointer;flex:none}
+.tb:hover{background:var(--s0)}
+.tb.on{background:var(--tint);color:var(--accent)}
+.row{display:flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:6px;color:var(--text);white-space:nowrap;overflow:hidden}
+.row:hover{background:var(--s0)}
+.row.on{background:var(--tint);color:var(--accent);font-weight:500}
+.row svg{color:var(--ov)}
+.row.on svg{color:var(--accent)}
+.cal span{height:22px;display:grid;place-items:center;border-radius:6px;font-size:11px;color:var(--text)}
+.cal .wk,.cal .out{color:var(--ov)}
+.cal .has{font-weight:700}
+.cal .today{box-shadow:inset 0 0 0 1px var(--accent)}
+.cal .open{background:var(--accent);color:var(--crust);font-weight:700}
+.pill{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:11px;background:var(--s0);color:var(--sub);font-size:12px}
+.mono{font-family:'JetBrains Mono',ui-monospace,monospace}
+</style>
+</helmet>
+<div class="{{themeClass}}" style="height: 100vh; min-height: 820px; display: flex; background: var(--base); color: var(--text); font-family: Inter, system-ui, sans-serif; font-size: 13px; line-height: 1.4">
+
+<sc-if value="{{ rail }}" hint-placeholder-val="{{ true }}">
+<nav aria-label="Sidebar panels" style="width: 48px; flex: none; background: var(--crust); display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="7">
+<button class="{{t.cls}}" aria-label="{{t.label}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{t.d}}"></path></svg></button>
+</sc-for>
+<div style="flex: 1"></div>
+<button class="tb" aria-label="Keyboard shortcuts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8"></path></svg></button>
+<button class="tb" aria-label="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 5a2 2 0 1 0 0 4a2 2 0 0 0 0-4M8 15a2 2 0 1 0 0 4a2 2 0 0 0 0-4"></path></svg></button>
+</nav>
+</sc-if>
+
+<aside style="width: 272px; flex: none; background: var(--mantle); border-right: 1px solid var(--s0); display: flex; flex-direction: column; min-height: 0">
+<div style="display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 12px; flex: none">
+<button style="border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; font-size: 14px; display: flex; align-items: center; gap: 4px; padding: 4px 6px; margin-left: -6px; border-radius: 6px; cursor: pointer">My cave<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: var(--ov)"><path d="M7 10l5 5 5-5"></path></svg></button>
+<div style="flex: 1"></div>
+<button class="ib" aria-label="Today's daily note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"></path></svg></button>
+<button class="ib" aria-label="Hide sidebar"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18v14H3zM9 5v14"></path></svg></button>
+</div>
+
+<sc-if value="{{ tabsRow }}" hint-placeholder-val="{{ false }}">
+<div role="tablist" style="display: flex; gap: 2px; padding: 0 8px 8px; flex: none">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="7">
+<button class="{{t.cls}}" aria-label="{{t.label}}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="{{t.d}}"></path></svg></button>
+</sc-for>
+</div>
+</sc-if>
+
+<div style="display: flex; align-items: center; height: 28px; padding: 0 8px 0 12px; flex: none">
+<span style="font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--sub)">Notes</span>
+<div style="flex: 1"></div>
+<button class="ib" aria-label="New note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+<button class="ib" aria-label="New folder"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h6l2 2h10v11H3zM12 11v5M9.5 13.500h5"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 4px 8px; display: flex; flex-direction: column; gap: 1px">
+<div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg>Daily</div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"></path></svg>2026-11-27</div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"></path></svg>2026-11-28</div>
+<div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg>Projects</div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg>Design notes</div>
+<div class="row"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l5 5-5 5"></path></svg>Recipes</div>
+<div class="row on" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l6-2 4 2 6-2v16l-6 2-4-2-6 2zM10 3v16M14 5v16"></path></svg><span style="flex: 1; overflow: hidden; text-overflow: ellipsis">Granit roadmap</span><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px; color: var(--yellow); fill: var(--yellow)"><path d="M12 3l2.700 5.600 6.100.900-4.400 4.300 1 6.100L12 17l-5.400 2.900 1-6.100L3.200 9.500l6.100-.900z"></path></svg></div>
+<div class="row" style="padding-left: 30px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg>Reading list</div>
+</div>
+
+<div style="flex: none; border-top: 1px solid var(--s0); padding: 8px 12px 4px">
+<div style="display: flex; align-items: center; height: 24px">
+<span style="font-size: 12px; font-weight: 600">November 2026</span>
+<div style="flex: 1"></div>
+<button class="ib" aria-label="Previous month" style="width: 24px; height: 24px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 7l-5 5 5 5"></path></svg></button>
+<button class="ib" aria-label="Next month" style="width: 24px; height: 24px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 7l5 5-5 5"></path></svg></button>
+<button class="ib" aria-label="Collapse calendar" style="width: 24px; height: 24px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"></path></svg></button>
+</div>
+<div class="cal" style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 1px; padding: 4px 0">
+<sc-for list="{{ cells }}" as="c" hint-placeholder-count="56">
+<span class="{{c.cls}}">{{c.t}}</span>
+</sc-for>
+</div>
+</div>
+
+<div style="flex: none; display: flex; align-items: center; height: 32px; padding: 0 8px 0 12px; border-top: 1px solid var(--s0); color: var(--sub); font-size: 12px">
+<span>8 notes</span>
+<div style="flex: 1"></div>
+<sc-if value="{{ tabsRow }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 2px">
+<button class="ib" aria-label="Keyboard shortcuts"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M8 14h8"></path></svg></button>
+<button class="ib" aria-label="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 5a2 2 0 1 0 0 4a2 2 0 0 0 0-4M8 15a2 2 0 1 0 0 4a2 2 0 0 0 0-4"></path></svg></button>
+</div>
+</sc-if>
+</div>
+</aside>
+
+<main style="flex: 1; min-width: 0; display: flex; flex-direction: column">
+<div style="flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 20px; color: var(--sub); font-size: 12px">
+<span>Recipes</span>
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px; color: var(--ov)"><path d="M9 6l6 6-6 6"></path></svg>
+<span style="color: var(--text)">Granit roadmap</span>
+<span style="display: inline-flex; align-items: center; gap: 6px; margin-left: 8px"><span style="width: 6px; height: 6px; border-radius: 3px; background: var(--green)"></span>Saved</span>
+<div style="flex: 1"></div>
+<button class="ib" aria-label="Find in note"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16.500 16.500L21 21"></path></svg></button>
+<button class="ib" aria-label="Copy note as rich text"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9h11v11H9zM5 15V4h11"></path></svg></button>
+<button class="ib" aria-label="Remove from favorites" style="color: var(--yellow)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="fill: var(--yellow)"><path d="M12 3l2.700 5.600 6.100.900-4.400 4.300 1 6.100L12 17l-5.400 2.900 1-6.100L3.200 9.500l6.100-.900z"></path></svg></button>
+<button class="ib" aria-label="Toggle agent chat"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.800 5.200L19 10l-5.200 1.800L12 17l-1.800-5.200L5 10l5.200-1.800zM19 16v4M17 18h4"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; overflow: auto">
+<article style="max-width: 680px; margin: 0 auto; padding: 32px 40px 80px; font-size: 16px; line-height: 1.65">
+<div style="display: flex; align-items: center; gap: 12px">
+<button aria-label="Change icon" style="border: 0; width: 40px; height: 40px; border-radius: 10px; background: var(--tint); color: var(--accent); display: grid; place-items: center; cursor: pointer; flex: none"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 20px; height: 20px"><path d="M4 5l6-2 4 2 6-2v16l-6 2-4-2-6 2zM10 3v16M14 5v16"></path></svg></button>
+<h1 style="margin: 0; font-size: 30px; line-height: 1.2; font-weight: 700; letter-spacing: -0.01em">Granit roadmap</h1>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 14px">
+<span class="pill">#project</span>
+<span class="pill">#planning</span>
+<button style="border: 1px dashed var(--s1); background: none; color: var(--sub); font: inherit; font-size: 12px; height: 22px; padding: 0 8px; border-radius: 11px; cursor: pointer">Add tag</button>
+</div>
+<p style="margin: 10px 0 0; font-size: 12px; color: var(--sub)">Created 12 Nov 2026 · Modified today · 96 words · 1 min read · <a href="#backlinks">2 backlinks</a></p>
+<hr style="border: 0; border-top: 1px solid var(--s0); margin: 20px 0 8px">
+
+<p style="margin: 16px 0">The GPUI port is done. Next up is a look and feel pass, see <a href="#n" style="text-decoration: none">Design notes</a> and <a href="#n" style="color: var(--red); text-decoration: underline dashed; text-underline-offset: 3px">Missing note</a>.</p>
+
+<h2 style="margin: 28px 0 8px; font-size: 22px; line-height: 1.3; font-weight: 650">This month <span class="mono" style="font-size: 12px; font-weight: 400; color: var(--ov)">#this-month</span></h2>
+<div style="display: flex; flex-direction: column; gap: 4px">
+<label style="display: flex; align-items: center; gap: 10px; color: var(--sub); text-decoration: line-through"><input type="checkbox" checked style="accent-color: var(--accent); width: 16px; height: 16px; margin: 0">Port the editor</label>
+<label style="display: flex; align-items: center; gap: 10px"><input type="checkbox" style="accent-color: var(--accent); width: 16px; height: 16px; margin: 0">Add the remaining Catppuccin flavours</label>
+<label style="display: flex; align-items: center; gap: 10px"><input type="checkbox" style="accent-color: var(--accent); width: 16px; height: 16px; margin: 0">Rework the sidebar</label>
+</div>
+
+<div style="margin: 20px 0; padding: 12px 16px; border-radius: 10px; background: color-mix(in srgb, var(--blue) 12%, transparent); display: flex; gap: 12px">
+<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="color: var(--blue); margin-top: 5px"><path d="M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 11v5M12 8h.01"></path></svg>
+<div><div style="font-size: 13px; font-weight: 600; color: var(--blue)">Note</div><div style="font-size: 15px">Themes are stored per cave.</div></div>
+</div>
+
+<div style="margin: 20px 0; border-radius: 10px; background: var(--mantle); border: 1px solid var(--s0); overflow: hidden">
+<div style="display: flex; align-items: center; height: 30px; padding: 0 12px; font-size: 11px; color: var(--sub); border-bottom: 1px solid var(--s0)" class="mono">rust</div>
+<pre class="mono" style="margin: 0; padding: 12px 16px; font-size: 13px; line-height: 1.6; overflow-x: auto"><span style="color: var(--mauve)">fn</span> <span style="color: var(--blue)">main</span>() {
+    <span style="color: var(--mauve)">let</span> cave = <span style="color: var(--yellow)">Cave</span>::<span style="color: var(--blue)">open</span>(<span style="color: var(--green)">"notes"</span>)?;
+    <span style="color: var(--blue)">println!</span>(<span style="color: var(--green)">"{} notes"</span>, cave.<span style="color: var(--blue)">len</span>());
+}</pre>
+</div>
+
+<p style="margin: 16px 0">Some <code class="mono" style="font-size: 13px; padding: 2px 6px; border-radius: 5px; background: var(--s0)">inline code</code>, <strong>bold</strong>, <em>italic</em> and <mark style="background: color-mix(in srgb, var(--yellow) 35%, transparent); color: inherit; padding: 1px 3px; border-radius: 3px">highlight</mark>.</p>
+</article>
+</div>
+</main>
+
+<sc-if value="{{ chat }}" hint-placeholder-val="{{ true }}">
+<aside aria-label="Agent chat" style="width: 340px; flex: none; background: var(--mantle); border-left: 1px solid var(--s0); display: flex; flex-direction: column; min-height: 0">
+<div style="flex: none; height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px">
+<span style="font-weight: 600; font-size: 14px">Agent</span>
+<div style="flex: 1"></div>
+<div role="group" aria-label="Mode" style="display: flex; padding: 2px; border-radius: 8px; background: var(--crust)">
+<button style="border: 0; font: inherit; font-size: 12px; height: 24px; padding: 0 10px; border-radius: 6px; background: var(--s0); color: var(--text); cursor: pointer">Ask</button>
+<button style="border: 0; font: inherit; font-size: 12px; height: 24px; padding: 0 10px; border-radius: 6px; background: none; color: var(--sub); cursor: pointer">Agent</button>
+</div>
+<button class="ib" aria-label="New conversation"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></button>
+</div>
+
+<div style="flex: 1; min-height: 0; overflow: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.55">
+<div style="align-self: flex-end; max-width: 85%; padding: 8px 12px; border-radius: 12px 12px 4px 12px; background: var(--s0)">What is left on the roadmap this month?</div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--green)"><path d="M5 12l5 5 9-10"></path></svg><span class="mono">read_note</span><span>Granit roadmap</span></div>
+<div style="display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); margin-top: -6px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 14px; height: 14px; color: var(--green)"><path d="M5 12l5 5 9-10"></path></svg><span class="mono">list_todos</span><span>2 open</span></div>
+<div>Two things are still open in <a href="#n" style="text-decoration: none">Granit roadmap</a>:
+<ul style="margin: 6px 0 0; padding-left: 20px"><li>Add the remaining Catppuccin flavours</li><li>Rework the sidebar</li></ul></div>
+</div>
+
+<div style="flex: none; padding: 0 12px 12px">
+<div style="border: 1px solid var(--s1); border-radius: 12px; background: var(--base); padding: 8px">
+<div style="display: flex; gap: 6px; margin-bottom: 6px">
+<span style="display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 4px 0 8px; border-radius: 6px; background: var(--tint); color: var(--accent); font-size: 12px"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d="M6 3h8l4 4v14H6zM14 3v4h4"></path></svg>Granit roadmap<button aria-label="Remove attached note" style="border: 0; background: none; color: inherit; width: 16px; height: 16px; padding: 0; display: grid; place-items: center; cursor: pointer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d="M7 7l10 10M17 7L7 17"></path></svg></button></span>
+</div>
+<label for="chat-input" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%)">Message the agent</label>
+<textarea id="chat-input" rows="2" placeholder="Ask about your notes, or / for a task" style="display: block; width: 100%; box-sizing: border-box; border: 0; outline: 0; resize: none; background: none; color: var(--text); font: inherit; font-size: 14px; padding: 2px 4px"></textarea>
+<div style="display: flex; align-items: center; gap: 6px; margin-top: 4px">
+<button style="border: 0; background: none; color: var(--sub); font: inherit; font-size: 12px; display: flex; align-items: center; gap: 2px; height: 24px; padding: 0 6px; border-radius: 6px; cursor: pointer">Anthropic · claude-sonnet-5-5<svg class="i" viewBox="0 0 24 24" aria-hidden="true" style="width: 12px; height: 12px"><path d="M7 10l5 5 5-5"></path></svg></button>
+<div style="flex: 1"></div>
+<button aria-label="Send" style="border: 0; width: 28px; height: 28px; border-radius: 8px; background: var(--accent); color: var(--crust); display: grid; place-items: center; cursor: pointer"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"></path></svg></button>
+</div>
+</div>
+</div>
+</aside>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"flavour":{"editor":"enum","options":["Latte","Frappé","Macchiato","Mocha"],"default":"Mocha"},"accent":{"editor":"enum","options":["Mauve","Blue","Teal","Green","Peach","Pink"],"default":"Mauve"},"sidebar":{"editor":"enum","options":["Rail","Tabs"],"default":"Rail"},"chat":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+const flavour = { 'Latte': 'latte', 'Frappé': 'frappe', 'Macchiato': 'macchiato', 'Mocha': 'mocha' }[this.props.flavour ?? 'Mocha'] || 'mocha';
+const accent = String(this.props.accent ?? 'Mauve').toLowerCase();
+const rail = (this.props.sidebar ?? 'Rail') === 'Rail';
+const icons = [
+['Explorer', 'M3 6h6l2 2h10v11H3z'],
+['Search', 'M11 4a7 7 0 1 0 0 14a7 7 0 0 0 0-14M16.5 16.5L21 21'],
+['Todos', 'M4 6l2 2 3-3M4 15l2 2 3-3M13 7h7M13 16h7'],
+['Tags', 'M3 4h8l9.5 9.5-7 7L4 11zM7.5 8h.01'],
+['Favorites', 'M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z'],
+['Templates', 'M4 4h16v16H4zM4 10h16M10 10v10'],
+['Agent files', 'M6 9h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1M12 5v4M9.5 14h.01M14.5 14h.01']
+];
+const tabs = icons.map((x, i) => ({ label: x[0], d: x[1], cls: i === 0 ? 'tb on' : 'tb' }));
+const cells = ['Wk', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'].map((t) => ({ t: t, cls: 'wk' }));
+const withNote = [12, 19, 24, 27];
+for (let w = 0; w < 6; w++) {
+cells.push({ t: String(44 + w), cls: 'wk' });
+for (let d = 0; d < 7; d++) {
+const n = w * 7 + d - 5;
+if (n < 1) cells.push({ t: String(31 + n), cls: 'out' });
+else if (n > 30) cells.push({ t: String(n - 30), cls: 'out' });
+else cells.push({ t: String(n), cls: n === 28 ? 'today' : n === 27 ? 'open' : withNote.indexOf(n) >= 0 ? 'has' : '' });
+}
+}
+return { themeClass: 'g f-' + flavour + ' a-' + accent, rail: rail, tabsRow: !rail, chat: this.props.chat ?? true, tabs: tabs, cells: cells };
+}
+}
+</script>
+</body>
+</html>
