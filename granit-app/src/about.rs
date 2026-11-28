@@ -16,6 +16,9 @@ use gpui_kit::component::{
 };
 use granit_types::AppMetadata;
 
+use crate::assets::APP_LOGO;
+use crate::ui;
+
 /// The app's name, repository, version and build.
 pub fn metadata() -> AppMetadata {
     AppMetadata::new(
@@ -34,76 +37,78 @@ pub fn open(window: &mut Window, cx: &mut App) {
             .title("About Granit")
             .w(px(420.))
             .child(details(&metadata, year, cx))
-            .child(div().pt_4().child(updates.clone()))
+            // The update row, under a rule.
+            .child(
+                div()
+                    .mt_4()
+                    .pt_4()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .child(updates.clone()),
+            )
     });
 }
 
-/// The dialog's body.
+/// The dialog's body: the icon, name, version and commit as a compact
+/// header, then what the app is and where it lives.
 fn details(metadata: &AppMetadata, year: i32, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
-    let (muted, border) = (theme.muted_foreground, theme.border);
-    let row = |label: &'static str, value: gpui::AnyElement| {
-        h_flex()
-            .justify_between()
-            .gap_4()
-            .px_4()
-            .py_2()
-            .border_b_1()
-            .border_color(border)
-            .child(div().text_sm().text_color(muted).child(label))
-            .child(value)
-    };
-    let mono = |text: String| {
-        div()
-            .text_sm()
-            .font_family(theme.mono_font_family.clone())
-            .child(text)
-            .into_any_element()
-    };
+    let muted = theme.muted_foreground;
     let url = metadata.repo_url.clone();
     let repository = Button::new("about-repository")
         .link()
         .small()
         .label(SharedString::from(metadata.repo_url.clone()))
-        .on_click(move |_, _, cx| cx.open_url(&url))
-        .into_any_element();
-    let dirty = if metadata.git_dirty {
-        Tag::warning().small().child("Yes")
-    } else {
-        Tag::success().small().child("No")
-    };
-    v_flex()
-        .gap_4()
+        .on_click(move |_, _, cx| cx.open_url(&url));
+    let build = h_flex()
+        .gap_1p5()
+        .text_size(ui::TEXT_META)
+        .text_color(muted)
+        .child(format!("Version {}", metadata.version))
+        .child("·")
         .child(
-            v_flex()
-                .gap_1()
+            div()
+                .font_family(theme.mono_font_family.clone())
+                .child(metadata.git_commit_hash.clone()),
+        )
+        .children(
+            metadata
+                .git_dirty
+                .then(|| Tag::warning().small().child("modified")),
+        );
+    v_flex()
+        .gap_3()
+        .text_size(ui::TEXT_UI)
+        .child(
+            h_flex()
+                .gap_3()
                 .child(
-                    div()
-                        .text_lg()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .child(metadata.app_name.clone()),
+                    gpui::img(APP_LOGO)
+                        .flex_none()
+                        .size(px(48.))
+                        .rounded(ui::RADIUS_CARD),
                 )
                 .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("Minimal desktop note-taking with an integrated AI agent."),
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(metadata.app_name.clone()),
+                        )
+                        .child(build),
                 ),
         )
         .child(
-            v_flex()
-                .border_1()
-                .border_color(border)
-                .rounded(theme.radius)
-                .overflow_hidden()
-                .child(row("Repository", repository))
-                .child(row("Version", mono(metadata.version.clone())))
-                .child(row("Commit", mono(metadata.git_commit_hash.clone())))
-                .child(row("Dirty", dirty.into_any_element()).border_b_0()),
+            div()
+                .text_color(muted)
+                .child("Minimal desktop note-taking with an integrated AI agent."),
         )
+        .child(h_flex().child(repository))
         .child(
             div()
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .text_color(muted)
                 .child(format!("Copyright © {year} LHelge")),
         )

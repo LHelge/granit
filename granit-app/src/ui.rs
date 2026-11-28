@@ -266,4 +266,93 @@ mod tests {
             }
         });
     }
+
+    /// The dialogs, the find bar and the icon picker draw in every flavour.
+    #[gpui::test]
+    fn the_dialogs_and_bars_draw_in_every_flavour(cx: &mut TestAppContext) {
+        use gpui_kit::component::WindowExt as _;
+        use granit_core::updater::PendingUpdate;
+        use granit_types::ThemeChoice;
+
+        use gpui::AppContext as _;
+        use granit_types::DarkFlavour;
+
+        use crate::tests::{fixture_cave, App as TestApp};
+
+        let dir = fixture_cave();
+        let app = TestApp::with_cave(dir.path(), cx);
+        app.update_workspace(cx, |workspace, cx| {
+            workspace.open_note(Some("a".into()), cx)
+        });
+        let note = cx.read_entity(&app.workspace, |workspace, _| workspace.note_view().clone());
+        let set = |cx: &mut TestAppContext, choice: ThemeChoice, flavour: DarkFlavour| {
+            cx.update(|cx| {
+                crate::config_ops::update_config(cx, |config| {
+                    config.set_theme_choice(choice);
+                    config.dark_flavour = flavour;
+                })
+            })
+            .unwrap();
+            cx.run_until_parked();
+        };
+        let mut flavours = vec![(ThemeChoice::Light, DarkFlavour::default())];
+        flavours.extend(DarkFlavour::ALL.map(|flavour| (ThemeChoice::Dark, flavour)));
+        type Open = fn(&mut gpui::Window, &mut gpui::App);
+        let dialogs: [Open; 3] = [
+            |window, cx| crate::shortcuts::open(window, cx),
+            |window, cx| crate::about::open(window, cx),
+            |window, cx| {
+                let pending = PendingUpdate {
+                    version: "9.9.9".into(),
+                    notes: Some(
+                        "## New\n\n- A `code` item\n- [A link](https://example.com)".into(),
+                    ),
+                };
+                crate::updates::open_release_notes(pending, window, cx)
+            },
+        ];
+        for (choice, flavour) in flavours {
+            set(cx, choice, flavour);
+            for open in dialogs {
+                cx.update_window(app.window, |_, window, cx| open(window, cx))
+                    .unwrap();
+                cx.run_until_parked();
+                app.draw(cx);
+                let shown = cx
+                    .update_window(app.window, |_, window, cx| {
+                        let shown = window.has_active_dialog(cx);
+                        window.close_all_dialogs(cx);
+                        shown
+                    })
+                    .unwrap();
+                assert!(shown, "{flavour:?}");
+                cx.run_until_parked();
+            }
+            // The find bar and the icon picker of the open note.
+            cx.update_window(app.window, |_, window, cx| {
+                note.update(cx, |note, cx| {
+                    note.open_find(window, cx);
+                    note.open_icon_picker(window, cx);
+                })
+            })
+            .unwrap();
+            cx.run_until_parked();
+            app.draw(cx);
+            cx.update_window(app.window, |_, window, cx| {
+                note.update(cx, |note, cx| {
+                    note.close_icon_picker(cx);
+                    note.close_find(window, cx);
+                })
+            })
+            .unwrap();
+            // Popovers and menus are on the panel surface, and the Kit's
+            // controls have the control radius.
+            cx.update(|cx| {
+                let theme = cx.theme();
+                assert_eq!(theme.popover, surface_panel(theme), "{flavour:?}");
+                assert_eq!(theme.radius, RADIUS_CONTROL, "{flavour:?}");
+                assert_eq!(theme.radius_lg, RADIUS_CARD, "{flavour:?}");
+            });
+        }
+    }
 }

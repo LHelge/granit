@@ -19,10 +19,12 @@
 //! and on macOS `cmd-` wins over `ctrl-`.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, App, AsKeystroke as _, InteractiveElement as _,
-    IntoElement, Keystroke, ParentElement, StatefulInteractiveElement as _, Styled, Window,
+    div, px, App, AsKeystroke as _, InteractiveElement as _, IntoElement, Keystroke, ParentElement,
+    StatefulInteractiveElement as _, Styled, Window,
 };
 use gpui_kit::component::{h_flex, kbd::Kbd, v_flex, ActiveTheme, WindowExt as _};
+
+use crate::ui;
 
 /// The action namespaces whose bindings are listed, and their group titles,
 /// in the order shown.
@@ -199,58 +201,63 @@ fn humanize(name: &str) -> String {
     out
 }
 
+/// The dialog is wide enough for two groups side by side.
+const DIALOG_WIDTH: f32 = 720.;
+/// The narrowest a group gets before the groups stack.
+const GROUP_MIN_WIDTH: f32 = 300.;
+
 /// Open the shortcuts dialog in `window`.
 pub fn open(window: &mut Window, cx: &mut App) {
     let groups = groups(cx);
     window.open_dialog(cx, move |dialog, _, cx| {
         dialog
             .title("Keyboard shortcuts")
-            .w(px(440.))
+            .w(px(DIALOG_WIDTH))
             .child(render_groups(&groups, cx))
     });
 }
 
+/// The groups side by side while the dialog is wide enough for two
+/// columns, else under each other; in a group each row has what the key
+/// does on the left and the key at the right edge.
 fn render_groups(groups: &[ShortcutGroup], cx: &App) -> impl IntoElement {
-    let theme = cx.theme();
-    let (muted, border) = (theme.muted_foreground, theme.border);
-    let radius = theme.radius;
+    let muted = cx.theme().muted_foreground;
     div()
         .id("shortcut-groups")
-        .max_h(px(480.))
+        .max_h(px(520.))
         .overflow_y_scroll()
-        .child(v_flex().gap_4().children(groups.iter().map(|group| {
-            v_flex()
-                .gap_1()
-                .child(
-                    div()
-                        .text_xs()
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(muted)
-                        .child(group.title.to_uppercase()),
-                )
-                .child(
+        .child(
+            h_flex()
+                .flex_wrap()
+                .items_start()
+                .gap_x_8()
+                .gap_y_5()
+                .children(groups.iter().map(|group| {
                     v_flex()
-                        .border_1()
-                        .border_color(border)
-                        .rounded(radius)
-                        .overflow_hidden()
-                        .children(group.shortcuts.iter().enumerate().map(|(ix, shortcut)| {
+                        .flex_1()
+                        .min_w(px(GROUP_MIN_WIDTH))
+                        .child(
                             h_flex()
+                                .h(ui::ROW_HEIGHT)
+                                .child(ui::section_label(group.title, cx)),
+                        )
+                        .children(group.shortcuts.iter().map(|shortcut| {
+                            h_flex()
+                                .min_h(ui::ROW_HEIGHT)
                                 .justify_between()
                                 .gap_4()
-                                .px_4()
-                                .py_1p5()
-                                .when(ix > 0, |row| row.border_t_1().border_color(border))
                                 .child(
                                     div()
-                                        .text_sm()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(ui::TEXT_UI)
                                         .text_color(muted)
                                         .child(shortcut.description.clone()),
                                 )
                                 .child(key_label(shortcut.keys.clone(), cx))
-                        })),
-                )
-        })))
+                        }))
+                })),
+        )
 }
 
 /// Keys drawn like GPUI Kit's `Kbd`, from already formatted text (typed
@@ -261,10 +268,11 @@ fn key_label(text: String, cx: &App) -> impl IntoElement {
         .flex_none()
         .py_0p5()
         .px_1p5()
-        .rounded(theme.radius)
-        .bg(theme.muted)
+        .rounded(ui::RADIUS_ROW)
+        .bg(ui::surface_inset(theme))
         .text_color(theme.muted_foreground)
-        .text_xs()
+        .font_family(theme.mono_font_family.clone())
+        .text_size(ui::TEXT_META)
         .child(text)
 }
 

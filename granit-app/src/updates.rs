@@ -303,7 +303,7 @@ pub fn show_pending_notes(window: &mut Window, cx: &mut App) {
 }
 
 /// The release-notes dialog.
-fn open_release_notes(pending: PendingUpdate, window: &mut Window, cx: &mut App) {
+pub(crate) fn open_release_notes(pending: PendingUpdate, window: &mut Window, cx: &mut App) {
     let title = format!("What's new in Granit {}", pending.version);
     let notes = pending.notes_markdown().to_string();
     window.open_dialog(cx, move |dialog, _, _| {
@@ -352,11 +352,12 @@ impl Render for UpdateRow {
                     .disabled(checking)
                     .on_click(|_, _, cx| check(cx)),
             )
-            .children(
-                status
-                    .label()
-                    .map(|label| div().text_sm().text_color(muted).child(label)),
-            )
+            .children(status.label().map(|label| {
+                div()
+                    .text_size(crate::ui::TEXT_META)
+                    .text_color(muted)
+                    .child(label)
+            }))
     }
 }
 

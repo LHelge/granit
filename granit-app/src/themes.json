@@ -4,6 +4,8 @@
     {
       "name": "Catppuccin Latte",
       "mode": "light",
+      "radius": 8,
+      "radius.lg": 10,
       "colors": {
         "background": "#eff1f5",
         "foreground": "#4c4f69",
@@ -21,7 +23,7 @@
         "accent.foreground": "#4c4f69",
         "muted.background": "#e6e9ef",
         "muted.foreground": "#6c6f85",
-        "popover.background": "#eff1f5",
+        "popover.background": "#e6e9ef",
         "popover.foreground": "#4c4f69",
 
         "link": "#8839ef",
@@ -86,6 +88,8 @@
     {
       "name": "Catppuccin Frappé",
       "mode": "dark",
+      "radius": 8,
+      "radius.lg": 10,
       "colors": {
         "background": "#303446",
         "foreground": "#c6d0f5",
@@ -103,7 +107,7 @@
         "accent.foreground": "#c6d0f5",
         "muted.background": "#292c3c",
         "muted.foreground": "#a5adce",
-        "popover.background": "#303446",
+        "popover.background": "#292c3c",
         "popover.foreground": "#c6d0f5",
 
         "link": "#ca9ee6",
@@ -168,6 +172,8 @@
     {
       "name": "Catppuccin Macchiato",
       "mode": "dark",
+      "radius": 8,
+      "radius.lg": 10,
       "colors": {
         "background": "#24273a",
         "foreground": "#cad3f5",
@@ -185,7 +191,7 @@
         "accent.foreground": "#cad3f5",
         "muted.background": "#1e2030",
         "muted.foreground": "#a5adcb",
-        "popover.background": "#24273a",
+        "popover.background": "#1e2030",
         "popover.foreground": "#cad3f5",
 
         "link": "#c6a0f6",
@@ -250,6 +256,8 @@
     {
       "name": "Catppuccin Mocha",
       "mode": "dark",
+      "radius": 8,
+      "radius.lg": 10,
       "colors": {
         "background": "#1e1e2e",
         "foreground": "#cdd6f4",
@@ -267,7 +275,7 @@
         "accent.foreground": "#cdd6f4",
         "muted.background": "#181825",
         "muted.foreground": "#a6adc8",
-        "popover.background": "#1e1e2e",
+        "popover.background": "#181825",
         "popover.foreground": "#cdd6f4",
 
         "link": "#cba6f7",

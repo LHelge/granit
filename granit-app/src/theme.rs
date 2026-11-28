@@ -3,8 +3,8 @@
 //!
 //! Each flavour in `themes.json` maps the official Catppuccin palette
 //! (<https://catppuccin.com/palette>) onto GPUI Kit's theme keys the same
-//! way: `base` is the window background, `mantle` the sidebar, secondary and
-//! muted surfaces, `crust` the accent (hover) surface, `surface0` the
+//! way: `base` is the window background, `mantle` the sidebar, secondary,
+//! muted and popover surfaces, `crust` the accent (hover) surface, `surface0` the
 //! borders, `subtext0` the muted text, `text` the foreground and caret, and
 //! `mauve` the primary colour, ring, links and selected-row tint. Code-block
 //! token colors follow the Catppuccin syntax palette of each flavour
