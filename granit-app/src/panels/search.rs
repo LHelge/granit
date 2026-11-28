@@ -22,7 +22,7 @@ use gpui_kit::component::{
 use granit_core::cave::{CaveError, NoteMatches};
 use log::warn;
 
-use super::{empty_message, PanelEvent, ROW_HEIGHT};
+use super::{empty_message, PanelEvent};
 use crate::events::CaveEvents;
 use crate::host::Host;
 use crate::note_view::Reveal;
@@ -147,16 +147,16 @@ impl ListDelegate for SearchRows {
     ) -> Option<ListItem> {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let item = ListItem::new(ix.row)
-            .h(ROW_HEIGHT)
-            .px_2()
-            .py_0()
-            .text_size(ui::TEXT_UI);
+        let item = ui::kit_row(ix.row);
         Some(match self.rows.get(ix.row)? {
             SearchRow::Note { slug, matches, .. } => item.child(
                 h_flex()
-                    .gap_1()
-                    .child(Icon::new(IconName::FileText).xsmall().text_color(muted))
+                    .gap_1p5()
+                    .child(
+                        Icon::new(IconName::FileText)
+                            .with_size(ui::ICON)
+                            .text_color(muted),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -165,16 +165,11 @@ impl ListDelegate for SearchRows {
                             .font_weight(gpui::FontWeight::MEDIUM)
                             .child(slug.clone()),
                     )
-                    .child(
-                        div()
-                            .text_size(ui::TEXT_META)
-                            .text_color(muted)
-                            .child(matches.to_string()),
-                    ),
+                    .child(ui::count(*matches, cx)),
             ),
             SearchRow::Line { text, .. } => item.child(
                 div()
-                    .pl_5()
+                    .pl(gpui::px(22.))
                     .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .truncate()
@@ -321,7 +316,7 @@ impl Render for SearchPanel {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .px_1()
+            .px_2()
             .child(List::new(&self.list).search_placeholder("Search notes…"))
     }
 }

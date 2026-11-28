@@ -17,7 +17,7 @@ use crate::assets::note_icon_path;
 use crate::cave_ops::parent_of;
 use crate::ui;
 
-const INDENT: f32 = 14.;
+const INDENT: f32 = 16.;
 /// The width the chevron takes, kept free on note rows.
 const CHEVRON_WIDTH: f32 = 12.;
 
@@ -38,7 +38,7 @@ impl Render for DragPreview {
         div()
             .px_2()
             .py_1()
-            .rounded_md()
+            .rounded(ui::RADIUS_ROW)
             .text_size(ui::TEXT_UI)
             .bg(theme.popover)
             .text_color(theme.popover_foreground)
@@ -68,13 +68,14 @@ pub fn note_decoration(meta: Option<&DocumentMeta>) -> NoteDecoration {
 pub fn renderer(
     explorer: WeakEntity<Explorer>,
 ) -> impl Fn(usize, &TreeEntry, bool, &mut Window, &mut App) -> ListItem + 'static {
-    move |ix, entry, _selected, _window, cx| render_row(&explorer, ix, entry, cx)
+    move |ix, entry, selected, _window, cx| render_row(&explorer, ix, entry, selected, cx)
 }
 
 fn render_row(
     explorer: &WeakEntity<Explorer>,
     ix: usize,
     entry: &TreeEntry,
+    selected: bool,
     cx: &mut App,
 ) -> ListItem {
     let item = entry.item();
@@ -134,10 +135,19 @@ fn render_row(
         Icon::default()
             .path(decoration.icon)
             .with_size(ui::ICON)
-            .text_color(theme.primary)
+            // The open note's icon takes the accent with its name.
+            .text_color(if selected {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            })
     };
-    let star = (!is_folder && decoration.favorite)
-        .then(|| Icon::new(IconName::Star).xsmall().text_color(theme.warning));
+    // Small, at the row's right end; the name truncates before it.
+    let star = (!is_folder && decoration.favorite).then(|| {
+        Icon::new(IconName::Star)
+            .with_size(px(12.))
+            .text_color(theme.warning)
+    });
 
     let renaming = rename_input.is_some();
     let label = match rename_input {
@@ -147,30 +157,34 @@ fn render_row(
             .child(Input::new(&input).xsmall())
             .into_any_element(),
         None => div()
+            .flex_1()
             .min_w_0()
             .truncate()
             .child(item.label.clone())
             .into_any_element(),
     };
 
-    let row = ListItem::new(ix)
-        .h(ui::ROW_HEIGHT)
-        .py_0()
-        .rounded(ui::RADIUS_ROW)
-        .text_size(ui::TEXT_UI)
-        .pl(px(6. + INDENT * entry.depth() as f32))
-        // The notes of a multi-selection besides the open one (which the
-        // tree highlights as its selected row).
-        .when(multi_selected, |row| row.bg(theme.selection.opacity(0.35)))
+    let row = ui::kit_row(ix)
+        .pl(px(8. + INDENT * entry.depth() as f32))
+        // The open note (the tree's selected row, drawn with the tint by
+        // the Kit) has accent text; the other notes of a multi-selection
+        // get the tint alone.
+        .when(selected && !is_folder, |row| {
+            row.text_color(theme.primary)
+                .font_weight(gpui::FontWeight::MEDIUM)
+        })
+        .when(multi_selected && !selected, |row| {
+            row.bg(ui::accent_tint(theme))
+        })
         .child(
             h_flex()
-                .gap_1()
+                .gap_1p5()
                 .min_w_0()
                 .w_full()
                 .child(chevron)
                 .child(icon)
-                .children(star)
-                .child(label),
+                .child(label)
+                .children(star),
         );
 
     let Some(target) = target else {
@@ -232,7 +246,7 @@ fn render_row(
         label,
     };
     let drop_target = explorer.clone();
-    let hover = theme.accent;
+    let hover = ui::surface_inset(theme);
     row.on_drag(dragged, |dragged, _, _, cx| {
         cx.new(|_| DragPreview(dragged.label.clone()))
     })

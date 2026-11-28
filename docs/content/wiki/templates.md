@@ -17,7 +17,7 @@ Each template is a Markdown file. Templates use their own **flat slug namespace*
 
 # Managing templates
 
-The **Templates** tab of the [[explorer]] sidebar lists the cave's templates with their icons. Its **New note template** button creates one, opens it, and lets you name it at once; each row has rename and delete buttons. Clicking a template opens it in the note editor with a **Template** badge in the bar above it, where you set its icon and tags and rename it through the title, as for a note. The template is saved as you type, exactly as written.
+The **Templates** tab of the [[explorer]] sidebar lists the cave's templates with their icons. Its **New note template** button creates one, opens it, and lets you name it at once; each row shows rename and delete buttons when you point at it (and while its template is open). Clicking a template opens it in the note editor with a **Template** badge in the bar above it, where you set its icon and tags and rename it through the title, as for a note. The template is saved as you type, exactly as written.
 
 A template's links may be placeholders (`[[{{ yesterday }}]]`), so they are never marked broken, and clicking one that does not resolve creates nothing; `[[` completion and links to existing notes work as usual. Relative images resolve from `.granit/templates/`.
 

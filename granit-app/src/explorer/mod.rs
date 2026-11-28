@@ -25,7 +25,6 @@ use gpui::{
     Modifiers, ParentElement, Render, SharedString, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
-    h_flex,
     input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     tree::{tree, TreeEntry, TreeEvent, TreeState},
@@ -759,12 +758,7 @@ impl Explorer {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        h_flex()
-            .flex_none()
-            .h(ui::ROW_HEIGHT)
-            .pl_3()
-            .pr_2()
-            .child(ui::section_label("Notes", cx))
+        ui::panel_header("Notes", cx)
             .child(
                 ui::icon_button("new-note", AppIcon::FilePlus, "New note")
                     .on_click(cx.listener(|this, _, window, cx| this.new_note(None, window, cx))),
@@ -823,7 +817,7 @@ impl Render for Explorer {
                     .id("explorer-tree")
                     .flex_1()
                     .min_h_0()
-                    .px_1()
+                    .px_2()
                     // Dropping on the empty space below the tree moves to
                     // the cave root; rows handle drops onto folders.
                     .on_drop(cx.listener(|this, dragged: &row::DraggedEntry, _, cx| {

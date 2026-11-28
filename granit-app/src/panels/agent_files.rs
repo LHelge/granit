@@ -19,7 +19,6 @@ use gpui::{
     StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
-    button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
     v_flex, ActiveTheme, Icon, IconName, Sizable,
@@ -66,7 +65,6 @@ const SYSTEM_PROMPT_HELP: &str =
 /// What tells the two sections apart on screen.
 struct Section {
     label: &'static str,
-    subtitle: &'static str,
     empty: &'static str,
     icon: AppIcon,
     /// Element ids, unique per section.
@@ -81,7 +79,6 @@ fn section(kind: AgentDocKind) -> Section {
     match kind {
         AgentDocKind::Skill => Section {
             label: "Skills",
-            subtitle: "Stored in .granit/agent/skills",
             empty: "No skills yet",
             icon: AppIcon::Brain,
             new_id: "new-skill",
@@ -92,7 +89,6 @@ fn section(kind: AgentDocKind) -> Section {
         },
         AgentDocKind::Task => Section {
             label: "Tasks",
-            subtitle: "Stored in .granit/agent/tasks",
             empty: "No tasks yet",
             icon: AppIcon::Zap,
             new_id: "new-task",
@@ -328,39 +324,15 @@ impl AgentFilesPanel {
         kind: AgentDocKind,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let theme = cx.theme();
         let section = section(kind);
-        h_flex()
-            .px_3()
-            .py_1()
-            .gap_1()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui::TEXT_UI)
-                            .text_color(theme.muted_foreground)
-                            .child(section.label),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui::TEXT_META)
-                            .text_color(theme.muted_foreground.opacity(0.7))
-                            .child(section.subtitle),
-                    ),
+        ui::panel_header(section.label, cx).child(
+            ui::icon_button(
+                section.new_id,
+                AppIcon::FilePlus,
+                format!("New {}", kind.noun()),
             )
-            .child(
-                ui::icon_button(
-                    section.new_id,
-                    AppIcon::FilePlus,
-                    format!("New {}", kind.noun()),
-                )
-                .on_click(cx.listener(move |this, _, window, cx| this.new_doc(kind, window, cx))),
-            )
+            .on_click(cx.listener(move |this, _, window, cx| this.new_doc(kind, window, cx))),
+        )
     }
 
     fn render_row(
@@ -382,20 +354,20 @@ impl AgentFilesPanel {
             .as_ref()
             .filter(|rename| rename.kind == kind && rename.name == name)
             .map(|rename| rename.input.clone());
-        let icon = Icon::new(section.icon).small().text_color(theme.primary);
-        let row = h_flex()
-            .id((section.row_id, ix))
+        let icon = Icon::new(section.icon)
+            .with_size(ui::ICON)
+            .text_color(if active {
+                theme.primary
+            } else {
+                theme.muted_foreground
+            });
+        // A row with a description is two lines, so it grows from the
+        // row height instead of being fixed to it.
+        let row = ui::list_row((section.row_id, ix), active, cx)
             .group(section.group)
+            .h_auto()
             .min_h(ROW_HEIGHT)
-            .px_2()
             .py_1()
-            .gap_2()
-            .rounded_md()
-            .text_size(ui::TEXT_UI)
-            .when(active, |row| {
-                row.bg(theme.accent).text_color(theme.accent_foreground)
-            })
-            .when(!active, |row| row.hover(|row| row.bg(theme.muted)))
             .child(icon);
         if let Some(input) = rename_input {
             return row
@@ -411,11 +383,7 @@ impl AgentFilesPanel {
             div()
                 .truncate()
                 .text_size(ui::TEXT_META)
-                .text_color(if active {
-                    theme.accent_foreground.opacity(0.7)
-                } else {
-                    theme.muted_foreground
-                })
+                .text_color(theme.muted_foreground)
                 .child(SharedString::from(doc.description.clone()))
         });
         let open_name = name.clone();
@@ -431,31 +399,34 @@ impl AgentFilesPanel {
                     .children(description),
             )
             .child(
-                h_flex()
-                    .flex_none()
-                    .invisible()
-                    .group_hover(section.group, |buttons| buttons.visible())
+                // Rename and delete show on the hovered row and stay on
+                // the open document's.
+                ui::row_actions(section.group, active)
                     .child(
-                        Button::new((section.rename_id, ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Pencil)
-                            .tooltip(format!("Rename {}", kind.noun()))
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        ui::icon_button(
+                            (section.rename_id, ix),
+                            AppIcon::Pencil,
+                            format!("Rename {}", kind.noun()),
+                        )
+                        .size(ui::ROW_ACTION)
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.start_rename(kind, rename_name.clone(), window, cx)
-                            })),
+                            },
+                        )),
                     )
                     .child(
-                        Button::new((section.delete_id, ix))
-                            .ghost()
-                            .xsmall()
-                            .icon(AppIcon::Trash)
-                            .tooltip(format!("Delete {}", kind.noun()))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.delete(kind, &delete_name, cx)
-                            })),
+                        ui::icon_button(
+                            (section.delete_id, ix),
+                            AppIcon::Trash,
+                            format!("Delete {}", kind.noun()),
+                        )
+                        .size(ui::ROW_ACTION)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.delete(kind, &delete_name, cx)
+                        })),
                     ),
             )
             .into_any_element()
@@ -472,7 +443,7 @@ impl AgentFilesPanel {
             div()
                 .px_3()
                 .py_1()
-                .text_size(ui::TEXT_UI)
+                .text_size(ui::TEXT_META)
                 .text_color(cx.theme().muted_foreground)
                 .child(section(kind).empty)
         });
@@ -480,7 +451,7 @@ impl AgentFilesPanel {
             .pb_2()
             .child(self.render_section_header(kind, cx))
             .children(empty)
-            .child(v_flex().px_1().children(rows))
+            .child(v_flex().px_2().children(rows))
     }
 
     fn render_help(&self, cx: &mut Context<Self>) -> impl IntoElement {

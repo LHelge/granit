@@ -9,8 +9,8 @@
 
 use gpui::{
     div, prelude::FluentBuilder as _, App, AppContext as _, Context, Entity, EventEmitter,
-    IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Task, WeakEntity,
-    Window,
+    InteractiveElement as _, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Task, WeakEntity, Window,
 };
 use gpui_kit::component::{
     checkbox::Checkbox,
@@ -22,7 +22,7 @@ use granit_core::cave::CaveError;
 use granit_types::{TodoItem, TodoList};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
+use super::{empty_message, error_line, PanelEvent};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::note_view::Reveal;
@@ -91,19 +91,15 @@ impl ListDelegate for TodoRows {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let row = self.rows.get(ix.row)?;
-        let item = ListItem::new(ix.row)
-            .h(ROW_HEIGHT)
-            .px_2()
-            .py_0()
-            .text_size(ui::TEXT_UI);
+        let item = ui::kit_row(ix.row);
         Some(match row {
             TodoRow::Note(slug) => item.child(
                 h_flex()
-                    .gap_1()
+                    .gap_1p5()
                     .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(Icon::new(IconName::FileText).xsmall())
+                    .child(Icon::new(IconName::FileText).with_size(ui::ICON))
                     .child(div().min_w_0().truncate().child(slug.clone())),
             ),
             TodoRow::Todo {
@@ -117,10 +113,22 @@ impl ListDelegate for TodoRows {
                     h_flex()
                         .gap_2()
                         .child(
-                            Checkbox::new(("todo-check", ix.row))
-                                .small()
-                                .checked(checked)
-                                .tab_stop(false)
+                            // The Kit's small checkbox is only as big as
+                            // its 14 px box, so the 20 px square around it
+                            // takes the click: a press just beside the box
+                            // ticks the todo instead of opening the note.
+                            div()
+                                .id(("todo-hit", ix.row))
+                                .debug_selector({
+                                    let row = ix.row;
+                                    move || format!("todo-hit-{row}")
+                                })
+                                .flex_none()
+                                .size(gpui::px(20.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
                                 .on_click(move |_, _, cx| {
                                     // The row itself would open the note.
                                     cx.stop_propagation();
@@ -130,7 +138,15 @@ impl ListDelegate for TodoRows {
                                             cx.emit(PanelEvent::ToggleTodo { item, checked })
                                         })
                                         .ok();
-                                }),
+                                })
+                                // The box only shows the state; its click
+                                // bubbles to the square.
+                                .child(
+                                    Checkbox::new(("todo-check", ix.row))
+                                        .small()
+                                        .checked(checked)
+                                        .tab_stop(false),
+                                ),
                         )
                         .child(
                             div()
@@ -352,7 +368,8 @@ impl Render for TodosPanel {
             .size_full()
             .flex()
             .flex_col()
-            .child(div().flex_1().min_h_0().px_1().child(List::new(&self.list)))
+            .child(ui::panel_header("Todos", cx))
+            .child(div().flex_1().min_h_0().px_2().child(List::new(&self.list)))
             .children(error_line(self.error.clone(), cx))
     }
 }

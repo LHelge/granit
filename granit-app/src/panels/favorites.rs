@@ -10,7 +10,7 @@ use gpui::{
     div, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
-use gpui_kit::component::{h_flex, v_flex, ActiveTheme, Icon, IconName, Sizable};
+use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
 
@@ -105,39 +105,8 @@ impl FavoritesPanel {
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        h_flex()
-            .flex_none()
-            .px_3()
-            .py_1()
-            .gap_1()
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .child(
-                        h_flex()
-                            .h(ui::ROW_HEIGHT)
-                            .child(ui::section_label("Favorites", cx)),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .text_size(ui::TEXT_META)
-                            .text_color(theme.muted_foreground.opacity(0.7))
-                            .child("Quick access to starred notes"),
-                    ),
-            )
-            .child(
-                div()
-                    .flex_none()
-                    .px_1p5()
-                    .rounded_md()
-                    .text_size(ui::TEXT_META)
-                    .bg(theme.warning.opacity(0.15))
-                    .text_color(theme.warning)
-                    .child(self.favorites.len().to_string()),
-            )
+        ui::panel_header("Favorites", cx)
+            .child(div().pr_1().child(ui::count(self.favorites.len(), cx)))
     }
 
     fn render_row(
@@ -154,16 +123,24 @@ impl FavoritesPanel {
             .child(
                 Icon::default()
                     .path(note_icon_path(meta.icon.as_deref()))
-                    .small()
-                    .text_color(theme.primary),
+                    .with_size(ui::ICON)
+                    .text_color(if active {
+                        theme.primary
+                    } else {
+                        theme.muted_foreground
+                    }),
             )
-            .child(Icon::new(IconName::Star).xsmall().text_color(theme.warning))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .truncate()
                     .child(SharedString::from(slug)),
+            )
+            .child(
+                Icon::new(IconName::Star)
+                    .with_size(gpui::px(12.))
+                    .text_color(theme.warning),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.open(open_slug.clone(), cx)))
             .into_any_element()
@@ -186,7 +163,7 @@ impl Render for FavoritesPanel {
                 .id("favorites-list")
                 .size_full()
                 .overflow_y_scroll()
-                .px_1()
+                .px_2()
                 .children(rows)
                 .into_any_element()
         };
