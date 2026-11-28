@@ -128,7 +128,10 @@ impl ListDelegate for TagRows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        empty_message("No tags found", cx)
+        empty_message(
+            "No tags. Add one under a note's title to list its notes here.",
+            cx,
+        )
     }
 
     fn set_selected_index(

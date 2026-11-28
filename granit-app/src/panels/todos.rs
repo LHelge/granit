@@ -182,7 +182,10 @@ impl ListDelegate for TodoRows {
         _: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> impl IntoElement {
-        empty_message("No todos found", cx)
+        empty_message(
+            "No todos. A \"- [ ] task\" line in any note is listed here.",
+            cx,
+        )
     }
 
     fn set_selected_index(

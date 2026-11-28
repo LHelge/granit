@@ -787,7 +787,6 @@ impl Render for Explorer {
             return div().into_any_element();
         }
         let theme = cx.theme();
-        let muted = theme.muted_foreground;
         let danger = theme.danger;
         let this = cx.entity().downgrade();
         let render_row = row::renderer(this.clone());
@@ -798,11 +797,7 @@ impl Render for Explorer {
             }
         });
         let body = if self.notes.is_empty() && self.tree.read(cx).entry(0).is_none() {
-            div()
-                .p_3()
-                .text_size(ui::TEXT_UI)
-                .text_color(muted)
-                .child("No notes yet")
+            crate::panels::empty_message("No notes. Create one with the buttons above.", cx)
                 .into_any_element()
         } else {
             tree.into_any_element()

@@ -185,8 +185,8 @@ impl ListDelegate for SearchRows {
     ) -> impl IntoElement {
         let text = match (&self.error, self.query.is_empty()) {
             (Some(error), _) => error.clone(),
-            (None, true) => "Type to search the notes".into(),
-            (None, false) => "No results".into(),
+            (None, true) => "Type to search the text of every note.".into(),
+            (None, false) => "No note contains this text.".into(),
         };
         empty_message(text, cx)
     }

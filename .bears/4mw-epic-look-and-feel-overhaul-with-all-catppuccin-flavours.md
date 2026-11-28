@@ -2,10 +2,10 @@
 id: 4mw
 title: "Epic: Look and feel overhaul with all Catppuccin flavours"
 type: epic
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:21:20.885831753Z"
-updated: "2026-11-28T21:21:20.885831753Z"
+updated: "2026-11-28T22:29:26.518519939Z"
 tags:
   - theme
   - frontend

@@ -26,7 +26,9 @@ pub mod todos;
 #[cfg(test)]
 mod tests;
 
-use gpui::{div, App, IntoElement, ParentElement as _, SharedString, Styled as _};
+use gpui::{
+    div, App, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Styled as _,
+};
 use gpui_kit::component::{ActiveTheme as _, Icon, IconName};
 use granit_types::TodoItem;
 
@@ -125,9 +127,13 @@ impl SidebarTab {
     }
 }
 
+/// The debug selector of a panel's empty line, for tests.
+pub(crate) const EMPTY_SELECTOR: &str = "panel-empty";
+
 /// What an empty list shows instead of rows.
 pub(crate) fn empty_message(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
     div()
+        .debug_selector(|| EMPTY_SELECTOR.into())
         .px_3()
         .py_2()
         .text_size(ui::TEXT_META)

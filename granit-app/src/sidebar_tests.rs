@@ -1,5 +1,6 @@
 //! Headless window tests of the sidebar: hiding and showing it, resizing it
-//! by its edge, and its note count.
+//! by its edge, and its note count; and of the empty states: no cave, no
+//! note, and panels with nothing to list.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -365,4 +366,84 @@ fn the_count_reads_as_the_tauri_app_does() {
     assert_eq!(note_count_label(0), "0 notes");
     assert_eq!(note_count_label(1), "1 note");
     assert_eq!(note_count_label(2), "2 notes");
+}
+
+#[gpui::test]
+fn the_welcome_screen_offers_to_open_or_restore_a_cave(cx: &mut TestAppContext) {
+    let app = App::start(
+        crate::host::HostOptions::default(),
+        crate::workspace::StartupCave::None,
+        cx,
+    );
+    app.draw(cx);
+    // Opening asks for a folder; nothing is picked here, so nothing opens.
+    click_rail(&app, "open-cave-main", cx);
+    assert_eq!(cx.update(|cx| Host::cave_path(cx)), None);
+
+    click_rail(&app, "disaster-restore-main", cx);
+    assert!(
+        cx.read_entity(&app.workspace, |workspace, _| workspace
+            .disaster_restore()
+            .is_some()),
+        "the restore view took the welcome's place"
+    );
+}
+
+#[gpui::test]
+fn the_no_note_screen_leads_to_a_note(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    app.draw(cx);
+    assert_eq!(app.active_note(cx), None);
+
+    click_rail(&app, "empty-search", cx);
+    assert_eq!(
+        cx.read_entity(&app.workspace, |workspace, _| workspace.sidebar_tab()),
+        crate::panels::SidebarTab::Search
+    );
+
+    click_rail(&app, "empty-daily-note", cx);
+    assert_eq!(
+        app.active_note(cx),
+        Some(granit_core::calendar::today_slug()),
+        "today's daily note was created and opened"
+    );
+
+    app.update_workspace(cx, |workspace, cx| workspace.open_note(None, cx));
+    app.draw(cx);
+    let notes = note_count(&app, cx);
+    click_rail(&app, "empty-new-note", cx);
+    assert_eq!(note_count(&app, cx), notes + 1, "a note was created");
+    assert!(app.active_note(cx).is_some(), "and opened");
+    assert_eq!(
+        cx.read_entity(&app.workspace, |workspace, _| workspace.sidebar_tab()),
+        crate::panels::SidebarTab::Notes,
+        "in the explorer, where it is named"
+    );
+}
+
+#[gpui::test]
+fn every_panel_of_an_empty_cave_draws_its_empty_line(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    assert_eq!(note_count(&app, cx), 0);
+    let empty_line = |cx: &mut TestAppContext| {
+        VisualTestContext::from_window(app.window, cx)
+            .debug_bounds(crate::panels::EMPTY_SELECTOR)
+            .is_some()
+    };
+    for tab in crate::panels::SidebarTab::ALL {
+        app.update_workspace(cx, |workspace, cx| workspace.show_tab(tab, cx));
+        cx.run_until_parked();
+        app.draw(cx);
+        assert!(empty_line(cx), "{tab:?} says what it would list");
+    }
+
+    // A cave with notes lists them instead.
+    let full = fixture_cave();
+    let app = App::with_cave(full.path(), cx);
+    app.draw(cx);
+    assert!(VisualTestContext::from_window(app.window, cx)
+        .debug_bounds(crate::panels::EMPTY_SELECTOR)
+        .is_none());
 }

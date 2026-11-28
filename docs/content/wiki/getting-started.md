@@ -16,7 +16,7 @@ When Granit opens a directory as a cave, it also manages a small `.granit/` fold
 
 On the first launch Granit asks for a folder. Any folder works — pick an existing collection of markdown notes, or create a new empty directory to start fresh. Granit scans the directory, indexes your notes, and shows them in the sidebar.
 
-Granit remembers the last cave you opened and reopens it on the next launch, so you only need to choose a cave once. To switch caves, click the cave's name at the top of the sidebar or press `Cmd/Ctrl+O`. With no cave open, the main area offers **Open cave…** and **Restore from backup…** (see [[backups#disaster-restore]]).
+Granit remembers the last cave you opened and reopens it on the next launch, so you only need to choose a cave once. To switch caves, click the cave's name at the top of the sidebar or press `Cmd/Ctrl+O`. With no cave open, Granit shows a welcome screen with **Open cave…** and **Restore from backup…** (see [[backups#disaster-restore]]). With a cave open and no note selected, the main area offers **New note**, **Today's daily note**, and **Search notes** to get you to one.
 
 > [!TIP]
 > Filenames are the identity of your notes in Granit, and they must be unique across the whole cave. Read [[cave-rules]] before you start organizing notes into subfolders.

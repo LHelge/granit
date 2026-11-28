@@ -1,16 +1,17 @@
 ---
 id: 4mw.ms
 title: "Welcoming empty states: no cave, no note, empty panels"
-status: open
+status: done
 priority: P3
 created: "2026-11-28T21:23:26.874512299Z"
-updated: "2026-11-28T21:23:26.874512299Z"
+updated: "2026-11-28T22:29:26.513246889Z"
 tags:
   - frontend
   - theme
 depends_on:
   - 4mw.5b
   - 4mw.vm
+attempts: 1
 ---
 
 ## Summary
