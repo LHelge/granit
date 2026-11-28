@@ -1,10 +1,10 @@
 ---
 id: 4mw.3b
 title: Foldable calendar at the bottom of the sidebar
-status: open
+status: done
 priority: P2
 created: "2026-11-28T21:23:26.845794498Z"
-updated: "2026-11-28T21:23:33.280993939Z"
+updated: "2026-11-28T22:19:16.229215583Z"
 tags:
   - frontend
   - backend
@@ -13,6 +13,7 @@ depends_on:
   - 4mw.25
   - 4mw.ex
   - 4mw.5b
+attempts: 1
 ---
 
 ## Summary

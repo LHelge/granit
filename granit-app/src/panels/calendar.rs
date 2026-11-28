@@ -1,38 +1,57 @@
-//! The calendar of daily notes, above the sidebar's tabs (as in the Tauri
-//! app): one month of ISO weeks, Monday first, with week numbers. Days that
-//! have a daily note are marked, today is outlined and the open note's day
-//! is filled. A click on a day opens that day's note, creating it from the
-//! daily-note template when it does not exist yet
-//! ([`crate::cave_ops::open_daily_note`]); the daily-note button beside the
-//! month does the same for today ([`CalendarPanel::open_today`]).
+//! The calendar of daily notes, at the bottom of the sidebar between the
+//! selected panel and the note count: one month of ISO weeks, Monday first,
+//! with week numbers. Days that have a daily note are bold, today is
+//! outlined in the accent and the open note's day is filled with it. A
+//! click on a day opens that day's note, creating it from the daily-note
+//! template when it does not exist yet ([`crate::cave_ops::open_daily_note`]);
+//! the sidebar header's daily-note button does the same for today
+//! ([`CalendarPanel::open_today`]).
+//!
+//! The calendar folds to its header row (the month, previous/next and the
+//! fold chevron), saved in the cave's `sidebar.calendar_visible`. Folded, or
+//! while the sidebar is hidden, it does not re-read the daily notes; a cave
+//! change marks it stale and it rereads when it shows its grid again, as
+//! the list panels do ([`CalendarPanel::set_visible`]). When the window is
+//! too short for the grid and a usable panel above it, the grid hides
+//! without changing the saved setting.
 //!
 //! The month grid is the core's ([`granit_core::calendar::Month`]); the
-//! marked days are the core's [`granit_core::cave::Cave::daily_note_slugs`],
-//! a lookup in the note index cheap enough to redo on every cave change.
+//! marked days are the core's [`granit_core::cave::Cave::daily_note_slugs`].
 
 use std::collections::HashSet;
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, Context, EventEmitter, InteractiveElement as _,
-    IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
-    Subscription, Window,
+    div, prelude::FluentBuilder as _, px, Context, EventEmitter, FontWeight,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex, v_flex, ActiveTheme, IconName, Sizable,
 };
-use granit_core::calendar::{today_slug, Month, WEEKDAYS};
+use granit_core::calendar::{today_slug, Month, Week, WEEKDAYS};
 use granit_core::cave::CaveError;
 use log::warn;
 
 use super::{error_line, PanelEvent};
-use crate::assets::AppIcon;
 use crate::cave_ops;
+use crate::config_ops;
 use crate::events::{CaveEvent, CaveEvents};
+use crate::host::Host;
 use crate::ui;
+use crate::workspace::{MIN_PANEL_HEIGHT, SIDEBAR_CHROME_HEIGHT};
 
 /// The height of a day cell.
-const CELL_HEIGHT: gpui::Pixels = px(22.);
+const CELL_HEIGHT: Pixels = px(22.);
+/// The gap between the cells.
+const CELL_GAP: Pixels = px(1.);
+/// The vertical padding of the grid.
+const GRID_PADDING: Pixels = px(4.);
+/// The height of the header row and the side of its buttons.
+const HEADER_ROW: Pixels = px(24.);
+/// The calendar's height without its grid: the header row, the padding
+/// above it (8) and below the block (4), and the top border.
+const FOLDED_HEIGHT: Pixels = px(24. + 8. + 4. + 1.);
 
 pub struct CalendarPanel {
     month: Month,
@@ -41,6 +60,12 @@ pub struct CalendarPanel {
     /// The open note, filled when it is a day of the month.
     active: Option<String>,
     error: Option<SharedString>,
+    /// Whether the grid is unfolded (the cave's `sidebar.calendar_visible`).
+    unfolded: bool,
+    /// Whether the sidebar shows the calendar.
+    visible: bool,
+    /// The cave changed while the grid was not shown.
+    stale: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -52,22 +77,72 @@ impl CalendarPanel {
             if *event == CaveEvent::Opened {
                 this.month = Month::current();
                 this.error = None;
+                this.unfolded = Host::core(cx).lock_config().sidebar.calendar_visible;
             }
-            this.refresh(cx);
+            this.cave_changed(cx);
         })];
-        let mut this = Self {
+        Self {
             month: Month::current(),
             notes: HashSet::new(),
             active: None,
             error: None,
+            unfolded: true,
+            // The workspace tells it once a cave is open.
+            visible: false,
+            stale: true,
             _subscriptions: subscriptions,
-        };
-        this.refresh(cx);
-        this
+        }
+    }
+
+    /// Whether the daily notes are read: the grid is unfolded and the
+    /// sidebar is shown.
+    fn querying(&self) -> bool {
+        self.visible && self.unfolded
+    }
+
+    fn cave_changed(&mut self, cx: &mut Context<Self>) {
+        if self.querying() {
+            self.refresh(cx);
+        } else {
+            self.stale = true;
+            cx.notify();
+        }
+    }
+
+    /// Whether the sidebar shows the calendar; shown again after a cave
+    /// change, it rereads the daily notes.
+    pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.visible = visible;
+        if self.querying() && self.stale {
+            self.refresh(cx);
+        }
+    }
+
+    /// Fold the calendar to its header row, or unfold it, and remember it in
+    /// the cave's config (`sidebar.calendar_visible`).
+    pub fn toggle_fold(&mut self, cx: &mut Context<Self>) {
+        self.unfolded = !self.unfolded;
+        let unfolded = self.unfolded;
+        if let Err(err) =
+            config_ops::update_config(cx, |config| config.sidebar.calendar_visible = unfolded)
+        {
+            warn!("Could not remember the calendar: {err}");
+        }
+        if self.querying() && self.stale {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
+
+    /// Whether the grid is unfolded.
+    #[cfg(test)]
+    pub fn unfolded(&self) -> bool {
+        self.unfolded
     }
 
     /// Re-read which days have a note.
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.stale = false;
         self.notes = match cave_ops::daily_note_slugs(cx) {
             Ok(notes) => {
                 self.error = None;
@@ -140,126 +215,149 @@ impl CalendarPanel {
     }
 
     /// Open today's daily note, creating it from the daily-note template
-    /// when missing, and show this month (the daily-note button).
+    /// when missing, and show this month (the sidebar header's daily-note
+    /// button).
     pub fn open_today(&mut self, cx: &mut Context<Self>) {
         self.month = Month::current();
         self.open_day(&today_slug(), cx);
     }
 
+    /// Whether the window leaves room for a grid of `weeks` weeks below a
+    /// panel of at least [`MIN_PANEL_HEIGHT`].
+    fn grid_fits(weeks: usize, window: &Window) -> bool {
+        let rows = (weeks + 1) as f32;
+        let grid = (CELL_HEIGHT + CELL_GAP) * rows + GRID_PADDING * 2.;
+        window.viewport_size().height
+            >= SIDEBAR_CHROME_HEIGHT + MIN_PANEL_HEIGHT + FOLDED_HEIGHT + grid
+    }
+
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (fold_icon, fold_tooltip) = if self.unfolded {
+            (IconName::ChevronDown, "Fold calendar")
+        } else {
+            (IconName::ChevronUp, "Show calendar")
+        };
+        let button = |id: &'static str, icon: IconName, tooltip: &'static str| {
+            ui::icon_button(id, icon, tooltip).size(HEADER_ROW)
+        };
         h_flex()
-            .gap_1()
+            .h(HEADER_ROW)
             .child(
-                Button::new("calendar-prev")
+                Button::new("calendar-month")
                     .ghost()
                     .xsmall()
-                    .icon(IconName::ChevronLeft)
-                    .tooltip("Previous month")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .tooltip("Go to this month")
+                    .on_click(cx.listener(|this, _, _, cx| this.show_month(Month::current(), cx)))
+                    .child(
+                        div()
+                            .text_size(ui::TEXT_META)
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.month.title()),
+                    ),
+            )
+            .child(div().flex_1())
+            .child(
+                button("calendar-prev", IconName::ChevronLeft, "Previous month").on_click(
+                    cx.listener(|this, _, _, cx| {
                         let month = this.month.prev();
                         this.show_month(month, cx)
-                    })),
-            )
-            .child(
-                div().flex_1().flex().justify_center().child(
-                    Button::new("calendar-month")
-                        .ghost()
-                        .xsmall()
-                        .label(self.month.title())
-                        .tooltip("Go to this month")
-                        .on_click(
-                            cx.listener(|this, _, _, cx| this.show_month(Month::current(), cx)),
-                        ),
+                    }),
                 ),
             )
             .child(
-                Button::new("calendar-next")
-                    .ghost()
-                    .xsmall()
-                    .icon(IconName::ChevronRight)
-                    .tooltip("Next month")
-                    .on_click(cx.listener(|this, _, _, cx| {
+                button("calendar-next", IconName::ChevronRight, "Next month").on_click(
+                    cx.listener(|this, _, _, cx| {
                         let month = this.month.next();
                         this.show_month(month, cx)
-                    })),
+                    }),
+                ),
             )
             .child(
-                Button::new("daily-note")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::Calendar)
-                    .tooltip("Open today's daily note")
-                    .on_click(cx.listener(|this, _, _, cx| this.open_today(cx))),
+                button("calendar-fold", fold_icon, fold_tooltip)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_fold(cx))),
             )
     }
 
-    fn render_grid(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_grid(&self, weeks: Vec<Week>, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme().clone();
         let today = today_slug();
+        let hover = ui::surface_inset(&theme);
         let cell = || {
             div()
                 .flex_1()
+                .min_w_0()
                 .h(CELL_HEIGHT)
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(ui::TEXT_META)
+                .rounded(ui::RADIUS_ROW)
+                .text_size(ui::TEXT_LABEL)
         };
-        let heading = h_flex()
+        let row = || h_flex().gap(CELL_GAP);
+        let heading = row()
             .text_color(theme.muted_foreground)
             .child(cell().child("Wk"))
             .children(WEEKDAYS.iter().map(|day| cell().child(*day)));
-        let weeks = self.month.weeks().into_iter().map(|week| {
-            h_flex()
+        let weeks = weeks.into_iter().map(|week| {
+            row()
                 .child(
                     cell()
-                        .text_color(theme.muted_foreground.opacity(0.6))
+                        .text_color(theme.muted_foreground)
                         .child(week.number.to_string()),
                 )
                 .children(week.days.into_iter().map(|day| {
                     let has_note = self.notes.contains(&day.slug);
                     let is_active = self.active.as_deref() == Some(day.slug.as_str());
                     let slug = day.slug.clone();
-                    cell().child(
-                        div()
-                            .id(SharedString::from(format!("day-{}", day.slug)))
-                            .size(CELL_HEIGHT)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .when(!day.in_month, |this| {
-                                this.text_color(theme.muted_foreground.opacity(0.5))
-                            })
-                            .when(has_note, |this| {
-                                this.font_weight(gpui::FontWeight::BOLD)
-                                    .text_color(theme.primary)
-                            })
-                            .when(day.slug == today, |this| {
-                                this.border_1().border_color(theme.primary)
-                            })
-                            .when(is_active, |this| {
-                                this.bg(theme.primary).text_color(theme.primary_foreground)
-                            })
-                            .when(!is_active, |this| this.hover(|this| this.bg(theme.muted)))
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_day(&slug, cx)))
-                            .child(day.day.to_string()),
-                    )
+                    // The whole cell is the button.
+                    cell()
+                        .id(SharedString::from(format!("day-{}", day.slug)))
+                        .cursor_pointer()
+                        .text_color(theme.foreground)
+                        .when(!day.in_month, |this| {
+                            this.text_color(theme.muted_foreground)
+                        })
+                        .when(has_note, |this| this.font_weight(FontWeight::BOLD))
+                        .when(day.slug == today, |this| {
+                            this.border_1().border_color(theme.primary)
+                        })
+                        .when(is_active, |this| {
+                            this.bg(theme.primary)
+                                .text_color(theme.primary_foreground)
+                                .font_weight(FontWeight::BOLD)
+                        })
+                        .when(!is_active, |this| this.hover(move |this| this.bg(hover)))
+                        .on_click(cx.listener(move |this, _, _, cx| this.open_day(&slug, cx)))
+                        .child(day.day.to_string())
                 }))
         });
-        v_flex().child(heading).children(weeks)
+        v_flex()
+            .debug_selector(|| "calendar-grid".into())
+            .gap(CELL_GAP)
+            .py(GRID_PADDING)
+            .child(heading)
+            .children(weeks)
     }
 }
 
 impl Render for CalendarPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let weeks = self.month.weeks();
+        let grid = (self.unfolded && Self::grid_fits(weeks.len(), window))
+            .then(|| self.render_grid(weeks, cx));
         v_flex()
+            .debug_selector(|| "calendar".into())
             .flex_none()
-            .px_2()
-            .pb_1()
-            .child(self.render_header(cx))
-            .child(self.render_grid(cx))
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .child(
+                v_flex()
+                    .pt_2()
+                    .px_3()
+                    .pb_1()
+                    .child(self.render_header(cx))
+                    .children(grid),
+            )
             .children(error_line(self.error.clone(), cx))
     }
 }

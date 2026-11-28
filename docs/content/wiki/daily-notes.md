@@ -12,7 +12,7 @@ Each cave has a configurable daily-note folder, `Daily` by default. New daily no
 
 # Opening today's note
 
-The daily-note button at the top of the sidebar, or the one beside the calendar's month, opens today's note if it already exists, or creates it if it does not. You never have to think about whether today's note exists yet — one action gets you to it either way.
+The daily-note button at the top of the sidebar opens today's note if it already exists, or creates it if it does not. You never have to think about whether today's note exists yet — one action gets you to it either way.
 
 # Template seeding
 
@@ -23,7 +23,9 @@ A new daily note can be seeded from a [[templates|template]]. Choose a daily-not
 
 # Calendar
 
-The calendar at the top of the sidebar shows one month at a time, weeks starting on Monday. Days that already have a daily note are bold, today is outlined, and the day of the open note is filled. Click any day to open its note, or to create it from the template if it does not exist yet. The arrows page between months, and clicking the month's name returns to the current month.
+The calendar at the bottom of the sidebar, below every tab, shows one month at a time, weeks starting on Monday, with the week numbers on the left. Days that already have a daily note are bold, today is outlined in the accent colour, and the day of the open note is filled with it. Click any day to open its note, or to create it from the template if it does not exist yet. The arrows beside the month page between months, and clicking the month's name returns to the current month.
+
+The chevron at the right of the month folds the calendar down to that one row, leaving more room for the panel above; click it again to show the month. The cave remembers whether its calendar is folded (`sidebar.calendar_visible`, see [[configuration#sidebar-panels]]). When the window is too short for both the panel and the month, the calendar shows only its month row until there is room again. Today's note stays one click away through the daily-note button at the top of the sidebar.
 
 # Related pages
 

@@ -318,11 +318,16 @@ fn default_daily_note_folder() -> String {
     "Daily".to_string()
 }
 
-/// Sidebar panel state (visibility + width).
+/// The sidebar's state: visibility, width and whether its calendar is
+/// unfolded.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct SidebarConfig {
     pub visible: bool,
     pub width: u16,
+    /// Whether the calendar shows its month grid (`false`: folded to its
+    /// header row). Missing in caves written before it existed.
+    #[serde(default = "default_true")]
+    pub calendar_visible: bool,
 }
 
 impl SidebarConfig {
@@ -330,9 +335,23 @@ impl SidebarConfig {
         Self {
             visible: true,
             width: 320,
+            calendar_visible: true,
         }
     }
+}
 
+fn default_true() -> bool {
+    true
+}
+
+/// A side panel's state (visibility + width): the chat panel's.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PanelConfig {
+    pub visible: bool,
+    pub width: u16,
+}
+
+impl PanelConfig {
     pub fn agent_default() -> Self {
         Self {
             visible: false,
@@ -386,8 +405,8 @@ pub struct AppConfig {
     pub agent_font: FontConfig,
     #[serde(default = "SidebarConfig::sidebar_default")]
     pub sidebar: SidebarConfig,
-    #[serde(default = "SidebarConfig::agent_default")]
-    pub agent_panel: SidebarConfig,
+    #[serde(default = "PanelConfig::agent_default")]
+    pub agent_panel: PanelConfig,
     /// Active theme id: a DaisyUI or community theme id from the Tauri app
     /// (e.g. "dracula", "catppuccin-mocha"), or "system". The GPUI app reads
     /// it through [`AppConfig::theme_choice`].
@@ -421,7 +440,7 @@ impl Default for AppConfig {
             reading_font: FontConfig::reading_default(),
             agent_font: FontConfig::agent_default(),
             sidebar: SidebarConfig::sidebar_default(),
-            agent_panel: SidebarConfig::agent_default(),
+            agent_panel: PanelConfig::agent_default(),
             theme: default_theme(),
             dark_flavour: DarkFlavour::default(),
             accent: Accent::default(),
@@ -601,6 +620,24 @@ mod tests {
         let yaml = serde_yml::to_string(&config).unwrap();
         let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
         assert_eq!(back, config);
+    }
+
+    #[test]
+    fn test_a_sidebar_without_calendar_visible_shows_the_calendar() {
+        let config: AppConfig =
+            serde_yml::from_str("sidebar:\n  visible: false\n  width: 400\n").unwrap();
+        assert!(config.sidebar.calendar_visible);
+        assert!(!config.sidebar.visible);
+        assert!(AppConfig::default().sidebar.calendar_visible);
+
+        let mut folded = AppConfig::default();
+        folded.sidebar.calendar_visible = false;
+        let yaml = serde_yml::to_string(&folded).unwrap();
+        assert!(yaml.contains("calendar_visible: false"), "{yaml}");
+        let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
+        assert_eq!(back, folded);
+        // Only the sidebar has a calendar.
+        assert_eq!(yaml.matches("calendar_visible").count(), 1, "{yaml}");
     }
 
     #[test]

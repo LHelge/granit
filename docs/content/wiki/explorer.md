@@ -4,7 +4,7 @@ category: Notes & Writing
 tags: [explorer, sidebar, navigation, search]
 ---
 
-The explorer is the sidebar on the left of the Granit window. A narrow rail of icons at the window's edge switches between its panels — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and holds the keyboard-shortcuts, About, and settings buttons at its bottom. Beside the rail, the sidebar shows the cave's name (click it to open another cave), buttons for today's daily note and for hiding the sidebar, a month calendar, the selected panel, and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
+The explorer is the sidebar on the left of the Granit window. A narrow rail of icons at the window's edge switches between its panels — the note tree, full-text search, todos, tags, favorites, templates, and the agent's files — and holds the keyboard-shortcuts, About, and settings buttons at its bottom. Beside the rail, the sidebar shows the cave's name (click it to open another cave), buttons for today's daily note and for hiding the sidebar, the selected panel, a month calendar, and a footer that counts the notes in the cave. This page summarizes each part; several have their own dedicated pages for detail.
 
 # Showing, hiding, and resizing
 
@@ -49,4 +49,4 @@ The **Agent files** tab manages the agent's [[skills-and-tasks|skills and tasks]
 
 # Calendar
 
-The calendar above the panel shows a month, weeks starting on Monday. Days that have a [[daily-notes|daily note]] are bold, today is outlined, and the open note's day is filled. Click a day to open or create its note, page between months with the arrows, and click the month's name to return to the current month. The button beside it opens today's note.
+The calendar below the panel shows a month, weeks starting on Monday. Days that have a [[daily-notes|daily note]] are bold, today is outlined, and the open note's day is filled. Click a day to open or create its note, page between months with the arrows, and click the month's name to return to the current month. The chevron beside the arrows folds the calendar to its month row; see [[daily-notes#calendar]].

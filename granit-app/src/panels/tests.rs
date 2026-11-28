@@ -5,7 +5,10 @@
 
 use std::path::Path;
 
-use gpui::{AppContext as _, Context, Entity, EntityInputHandler as _, TestAppContext, Window};
+use gpui::{
+    AppContext as _, Context, Entity, EntityInputHandler as _, TestAppContext, VisualTestContext,
+    Window,
+};
 
 use super::{
     AgentFilesPanel, CalendarPanel, FavoritesPanel, SearchPanel, SidebarTab, TagsPanel,
@@ -512,6 +515,100 @@ fn the_daily_note_button_opens_todays_note_creating_it_once(cx: &mut TestAppCont
     assert_eq!(app.active_note(cx).as_deref(), Some(today.as_str()));
     assert_eq!(app.shown_body(cx).as_deref(), Some("# kept\n"));
     assert_eq!(read(dir.path(), &file), "# kept\n");
+}
+
+/// Whether the calendar's month grid was drawn.
+fn calendar_grid_drawn(app: &App, cx: &mut TestAppContext) -> bool {
+    app.draw(cx);
+    VisualTestContext::from_window(app.window, cx)
+        .debug_bounds("calendar-grid")
+        .is_some()
+}
+
+fn saved_calendar_visible(dir: &Path) -> bool {
+    granit_core::cave::Cave::open(dir.to_path_buf())
+        .unwrap()
+        .load_config()
+        .unwrap()
+        .sidebar
+        .calendar_visible
+}
+
+#[gpui::test]
+fn the_calendar_folds_and_stays_folded_in_the_cave(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let panel = calendar(&app, cx);
+    assert!(cx.read_entity(&panel, |panel, _| panel.unfolded()));
+    assert!(calendar_grid_drawn(&app, cx), "a new cave shows the grid");
+
+    update(&app, &panel, cx, |panel, _, cx| panel.toggle_fold(cx));
+    assert!(!cx.read_entity(&panel, |panel, _| panel.unfolded()));
+    assert!(!saved_calendar_visible(dir.path()), "saved folded");
+    assert!(!calendar_grid_drawn(&app, cx), "folded, only the header");
+
+    // Every tab shows the calendar's header.
+    for tab in SidebarTab::ALL {
+        show(&app, tab, cx);
+        app.draw(cx);
+        assert!(VisualTestContext::from_window(app.window, cx)
+            .debug_bounds("calendar")
+            .is_some());
+    }
+
+    // Reopened, the cave's calendar is still folded.
+    let reopened = App::with_cave(dir.path(), cx);
+    let panel = calendar(&reopened, cx);
+    assert!(!cx.read_entity(&panel, |panel, _| panel.unfolded()));
+    assert!(!calendar_grid_drawn(&reopened, cx));
+
+    update(&reopened, &panel, cx, |panel, _, cx| panel.toggle_fold(cx));
+    assert!(saved_calendar_visible(dir.path()));
+    assert!(calendar_grid_drawn(&reopened, cx));
+}
+
+#[gpui::test]
+fn a_short_window_hides_the_grid_without_folding_it(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    let app = App::with_cave(dir.path(), cx);
+    assert!(calendar_grid_drawn(&app, cx));
+
+    let window = VisualTestContext::from_window(app.window, cx);
+    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(300.)));
+    cx.run_until_parked();
+    assert!(!calendar_grid_drawn(&app, cx), "no room for the grid");
+    let panel = calendar(&app, cx);
+    assert!(cx.read_entity(&panel, |panel, _| panel.unfolded()));
+    assert!(saved_calendar_visible(dir.path()), "the setting is kept");
+
+    let window = VisualTestContext::from_window(app.window, cx);
+    window.simulate_resize(gpui::size(gpui::px(900.), gpui::px(800.)));
+    cx.run_until_parked();
+    assert!(calendar_grid_drawn(&app, cx), "the grid is back");
+}
+
+#[gpui::test]
+fn a_folded_calendar_reads_the_daily_notes_when_unfolded(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let panel = calendar(&app, cx);
+    let november = Month::new(2026, 11).unwrap();
+    update(&app, &panel, cx, |panel, _, cx| {
+        panel.show_month(november, cx);
+        panel.toggle_fold(cx);
+    });
+
+    // A daily note is added while the calendar is folded.
+    cx.update(|cx| crate::cave_ops::open_daily_note(Some("2026-11-03"), cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(dir.path().join("Daily/2026-11-03.md").exists());
+    let marked = cx.read_entity(&panel, |panel, _| panel.marked_days());
+    assert_eq!(marked, ["2026-11-02"], "not reread while folded");
+
+    update(&app, &panel, cx, |panel, _, cx| panel.toggle_fold(cx));
+    let marked = cx.read_entity(&panel, |panel, _| panel.marked_days());
+    assert_eq!(marked, ["2026-11-02", "2026-11-03"], "reread when unfolded");
 }
 
 fn templates(app: &App, cx: &mut TestAppContext) -> Entity<TemplatesPanel> {

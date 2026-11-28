@@ -8,9 +8,8 @@
 //! switches the sidebar between its [`SidebarTab`]s: the explorer,
 //! [`SearchPanel`], [`TodosPanel`], [`TagsPanel`], [`FavoritesPanel`],
 //! [`TemplatesPanel`] and [`AgentFilesPanel`] ([`Workspace::show_tab`]; the
-//! sidebar shows the [`CalendarPanel`] above the selected one; the search key
-//! jumps to the
-//! search box). A note template opens in the same editor with
+//! sidebar shows the [`CalendarPanel`] below the selected one; the search key
+//! jumps to the search box). A note template opens in the same editor with
 //! [`Workspace::open_template`], an agent skill or task with
 //! [`Workspace::open_agent_doc`]. A new sidebar panel becomes a field here, a
 //! [`SidebarTab`] and an arm in [`Workspace::render_panel`]; the main area is
@@ -96,6 +95,14 @@ pub const SIDEBAR_MAX_WIDTH: f32 = 600.;
 pub const RAIL_WIDTH: f32 = 48.;
 /// The height of the sidebar's header (and of the other panels' headers).
 const HEADER_HEIGHT: gpui::Pixels = px(44.);
+/// The height of the sidebar's footer (the note count).
+const FOOTER_HEIGHT: gpui::Pixels = px(32.);
+/// The sidebar's fixed rows above and below its panel and calendar: the
+/// header and the footer.
+pub(crate) const SIDEBAR_CHROME_HEIGHT: gpui::Pixels = px(44. + 32.);
+/// The least height the sidebar's panel keeps above the calendar; it
+/// scrolls inside it.
+pub(crate) const MIN_PANEL_HEIGHT: gpui::Pixels = px(120.);
 /// The side of a rail button.
 const RAIL_BUTTON: gpui::Pixels = px(32.);
 
@@ -381,10 +388,12 @@ impl Workspace {
     }
 
     /// Tell the list panels whether they are shown: the selected tab's,
-    /// while the sidebar is.
+    /// while the sidebar is. The calendar is shown under every tab.
     fn sync_panel_visibility(&mut self, cx: &mut Context<Self>) {
         let shown = self.sidebar_shown();
         let tab = self.sidebar_tab;
+        self.calendar
+            .update(cx, |calendar, cx| calendar.set_visible(shown, cx));
         self.search.update(cx, |panel, cx| {
             panel.set_visible(shown && tab == SidebarTab::Search, cx)
         });
@@ -999,7 +1008,7 @@ impl Workspace {
 
     /// The sidebar's panel column, right of the rail: the header (the cave
     /// name, which opens another cave, the daily note and the hide button),
-    /// the selected panel and the note count.
+    /// the selected panel, the calendar and the note count.
     fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (background, foreground, muted, danger, border) = (
@@ -1118,14 +1127,20 @@ impl Workspace {
                     .text_color(danger)
                     .child(error)
             }))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h(MIN_PANEL_HEIGHT)
+                    .overflow_hidden()
+                    .child(self.render_panel()),
+            )
+            // The calendar and the note count under every panel.
             .when(cave_open, |this| this.child(self.calendar.clone()))
-            .child(div().flex_1().min_h_0().child(self.render_panel()))
-            // The note count under every panel.
             .when(cave_open, |this| {
                 this.child(
                     h_flex()
                         .flex_none()
-                        .h(px(32.))
+                        .h(FOOTER_HEIGHT)
                         .px_3()
                         .text_size(ui::TEXT_META)
                         .text_color(muted)
