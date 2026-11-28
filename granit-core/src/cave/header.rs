@@ -1,7 +1,6 @@
 //! What a note header shows and edits: the owned frontmatter fields (tags,
 //! icon, favorite), the dates, word count and reading time, and the
-//! backlinks — the same data the Tauri reader takes from `render_note`,
-//! without rendering the body to HTML.
+//! backlinks, without rendering the body to HTML.
 
 use super::helpers::validate_name;
 use super::{Cave, CaveError};

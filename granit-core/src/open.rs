@@ -1,7 +1,7 @@
 //! The host-agnostic open-cave flow and the RAG vector-index build.
 //!
 //! Opening a cave is two steps so a host can do its own work in between
-//! (the Tauri app closes the presentation window and persists the path):
+//! (the app writes pending edits and stops a running chat reply):
 //! [`prepare_cave`] opens and seeds the directory without touching any
 //! state, and [`CoreState::install_cave`] makes it the open cave. After
 //! that, [`sync_vector_index`] starts or drops the RAG index for the new

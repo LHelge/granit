@@ -1,13 +1,13 @@
 //! User-authored agent documents stored under `.granit/agent/`.
 //!
 //! The editor works on the body; the frontmatter is managed by the app,
-//! which owns only the `name` (skills) and `description` keys. The Tauri
-//! app's `update_*` writes go through [`rebuild_agent_doc`], a rewrite of a
-//! generic YAML mapping, so keys the app does not know about (`license`,
-//! `metadata`, `allowed-tools`, …) survive — frontmatter comments do not.
-//! The GPUI app's `save_*`, `set_*_description` and `rename_*` splice only
-//! the body or the one key they change and keep everything else byte for
-//! byte, comments included.
+//! which owns only the `name` (skills) and `description` keys. The
+//! `update_*` writes (the agent's own skill and task tool) go through
+//! [`rebuild_agent_doc`], a rewrite of a generic YAML mapping, so keys the
+//! app does not know about (`license`, `metadata`, `allowed-tools`, …)
+//! survive — frontmatter comments do not. The editor's `save_*`,
+//! `set_*_description` and `rename_*` splice only the body or the one key
+//! they change and keep everything else byte for byte, comments included.
 
 use super::helpers::{normalize_note_name, validate_name, write_atomic, write_new};
 use super::{Cave, CaveError};

@@ -27,8 +27,6 @@ Stop and tell the user, instead of working around it, if any of these fails:
 - Every epic or task in the epic's own `depends_on` is done. `bea ready --epic` does not
   check this, so check it yourself.
 - The working tree is clean, and `main` is up to date with `origin/main`.
-- `build/` holds `styles.css`, `codemirror.js` and `mermaid.js`. If not, run `npm ci` and
-  `npm run build` once yourself.
 - If the epic touches the backup server (`backend/`, `granit-api/`), a Postgres answers at
   the `DATABASE_URL` of `backend/README.md` ("Development"). Without one the server's
   database tests and `cargo sqlx prepare` cannot run.
@@ -64,21 +62,19 @@ steps for it (`bea start`, checks, `bea done`, one commit) and still have it rev
 
 Take the ready tasks. Run them one at a time unless running some together is safe:
 
-- At most one task at a time that changes a shared seam: the IPC surface (`granit-types`,
-  the `generate_handler!` list in `src-tauri/src/lib.rs`, `src/app/ipc.rs`), any
-  `Cargo.toml` or `Cargo.lock`, `package.json`, the JS bundles in `js/`, or the backup
-  server's migrations and `.sqlx/`.
+- At most one task at a time that changes a shared seam: `granit-types`, the app's
+  `cave_ops` / `config_ops` / `events` modules, any `Cargo.toml` or `Cargo.lock`, or the
+  backup server's migrations and `.sqlx/`.
 - Two tasks can run beside each other when their bodies make it clear that they touch
   different modules (say, an agent tool in `granit-core/src/agent/tools/` and a docs page, or
-  two separate frontend components). If you cannot tell, run them in sequence.
+  two separate views of `granit-app`). If you cannot tell, run them in sequence.
 - Two agents at once by default, three at most: every checkout compiles the workspace,
-  which is heavy (`fastembed`, `ort`, Tauri).
+  which is heavy (`fastembed`, `ort`, GPUI).
 
 A single task, and the seam-changing task of a parallel batch, works in the main checkout
 on the epic's branch. Every other task of a batch gets its own worktree: spawn it with
 `isolation: "worktree"`. The project settings base such a worktree on the current HEAD, so
-the main checkout must be clean and committed when you spawn it, and `.worktreeinclude`
-copies `build/` into it.
+the main checkout must be clean and committed when you spawn it.
 
 ### 2. Spawn the implementers
 
@@ -87,8 +83,8 @@ One `task-implementer` per task, all of a batch in the same message. Its prompt 
 - the task id and the epic id (it reads the bodies itself; do not paste them);
 - where it works: the main checkout on the epic's branch, or its worktree; for a worktree,
   the main checkout's absolute path, so that it can share the main `target/` directory;
-- the seams it builds on, from earlier implementers' reports: the commands, types,
-  `AppCtx` signals, components, tools or modules that exist now and where they are;
+- the seams it builds on, from earlier implementers' reports: the core functions, types,
+  events, views, tools or modules that exist now and where they are;
 - decisions already made in this epic that bind it;
 - for a batch: which other tasks run beside it and what they own, so that it keeps out.
 
@@ -164,8 +160,8 @@ When the loop has ended, with every task done or with the rest blocked (a partia
    step 4, sending each to the implementer of the task it concerns. A fix now lands as a
    `git commit --fixup=<task-commit>`; once all are in, fold them with
    `git rebase --autosquash main`, so that each task stays one commit.
-3. Read the seams yourself, and only those: the diff of `granit-types/`, the
-   `generate_handler!` list, `src/app/ipc.rs`, `src/app/context.rs`, any new migration, and
+3. Read the seams yourself, and only those: the diff of `granit-types/`, of
+   `granit-app/src/cave_ops.rs`, `config_ops.rs` and `events.rs`, any new migration, and
    the docs pages. Check them against the epic's body and its acceptance criteria.
 4. Bears closes the epic by itself when its last task is done, and the implementer of that
    task commits the change. If the epic is still open with every task done, `bea done

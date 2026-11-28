@@ -1,6 +1,4 @@
 .git
 target
-node_modules
-dist
-build
 docs
+granit-app/resources

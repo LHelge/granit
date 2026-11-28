@@ -180,7 +180,9 @@ impl FontConfig {
     }
 }
 
-/// Application configuration shared between backend persistence and frontend IPC.
+/// The cave's configuration, stored in `.granit/config.yml`. Fields only the
+/// former Tauri app used (`markdown_font`, free-form theme names) are kept so
+/// existing caves load and save unchanged.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]

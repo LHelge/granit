@@ -1,10 +1,9 @@
 //! Cave operations of the UI, on top of the core.
 //!
-//! Each mutation runs on the core cave, keeps the RAG index current the way
-//! the Tauri commands in `src-tauri/src/commands/cave.rs` do, and announces
-//! itself as a [`CaveEvent`]. File operations are small and synchronous, so
-//! they run on the calling (foreground) thread; only opening a cave, which
-//! scans the whole directory, goes to the background.
+//! Each mutation runs on the core cave, keeps the RAG index current, and
+//! announces itself as a [`CaveEvent`]. File operations are small and
+//! synchronous, so they run on the calling (foreground) thread; only opening
+//! a cave, which scans the whole directory, goes to the background.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

@@ -1,6 +1,5 @@
-//! Sets `GRANIT_GIT_HASH` and `GRANIT_GIT_DIRTY` for the about dialog, as
-//! the Tauri app's `src-tauri/build.rs` does, and embeds the icon in the
-//! Windows executable.
+//! Sets `GRANIT_GIT_HASH` and `GRANIT_GIT_DIRTY` for the about dialog and
+//! embeds the icon in the Windows executable.
 
 use std::process::Command;
 

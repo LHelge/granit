@@ -7,9 +7,9 @@
 //! shared state the host keeps for the open cave (`state`), config changes
 //! from a settings UI (`config`), the open-cave flow and the RAG index build
 //! (`open`), the `granit://` URLs rendered HTML
-//! links to (`urls`), and the packaged app's self-update (`updater`). The Tauri app in `src-tauri/` wraps it with IPC
-//! commands, events and plugins, the GPUI app in `granit-app/` calls it
-//! directly; this crate must never depend on a UI host.
+//! links to (`urls`), and the packaged app's self-update (`updater`). The
+//! GPUI app in `granit-app/` calls it directly; this crate must never depend
+//! on a UI host.
 
 pub mod agent;
 pub mod backup;

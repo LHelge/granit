@@ -1,8 +1,9 @@
 //! URLs of the `granit://` custom URI scheme.
 //!
 //! Rendered markdown links note images and the presentation page links its
-//! template CSS and the mermaid bundle through these URLs. Serving them is
-//! the host's job (`src-tauri/src/scheme.rs`); this module only builds them.
+//! template CSS and the mermaid bundle through these URLs. Serving them was
+//! the Tauri app's job; the GPUI app serves none of them yet (it reads note
+//! images from disk itself), and this module only builds them.
 //! Routes are the first path segment:
 //!
 //! - `cave/<path>` — any file under the cave root.

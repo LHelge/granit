@@ -2,11 +2,11 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "Tauri Dev",
+            "label": "Run Granit",
             "type": "shell",
-            "command": "cargo tauri dev",
+            "command": "cargo run -p granit-app",
             "options": {
-                "cwd": "${workspaceFolder}/src-tauri"
+                "cwd": "${workspaceFolder}"
             },
             "group": {
                 "kind": "build",

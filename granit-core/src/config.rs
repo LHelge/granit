@@ -1,11 +1,11 @@
 //! Changing the cave config from a settings UI, and what a change means for
 //! the agent and the RAG vector index.
 //!
-//! [`CoreState::update_config`] is the one write path of the GPUI app's
+//! [`CoreState::update_config`] is the one write path of the app's
 //! settings: it saves the cave's `.granit/config.yml` (never with
 //! `active_cave`), resets the agent when its config changed, and reports a
 //! [`ConfigChange`] the host applies (theme, fonts, the RAG index through
-//! [`rag_index_action`], as the Tauri app's `save_config` does).
+//! [`rag_index_action`]).
 
 use granit_types::{AppConfig, RagConfig};
 

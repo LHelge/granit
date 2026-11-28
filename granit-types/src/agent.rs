@@ -529,44 +529,6 @@ impl ModelInfo {
     }
 }
 
-/// Summary of a configured provider, for frontend display.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ProviderInfo {
-    pub index: usize,
-    pub display_name: String,
-    pub provider_type: String,
-}
-
-/// A single message in the agent chat history.
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct ChatMessage {
-    pub role: ChatRole,
-    pub content: String,
-}
-
-impl ChatMessage {
-    pub fn user(content: impl Into<String>) -> Self {
-        Self {
-            role: ChatRole::User,
-            content: content.into(),
-        }
-    }
-
-    pub fn assistant(content: impl Into<String>) -> Self {
-        Self {
-            role: ChatRole::Assistant,
-            content: content.into(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum ChatRole {
-    User,
-    Assistant,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AttachedNote {
     pub slug: String,
@@ -575,7 +537,7 @@ pub struct AttachedNote {
     pub selected: Option<String>,
 }
 
-/// Lightweight representation of a tool invocation for the frontend.
+/// Lightweight representation of a tool invocation, shown in the chat.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ToolCallInfo {
     pub name: String,

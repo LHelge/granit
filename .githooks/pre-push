@@ -1,15 +1,11 @@
 #!/bin/sh
-# Granit pre-push hook: clippy (backend, core, GPUI app, frontend), backend
-# and GPUI app tests, and frontend WASM tests. Mirrors the clippy/test steps in
-# .github/workflows/ci.yml.
+# Granit pre-push hook: clippy and tests of every crate. Mirrors the clippy/test
+# steps in .github/workflows/ci.yml.
 
 set -e
 
-echo "pre-push: cargo clippy -p granit -p granit-core -p granit-app (backend + core + GPUI app)"
-cargo clippy -p granit -p granit-core -p granit-app --all-targets -- -D warnings
-
-echo "pre-push: cargo clippy -p granit-ui (frontend, wasm32)"
-cargo clippy -p granit-ui --target wasm32-unknown-unknown -- -D warnings
+echo "pre-push: cargo clippy -p granit-core -p granit-app -p granit-types"
+cargo clippy -p granit-core -p granit-app -p granit-types --all-targets -- -D warnings
 
 # The backup server compiles against the committed .sqlx offline data, so
 # no local postgres is needed here (its DB tests run in CI instead).
@@ -19,13 +15,7 @@ SQLX_OFFLINE=true cargo clippy -p granit-server -p granit-api --all-targets -- -
 echo "pre-push: cargo test -p granit-api"
 cargo test -p granit-api
 
-echo "pre-push: cargo test -p granit -p granit-core -p granit-app -p granit-types"
-cargo test -p granit -p granit-core -p granit-app -p granit-types
-
-# CI runs these in Firefox; Chrome is the local default because macOS
-# Gatekeeper kills wasm-pack's cached geckodriver. Override with e.g.
-# GRANIT_WASM_TEST_BROWSER=firefox.
-echo "pre-push: wasm-pack test (frontend)"
-wasm-pack test --headless "--${GRANIT_WASM_TEST_BROWSER:-chrome}"
+echo "pre-push: cargo test -p granit-core -p granit-app -p granit-types"
+cargo test -p granit-core -p granit-app -p granit-types
 
 echo "✓ pre-push checks passed"

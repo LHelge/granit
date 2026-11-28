@@ -16,8 +16,7 @@ agent is working in parallel).
 ## How to work
 
 1. Work only in the checkout your shell starts in, on the branch it has checked out. In a
-   worktree of your own (the orchestrator says so), `node_modules/` is missing: run
-   `npm ci` only if you change `js/`, `styles.css` or `package.json`. Pass
+   worktree of your own (the orchestrator says so), pass
    `--target-dir <main checkout>/target` to every `cargo` command, so that the workspace is
    not compiled from nothing; waiting on the build-directory lock while another agent
    builds is expected.
@@ -38,8 +37,7 @@ agent is working in parallel).
    and edit with the file tools. The one exception is `cargo sqlx prepare`, which only
    works from `backend/`: run it as `cd backend && cargo sqlx prepare -- --all-targets`.
 7. Run the clippy and test commands of `CLAUDE.md` for every crate you touched, and
-   `cargo fmt --all`. Also `npm run build` after a change to `js/` or `styles.css`, and
-   `cargo sqlx prepare` after any query change (never edit `.sqlx/` by hand). A check that
+   `cargo fmt --all`. Also `cargo sqlx prepare` after any query change (never edit `.sqlx/` by hand). A check that
    fails is fixed, not skipped or weakened; if it fails for a reason outside your task,
    say so in the report with the output.
 8. A change to features, configuration or behaviour updates `CLAUDE.md` where it describes
@@ -55,9 +53,9 @@ agent is working in parallel).
    attribution lines the session gives you. Stage files by name. Never push, never switch
    or create branches, never amend or rebase commits that are not yours.
 
-The frontend (Leptos, Tailwind, DaisyUI) is the part the repository owner knows least, so
-be explicit there: follow the patterns of the neighbouring components, keep logic in the
-backend (add a command rather than derive data in WASM), and say in your report what a
+The UI (GPUI, GPUI Kit) is the part the repository owner knows least, so be explicit
+there: follow the patterns of the neighbouring views, keep logic in `granit-core` (add a
+core function rather than derive data in a view), and say in your report what a
 person should click through in the running app to see the change, because nobody here can
 launch it.
 
@@ -88,9 +86,9 @@ Short, in this order:
 - **Commit:** the base commit you started from, and your commit's hash and subject.
 - **Checks:** each check you ran and its result; any you did not run and why.
 - **Decisions:** choices you made where the task was open, each with its reason.
-- **Seams:** anything other tasks will meet: new or changed Tauri commands, `granit-types`
-  structs, events, `AppCtx` signals, shared components, agent tools, config fields,
-  frontmatter fields, dependencies added.
+- **Seams:** anything other tasks will meet: new or changed `granit-core` functions,
+  `cave_ops` / `config_ops` operations, `granit-types` structs, `CaveEvent`s, GPUI globals,
+  shared views, agent tools, config fields, frontmatter fields, dependencies added.
 - **Try in the app:** what to click through to see the change, if it shows in the UI.
 - **Not done / discovered work:** acceptance bullets left open, and work that should become
   its own task.
