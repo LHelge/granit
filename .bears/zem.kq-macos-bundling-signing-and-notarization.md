@@ -33,3 +33,22 @@ depends_on:
 ## Testing
 
 - A dry run of the workflow on a pre-release tag
+## Local dry run (2026-11-28)
+
+Apple M4, macOS, the workflow's own steps run by hand: release build for `aarch64-apple-darwin`, `cargo packager --formats app,dmg` with the keychain's Developer ID certificate, then the workflow's notarize script.
+
+- `Granit.app` and `Granit_0.10.1_aarch64.dmg` pass `codesign --verify` (Developer ID, hardened runtime, secure timestamp); `Info.plist` has bundle id `se.lhelge.granit`, version 0.10.1, minimum macOS 11.0; icon and the bundled embedding model are in `Resources`; the binary links only system libraries.
+- Apple accepted the dmg in 42 s (submission `b97c81e0-0140-47c9-9a8e-8ef015ba4caa`); stapled and validated. Gatekeeper (`spctl`) accepts the dmg, the app, the copy installed in `/Applications` and the app inside a quarantined copy of the dmg as "Notarized Developer ID". Not tried on a second, clean machine.
+- Notarization first failed with HTTP 403 "A required agreement is missing or has expired" until the owner accepted the new license and renewed the payment card on the Apple Developer account. CI fails the same way when that happens.
+- Not covered locally: the update archive and its signature, the certificate import from secrets, and the `latest.json` edit. Those need the tag run.
+
+| Measure | Spike (baa.sp) | GPUI app |
+|---|---|---|
+| Release binary | 30.0 MB, 24.3 MB stripped | 86.5 MB unstripped; 65.0 MB as shipped (`strip = true`, added with this task) |
+| `Granit.app` | n/a | 106 MB before stripping (23 MB of it the embedding model) |
+| dmg | n/a | 46 MB before stripping |
+| Warm start | 291 ms to a painted small note, median of 5 | 249 ms to the first on-screen window, median of 5 (253.7, 265.9, 246.4, 249.2, 248.4; stripped build) |
+| First launch after a build | 1,012 ms | 1,815 ms |
+| Footprint | 103 MB after 30 s idle (peak 157 MB) | 154 MB 2 s after launch (peak 202 MB), RAG index loaded |
+
+The startup numbers are not like for like: the app has no first-note-frame hook like the spike's, so the time is from spawn to the first window of the process on `~/tmp/test_cave` (389 notes), no note opened. For scale, the Tauri 0.10.1 binary is 70 MB and its bundle 91 MB.
