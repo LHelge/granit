@@ -1,15 +1,16 @@
 ---
 id: 4mw.xz
 title: One spacing, type and surface scale for the app chrome
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:21:48.263055393Z"
-updated: "2026-11-28T21:23:00.529211247Z"
+updated: "2026-11-28T21:57:35.308337483Z"
 tags:
   - theme
   - frontend
 depends_on:
   - 4mw.d5
+attempts: 1
 ---
 
 ## Summary

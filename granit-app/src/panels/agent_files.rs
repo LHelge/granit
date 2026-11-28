@@ -32,6 +32,7 @@ use super::{error_line, PanelEvent, ROW_HEIGHT};
 use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
+use crate::ui;
 
 /// The Tera variables a task's body can use, with what they hold.
 const TASK_PARAMETERS: [(&str, &str); 10] = [
@@ -340,27 +341,25 @@ impl AgentFilesPanel {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_size(ui::TEXT_UI)
                             .text_color(theme.muted_foreground)
                             .child(section.label),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(ui::TEXT_META)
                             .text_color(theme.muted_foreground.opacity(0.7))
                             .child(section.subtitle),
                     ),
             )
             .child(
-                Button::new(section.new_id)
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::FilePlus)
-                    .tooltip(format!("New {}", kind.noun()))
-                    .on_click(
-                        cx.listener(move |this, _, window, cx| this.new_doc(kind, window, cx)),
-                    ),
+                ui::icon_button(
+                    section.new_id,
+                    AppIcon::FilePlus,
+                    format!("New {}", kind.noun()),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| this.new_doc(kind, window, cx))),
             )
     }
 
@@ -392,7 +391,7 @@ impl AgentFilesPanel {
             .py_1()
             .gap_2()
             .rounded_md()
-            .text_sm()
+            .text_size(ui::TEXT_UI)
             .when(active, |row| {
                 row.bg(theme.accent).text_color(theme.accent_foreground)
             })
@@ -411,7 +410,7 @@ impl AgentFilesPanel {
         let description = (!doc.description.is_empty()).then(|| {
             div()
                 .truncate()
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .text_color(if active {
                     theme.accent_foreground.opacity(0.7)
                 } else {
@@ -473,7 +472,7 @@ impl AgentFilesPanel {
             div()
                 .px_3()
                 .py_1()
-                .text_sm()
+                .text_size(ui::TEXT_UI)
                 .text_color(cx.theme().muted_foreground)
                 .child(section(kind).empty)
         });
@@ -493,7 +492,7 @@ impl AgentFilesPanel {
                 .rounded_sm()
                 .bg(theme.muted)
                 .font_family(theme.mono_font_family.clone())
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .child(text)
         };
         let heading = |text: &'static str| div().text_color(theme.foreground).child(text);
@@ -502,7 +501,7 @@ impl AgentFilesPanel {
                 .gap_2()
                 .px_3()
                 .pb_2()
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .text_color(muted)
                 .child(heading("Skills"))
                 .child(div().child(SKILLS_HELP))
@@ -524,7 +523,7 @@ impl AgentFilesPanel {
                     .py_1()
                     .gap_1()
                     .cursor_pointer()
-                    .text_sm()
+                    .text_size(ui::TEXT_UI)
                     .text_color(muted)
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_help(cx)))
                     .child(

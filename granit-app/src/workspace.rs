@@ -1129,7 +1129,7 @@ impl Workspace {
             .h_full()
             .p_1()
             .gap_1()
-            .bg(theme.sidebar)
+            .bg(crate::ui::surface_panel(theme))
             .border_r_1()
             .border_color(theme.sidebar_border)
             .child(
@@ -1257,7 +1257,7 @@ impl Render for Workspace {
             .size_full()
             .flex()
             .flex_row()
-            .bg(theme.background)
+            .bg(crate::ui::surface_page(theme))
             .text_color(theme.foreground)
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_cave))

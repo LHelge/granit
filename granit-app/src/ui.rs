@@ -1,0 +1,173 @@
+//! The look of the app chrome: one type, spacing and surface scale, and the
+//! few element builders the views share. Sizes and surfaces of the chrome
+//! (sidebar, panels, headers, dialogs) come from here, not from per-view
+//! literals.
+//!
+//! **Surfaces.** Depth comes from three surfaces, not from shadows: the
+//! editor's page ([`surface_page`], Catppuccin `base`), the side panels
+//! ([`surface_panel`], `mantle`) and the icon rail, hovered rows and inset
+//! controls ([`surface_inset`], `crust`); borders are `surface0`
+//! (`cx.theme().border`). `themes.json` maps the palette onto GPUI Kit's keys
+//! (see `theme.rs`), so the helpers read the Kit's theme: `background`,
+//! `sidebar` and `accent`. The Kit's "accent" is its hover surface; the
+//! colour this app calls the accent is the Kit's `primary`.
+//!
+//! **The selected row** is [`accent_tint`], the accent at 16 %, with the
+//! accent as its text colour. The Kit's own lists and tree draw their
+//! selected and hovered rows with the same two colours, through the
+//! `list.active.background` / `list.hover.background` keys of `themes.json`.
+//!
+//! **Text sizes** are for the chrome only: the note and the chat keep the
+//! configured `reading_font` / `agent_font`.
+
+use gpui::{
+    div, px, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, SharedString, Stateful, Styled as _,
+};
+use gpui_kit::component::{
+    button::{Button, ButtonVariants as _},
+    h_flex, ActiveTheme as _, Icon, Theme,
+};
+
+/// UI text: rows, buttons, inputs.
+pub const TEXT_UI: Pixels = px(13.);
+/// Secondary text: counts, dates, match lines, descriptions.
+pub const TEXT_META: Pixels = px(12.);
+/// Uppercase section labels.
+pub const TEXT_LABEL: Pixels = px(11.);
+
+/// The height of every list and tree row.
+pub const ROW_HEIGHT: Pixels = px(28.);
+/// The side of an icon button.
+pub const ICON_BUTTON: Pixels = px(28.);
+/// The side of an icon in a row or an icon button.
+pub const ICON: Pixels = px(16.);
+
+/// Corner radius of rows and buttons.
+pub const RADIUS_ROW: Pixels = px(6.);
+/// Corner radius of inputs, tabs and segmented controls.
+#[allow(dead_code)] // first used by the sidebar rail
+pub const RADIUS_CONTROL: Pixels = px(8.);
+/// Corner radius of cards.
+#[allow(dead_code)] // first used by the note page
+pub const RADIUS_CARD: Pixels = px(10.);
+
+/// How much of the accent the selected row's background is.
+const TINT_ALPHA: f32 = 0.16;
+
+/// The page surface the note is written on (Catppuccin `base`).
+pub fn surface_page(theme: &Theme) -> Hsla {
+    theme.background
+}
+
+/// The surface of the side panels (Catppuccin `mantle`).
+pub fn surface_panel(theme: &Theme) -> Hsla {
+    theme.sidebar
+}
+
+/// The surface of the icon rail, hovered rows and inset controls
+/// (Catppuccin `crust`).
+pub fn surface_inset(theme: &Theme) -> Hsla {
+    theme.accent
+}
+
+/// The background of the selected row: the accent at 16 %.
+pub fn accent_tint(theme: &Theme) -> Hsla {
+    theme.primary.opacity(TINT_ALPHA)
+}
+
+/// A ghost icon button of [`ICON_BUTTON`] with a [`ICON`] icon. Every icon
+/// button says what it does in its tooltip.
+pub fn icon_button(
+    id: impl Into<ElementId>,
+    icon: impl Into<Icon>,
+    tooltip: impl Into<SharedString>,
+) -> Button {
+    // The Kit draws a medium button's icon at 16 px; the box is set after
+    // its own sizing, so it becomes 28 px around that icon.
+    Button::new(id)
+        .ghost()
+        .icon(icon.into())
+        .size(ICON_BUTTON)
+        .rounded(RADIUS_ROW)
+        .tooltip(tooltip)
+}
+
+/// The label over a section of a panel: small, uppercase and muted.
+pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElement {
+    let text: SharedString = text.into();
+    div()
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .text_size(TEXT_LABEL)
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(cx.theme().muted_foreground)
+        .child(SharedString::from(text.to_uppercase()))
+}
+
+/// A clickable row of a list: [`ROW_HEIGHT`] high, hovered on the inset
+/// surface, and when `selected` on the accent tint with accent text. The
+/// caller adds its children and click handler.
+pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<gpui::Div> {
+    let theme = cx.theme();
+    let hover = surface_inset(theme);
+    let row = h_flex()
+        .id(id)
+        .h(ROW_HEIGHT)
+        .px_2()
+        .gap_1p5()
+        .rounded(RADIUS_ROW)
+        .text_size(TEXT_UI)
+        .cursor_pointer();
+    if selected {
+        row.bg(accent_tint(theme)).text_color(theme.primary)
+    } else {
+        row.hover(move |row| row.bg(hover))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+    use gpui_kit::component::{Theme, ThemeMode};
+    use granit_types::DarkFlavour;
+
+    use super::*;
+    use crate::theme::{dark_theme, light_theme};
+
+    /// The three surfaces are three different colours in every flavour, and
+    /// the Kit's lists select and hover with the same tint and surface as
+    /// [`list_row`].
+    #[gpui::test]
+    fn every_flavour_has_three_surfaces_and_the_row_colours(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_kit::component::init(cx);
+            let mut flavours = vec![(ThemeMode::Light, light_theme())];
+            flavours.extend(
+                DarkFlavour::ALL
+                    .into_iter()
+                    .map(|flavour| (ThemeMode::Dark, dark_theme(flavour))),
+            );
+            for (mode, config) in flavours {
+                let name = config.name.clone();
+                Theme::update(cx, |theme| match mode {
+                    ThemeMode::Light => theme.light_theme = std::rc::Rc::new(config),
+                    ThemeMode::Dark => theme.dark_theme = std::rc::Rc::new(config),
+                });
+                Theme::change(mode, None, cx);
+                let theme = cx.theme();
+                let (page, panel, inset) = (
+                    surface_page(theme),
+                    surface_panel(theme),
+                    surface_inset(theme),
+                );
+                assert!(page != panel && panel != inset && page != inset, "{name}");
+                assert_eq!(theme.list_hover, inset, "{name}");
+                let tint = accent_tint(theme);
+                assert!((theme.list_active.a - tint.a).abs() < 0.01, "{name}");
+                assert!((theme.list_active.h - tint.h).abs() < 0.01, "{name}");
+            }
+        });
+    }
+}

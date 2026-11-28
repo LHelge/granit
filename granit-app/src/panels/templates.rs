@@ -24,10 +24,11 @@ use gpui_kit::component::{
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
+use super::{empty_message, error_line, PanelEvent};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
 use crate::events::{CaveEvent, CaveEvents};
+use crate::ui;
 
 /// The Tera variables of every note template, with what they hold.
 const PARAMETERS: [(&str, &str); 1] = [("{{ slug }}", "the new note's name")];
@@ -227,24 +228,20 @@ impl TemplatesPanel {
                     .child(
                         div()
                             .truncate()
-                            .text_sm()
+                            .text_size(ui::TEXT_UI)
                             .text_color(theme.muted_foreground)
                             .child("Note templates"),
                     )
                     .child(
                         div()
                             .truncate()
-                            .text_xs()
+                            .text_size(ui::TEXT_META)
                             .text_color(theme.muted_foreground.opacity(0.7))
                             .child("Stored in .granit/templates"),
                     ),
             )
             .child(
-                Button::new("new-template")
-                    .ghost()
-                    .xsmall()
-                    .icon(AppIcon::FilePlus)
-                    .tooltip("New note template")
+                ui::icon_button("new-template", AppIcon::FilePlus, "New note template")
                     .on_click(cx.listener(|this, _, window, cx| this.new_template(window, cx))),
             )
     }
@@ -267,18 +264,8 @@ impl TemplatesPanel {
             .path(note_icon_path(meta.icon.as_deref()))
             .small()
             .text_color(theme.primary);
-        let row = h_flex()
-            .id(("template", ix))
+        let row = ui::list_row(("template", ix), active, cx)
             .group("template-row")
-            .h(ROW_HEIGHT)
-            .px_2()
-            .gap_1()
-            .rounded_md()
-            .text_sm()
-            .when(active, |row| {
-                row.bg(theme.accent).text_color(theme.accent_foreground)
-            })
-            .when(!active, |row| row.hover(|row| row.bg(theme.muted)))
             .child(icon);
         if let Some(input) = rename_input {
             return row
@@ -342,7 +329,7 @@ impl TemplatesPanel {
                 .rounded_sm()
                 .bg(theme.muted)
                 .font_family(theme.mono_font_family.clone())
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .child(text)
         };
         let body =
@@ -350,7 +337,7 @@ impl TemplatesPanel {
                 .gap_2()
                 .px_3()
                 .pb_2()
-                .text_xs()
+                .text_size(ui::TEXT_META)
                 .text_color(muted)
                 .children(PARAMETERS.iter().map(|(name, what)| {
                     h_flex().gap_1().child(code(name)).child(div().child(*what))
@@ -375,7 +362,7 @@ impl TemplatesPanel {
                     .py_1()
                     .gap_1()
                     .cursor_pointer()
-                    .text_sm()
+                    .text_size(ui::TEXT_UI)
                     .text_color(muted)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_parameters = !this.show_parameters;

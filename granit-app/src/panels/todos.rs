@@ -26,6 +26,7 @@ use super::{empty_message, error_line, PanelEvent, ROW_HEIGHT};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::note_view::Reveal;
+use crate::ui;
 
 /// One row of the todos list.
 #[derive(Clone, Debug)]
@@ -90,12 +91,16 @@ impl ListDelegate for TodoRows {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let row = self.rows.get(ix.row)?;
-        let item = ListItem::new(ix.row).h(ROW_HEIGHT).px_2().py_0().text_sm();
+        let item = ListItem::new(ix.row)
+            .h(ROW_HEIGHT)
+            .px_2()
+            .py_0()
+            .text_size(ui::TEXT_UI);
         Some(match row {
             TodoRow::Note(slug) => item.child(
                 h_flex()
                     .gap_1()
-                    .text_xs()
+                    .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(Icon::new(IconName::FileText).xsmall())
@@ -140,7 +145,7 @@ impl ListDelegate for TodoRows {
             TodoRow::Completed { count, shown } => item.child(
                 h_flex()
                     .gap_1()
-                    .text_xs()
+                    .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(
