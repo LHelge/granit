@@ -2069,3 +2069,245 @@ fn a_template_header_edits_icon_tags_and_name(cx: &mut TestAppContext) {
     assert_eq!(text(&app, cx), format!("{TEMPLATE_BODY}x"));
     app.draw(cx);
 }
+
+// --- Reviewing the agent's staged edits ---
+
+/// Stage `body` as the agent's proposal for `slug`, as a tool does, and
+/// announce it as the chat does after the tool's result.
+fn stage(slug: &str, body: &str, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body(slug, body))
+            .unwrap();
+        crate::review_ops::announce(cx);
+    });
+    cx.run_until_parked();
+}
+
+/// The review's (changes, current change, message), `None` with the editor
+/// shown.
+fn review(app: &App, cx: &mut TestAppContext) -> Option<(usize, usize, Option<String>)> {
+    let view = view(app, cx);
+    cx.read_entity(&view, |view, _| view.review_state())
+}
+
+fn review_lines(app: &App, cx: &mut TestAppContext) -> Vec<(char, String, bool)> {
+    let view = view(app, cx);
+    cx.read_entity(&view, |view, _| view.review_lines())
+}
+
+/// Two changes to note `a`: its first and its third line.
+const TWO_CHANGES: &str = "# A!\n\nAlpha links [[b]] too.\n";
+
+#[gpui::test]
+fn a_staged_edit_shows_the_review_instead_of_the_editor(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let note_a = read(dir.path(), "a.md");
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    assert_eq!(review(&app, cx), None);
+
+    stage("a", TWO_CHANGES, cx);
+    app.draw(cx);
+
+    assert_eq!(review(&app, cx), Some((2, 0, None)));
+    assert_eq!(read(dir.path(), "a.md"), note_a, "nothing is written");
+    assert_eq!(
+        review_lines(&app, cx),
+        vec![
+            ('\u{2212}', "# A".to_string(), false),
+            ('+', "# A!".to_string(), false),
+            (' ', String::new(), false),
+            (' ', String::new(), false),
+            ('\u{2212}', "Alpha links [[b]].".to_string(), false),
+            ('+', "Alpha links [[b]] too.".to_string(), false),
+        ]
+    );
+    // A change to a note that is not open changes nothing in the main area.
+    stage("b", "# B\n\nMore.\n", cx);
+    assert_eq!(review(&app, cx), Some((2, 0, None)));
+    // Opening it shows its review; going back shows the first one again.
+    open(&app, "b", cx);
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+    open(&app, "a", cx);
+    assert_eq!(review(&app, cx), Some((2, 0, None)));
+    app.draw(cx);
+}
+
+#[gpui::test]
+fn keeping_one_change_and_rejecting_the_other_writes_only_the_kept_one(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    stage("a", TWO_CHANGES, cx);
+
+    update_view(&app, cx, |view, _, cx| view.keep_change(1, cx));
+    let kept = "# A\n\nAlpha links [[b]] too.\n";
+    let file = read(dir.path(), "a.md");
+    assert!(
+        file.starts_with("---\nicon: Star\nfavorite: true\n"),
+        "{file}"
+    );
+    assert!(file.ends_with(&format!("---\n{kept}")), "{file}");
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+    app.draw(cx);
+
+    update_view(&app, cx, |view, _, cx| view.reject_change(0, cx));
+    assert_eq!(review(&app, cx), None, "nothing is left to review");
+    assert_eq!(
+        read(dir.path(), "a.md"),
+        file,
+        "a rejected change leaves no trace"
+    );
+    assert!(cx.update(|cx| !crate::review_ops::has_pending(cx)));
+    // The editor is back, with the kept body.
+    app.draw(cx);
+    assert_eq!(text(&app, cx), kept);
+    let editor_text = update_editor(&app, cx, |editor, _, _| editor.text().to_string());
+    assert_eq!(editor_text, kept);
+}
+
+#[gpui::test]
+fn keep_all_writes_the_proposal_and_reject_all_writes_nothing(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let note_a = read(dir.path(), "a.md");
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+
+    stage("a", TWO_CHANGES, cx);
+    update_view(&app, cx, |view, _, cx| view.reject_all_changes(cx));
+    assert_eq!(review(&app, cx), None);
+    assert_eq!(read(dir.path(), "a.md"), note_a);
+    assert_eq!(text(&app, cx), NOTE_A_BODY);
+
+    stage("a", TWO_CHANGES, cx);
+    update_view(&app, cx, |view, _, cx| view.keep_all_changes(cx));
+    assert_eq!(review(&app, cx), None);
+    assert!(read(dir.path(), "a.md").ends_with(&format!("---\n{TWO_CHANGES}")));
+    app.draw(cx);
+    assert_eq!(text(&app, cx), TWO_CHANGES);
+}
+
+#[gpui::test]
+fn the_review_keys_step_keep_and_reject(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    focus_at(&app, 0, cx);
+    // The review takes the focus the editor had, so its keys work at once.
+    stage("a", TWO_CHANGES, cx);
+    app.draw(cx);
+
+    keys(&app, super::NEXT_CHANGE_KEY, cx);
+    assert_eq!(review(&app, cx), Some((2, 1, None)));
+    keys(&app, super::NEXT_CHANGE_KEY, cx);
+    assert_eq!(review(&app, cx), Some((2, 0, None)), "wraps around");
+    keys(&app, super::PREVIOUS_CHANGE_KEY, cx);
+    assert_eq!(review(&app, cx), Some((2, 1, None)));
+
+    keys(&app, super::REJECT_CHANGE_KEY, cx);
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+    keys(&app, super::KEEP_CHANGE_KEY, cx);
+    assert_eq!(review(&app, cx), None);
+    assert!(read(dir.path(), "a.md").ends_with("---\n# A!\n\nAlpha links [[b]].\n"));
+    // Typing goes to the editor again.
+    app.draw(cx);
+    type_text(&app, "x", cx);
+    assert_eq!(text(&app, cx), "x# A!\n\nAlpha links [[b]].\n");
+}
+
+#[gpui::test]
+fn more_staged_changes_update_the_review_and_keep_the_current_change(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    stage("a", "# A\n\nAlpha links [[b]] too.\n", cx);
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+
+    // The agent's next edit adds a change above the current one.
+    stage("a", TWO_CHANGES, cx);
+    assert_eq!(review(&app, cx), Some((2, 1, None)));
+    app.draw(cx);
+}
+
+#[gpui::test]
+fn unsaved_edits_are_written_before_the_review_shows(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    type_at_end(&app, "typed\n", cx);
+    assert_eq!(read(dir.path(), "sub/b.md"), NOTE_B, "not yet saved");
+
+    // The agent staged against the file as it was before the typing.
+    stage("b", "# B\n\nAgent.\n", cx);
+
+    assert_eq!(read(dir.path(), "sub/b.md"), "# B\ntyped\n");
+    // The note is no longer what the agent edited: only rejecting is left.
+    let (changes, _, message) = review(&app, cx).unwrap();
+    assert_eq!(changes, 1);
+    assert!(message.unwrap().contains("changed on disk"));
+    update_view(&app, cx, |view, _, cx| view.keep_all_changes(cx));
+    let (_, _, message) = review(&app, cx).unwrap();
+    assert!(message.unwrap().contains("changed on disk"));
+    assert_eq!(read(dir.path(), "sub/b.md"), "# B\ntyped\n");
+    app.draw(cx);
+
+    update_view(&app, cx, |view, _, cx| view.reject_all_changes(cx));
+    assert_eq!(review(&app, cx), None);
+    assert_eq!(text(&app, cx), "# B\ntyped\n");
+}
+
+#[gpui::test]
+fn the_review_follows_a_rename_and_closes_with_a_deleted_note(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    stage("b", "# B\n\nAgent.\n", cx);
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+
+    // Renamed from the header or the explorer: the staged entry follows.
+    cx.update(|cx| cave_ops::rename_note("b", "bee", cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(app.active_note(cx).as_deref(), Some("bee"));
+    assert_eq!(review(&app, cx), Some((1, 0, None)));
+    update_view(&app, cx, |view, _, cx| view.keep_all_changes(cx));
+    assert_eq!(read(dir.path(), "sub/bee.md"), "# B\n\nAgent.\n");
+
+    stage("bee", "# B\n\nAgent again.\n", cx);
+    assert!(review(&app, cx).is_some());
+    cx.update(|cx| cave_ops::delete_note("bee", cx)).unwrap();
+    cx.run_until_parked();
+    assert_eq!(app.active_note(cx), None);
+    assert_eq!(review(&app, cx), None);
+    assert!(cx.update(|cx| !crate::review_ops::has_pending(cx)));
+}
+
+#[gpui::test]
+fn code_and_table_lines_of_the_review_are_monospace(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("t.md"),
+        "Intro\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nEnd\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "t", cx);
+    stage(
+        "t",
+        "Intro!\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n\nEnd\n",
+        cx,
+    );
+    app.draw(cx);
+    let lines = review_lines(&app, cx);
+    let mono = |text: &str| {
+        lines
+            .iter()
+            .find(|(_, line, _)| line == text)
+            .map(|(sign, _, mono)| (*sign, *mono))
+    };
+    assert_eq!(mono("Intro!"), Some(('+', false)));
+    assert_eq!(mono("| 3 | 4 |"), Some(('+', true)));
+    assert_eq!(mono("| 1 | 2 |"), Some((' ', true)));
+    assert_eq!(mono("End"), Some((' ', false)));
+}

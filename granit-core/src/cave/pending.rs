@@ -41,6 +41,8 @@ pub type SharedPendingEdits = Arc<Mutex<PendingEdits>>;
 pub struct PendingEdits {
     /// Lowercased slug → entry.
     entries: HashMap<String, Entry>,
+    /// Bumped by everything that may change what is staged.
+    revision: u64,
 }
 
 #[derive(Debug, Clone)]
@@ -114,6 +116,12 @@ pub enum PendingError {
 }
 
 impl PendingEdits {
+    /// A number that changes whenever what is staged may have changed, so
+    /// a host can tell whether a tool staged something since it last looked.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Whether nothing waits for review.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
@@ -139,6 +147,7 @@ impl PendingEdits {
     /// original base (two edits make one entry). A proposal equal to the
     /// base removes the entry.
     pub fn stage(&mut self, slug: &str, disk_body: &str, proposed: &str) {
+        self.revision += 1;
         let key = slug.to_lowercase();
         let base = match self.entries.get(&key) {
             Some(entry) => entry.base.clone(),
@@ -227,6 +236,7 @@ impl PendingEdits {
     /// was written to `slug`: it becomes the base the remaining changes are
     /// relative to. An entry left with no change disappears.
     pub fn advance_base(&mut self, slug: &str, body: &str) {
+        self.revision += 1;
         let key = slug.to_lowercase();
         let Some(entry) = self.entries.get_mut(&key) else {
             return;
@@ -240,6 +250,7 @@ impl PendingEdits {
     /// Drop change `index` of `slug` from the proposal. An entry left with
     /// no change disappears.
     pub fn reject(&mut self, slug: &str, index: usize) -> Result<(), PendingError> {
+        self.revision += 1;
         let key = slug.to_lowercase();
         let entry = self
             .entries
@@ -261,11 +272,13 @@ impl PendingEdits {
 
     /// Drop every staged change of `slug`; returns whether it had any.
     pub fn reject_all(&mut self, slug: &str) -> bool {
+        self.revision += 1;
         self.entries.remove(&slug.to_lowercase()).is_some()
     }
 
     /// Drop everything (the cave closed or another one opened).
     pub fn clear(&mut self) {
+        self.revision += 1;
         self.entries.clear();
     }
 
@@ -273,6 +286,7 @@ impl PendingEdits {
     /// wiki-links to it in every staged base and proposal, as the rename
     /// rewrote them on disk.
     pub(crate) fn rename_note(&mut self, from: &str, to: &str) {
+        self.revision += 1;
         if let Some(mut entry) = self.entries.remove(&from.to_lowercase()) {
             entry.slug = to.to_string();
             self.entries.insert(to.to_lowercase(), entry);

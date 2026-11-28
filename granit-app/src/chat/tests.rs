@@ -589,3 +589,67 @@ async fn link_labels_render_as_written(cx: &mut TestAppContext) {
     let parsed = cx.read_entity(&chat, |chat, _| chat.parsed_links());
     assert_eq!(parsed, vec!["wiki:*x*", "wiki:t"]);
 }
+
+#[gpui::test]
+async fn an_edit_staged_by_a_tool_is_announced_with_its_result(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_note(Some("b".into()), cx)
+    });
+    // What `edit_note` does on the tokio runtime before its result arrives.
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body("b", "# B\n\nStaged.\n"))
+            .unwrap()
+    });
+    let reviewing = |cx: &mut TestAppContext| {
+        cx.read_entity(&app.workspace, |workspace, cx| {
+            workspace.note_view().read(cx).reviewing()
+        })
+    };
+    assert!(!reviewing(cx));
+
+    stream(
+        &app,
+        &chat,
+        vec![Ok(AgentStreamItem::ToolResult), text("Done.")],
+        cx,
+    )
+    .await;
+
+    assert!(reviewing(cx), "the open note shows the review");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
+        "# B\n",
+        "nothing is written until the change is kept"
+    );
+}
+
+#[gpui::test]
+fn the_open_notes_edits_are_written_before_a_message_is_sent(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_note(Some("b".into()), cx)
+    });
+    let editor = cx.read_entity(&app.workspace, |workspace, cx| {
+        workspace.note_view().read(cx).editor().cloned().unwrap()
+    });
+    cx.update_window(app.window, |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            let end = editor.text().len();
+            editor.set_cursor(end, cx);
+            gpui::EntityInputHandler::replace_text_in_range(editor, None, "typed\n", window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let b = dir.path().join("sub/b.md");
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\n");
+
+    // No provider is configured, so the message goes nowhere; the note is
+    // written before that is found out.
+    chat.update(cx, |chat, cx| chat.submit("hello".into(), cx));
+    cx.run_until_parked();
+
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\ntyped\n");
+}

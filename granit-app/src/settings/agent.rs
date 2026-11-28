@@ -89,6 +89,22 @@ fn conversation_group(ctx: &SettingsCtx) -> SettingGroup {
             )
             .description("Tool-call rounds the agent may take per message."),
         )
+        .item(
+            SettingItem::new(
+                "Review edits",
+                SettingField::switch(getter(|config| config.agent.review_edits), {
+                    let ctx = ctx.clone();
+                    move |on: bool, cx: &mut App| {
+                        // Refused while changes wait for review.
+                        ctx.report(crate::review_ops::set_review_edits(on, cx), cx)
+                    }
+                }),
+            )
+            .description(
+                "Show the agent's changes to a note as a diff to keep or reject, instead of \
+                 writing them at once.",
+            ),
+        )
 }
 
 fn prompt_group(ctx: &SettingsCtx, prompt: &Entity<TextareaState>) -> SettingGroup {

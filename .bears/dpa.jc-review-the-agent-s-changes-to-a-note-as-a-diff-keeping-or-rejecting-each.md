@@ -1,10 +1,10 @@
 ---
 id: dpa.jc
 title: Review the agent's changes to a note as a diff, keeping or rejecting each
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:41:31.817618478Z"
-updated: "2026-11-28T21:41:31.817618478Z"
+updated: "2026-11-28T23:26:38.710969089Z"
 tags:
   - frontend
   - editor
@@ -12,6 +12,7 @@ tags:
 depends_on:
   - dpa.dx
   - 4mw.5b
+attempts: 1
 ---
 
 ## Summary

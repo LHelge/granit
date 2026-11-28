@@ -50,10 +50,9 @@ With `agent.review_edits` on (the default, see [[configuration]]), `edit_note` a
 
 - `read_note` returns the staged text of a note that has unreviewed changes and says so, so the agent's next edit builds on its earlier ones. The other read tools (`search_content`, `list_todos`, `semantic_search`) read the notes on disk and do not see staged text.
 - Only the text is staged. An icon or presentation change in `update_note` is written at once, as are creating, renaming, moving and deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
-- Renaming or moving a note keeps its staged changes; deleting it drops them. Staged changes are kept in memory only: opening another cave or closing the app drops them.
+- Renaming or moving a note keeps its staged changes; deleting it drops them. Staged changes are kept in memory only, so Granit asks what to do with them before another cave opens or the app closes.
 
-> [!NOTE]
-> The review view is not in the app yet. Until it is, Granit keeps every staged change as soon as the tool that made it finishes, so the agent's edits are written as before.
+You keep or reject the staged changes in the note itself; see [[ai-agent#reviewing-edits]].
 
 With `review_edits` off, both tools write the note at once.
 

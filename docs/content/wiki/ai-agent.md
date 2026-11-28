@@ -48,6 +48,32 @@ The agent operates in one of two modes, switched with the mode picker in the cha
 
 The agent is told which mode it is in, so it will not offer edits it cannot perform in Ask mode. The retrieval mechanism and the available tools are described in [[agent-tools-and-rag]].
 
+# Reviewing edits {#reviewing-edits}
+
+When the agent changes the text of a note, the change is not written to the file. It waits for you, and the note shows a review in place of the editor:
+
+- A bar at the top says how many changes there are and how many lines they add and remove, with **Reject all** and **Keep all** for the whole note and arrows to step through the changes.
+- Each change is a card with the lines around it: removed lines are struck through on a red tint with a `−` in the margin, added lines are on a green tint with a `+`, and where a single line was reworded the changed words are marked. The text is the note's Markdown source. **Keep** writes that one change to the note; **Reject** drops it.
+
+The note on disk only changes when you keep something, and a rejected change leaves no trace. When no change is left, the editor comes back. While the review is shown the top bar says "Edited by the agent" and find and copy are off; the title, icon and tags can still be edited.
+
+| Key | Action |
+|---|---|
+| `Cmd/Ctrl+Down` | Next change |
+| `Cmd/Ctrl+Up` | Previous change |
+| `Cmd/Ctrl+Enter` | Keep the current change |
+| `Cmd/Ctrl+Backspace` | Reject the current change |
+
+Things to know:
+
+- Your own unsaved edits are written before a message goes to the agent, so it works on the note as you see it.
+- If the note changes on disk after the agent edited it (for example a todo ticked from the sidebar), the changes no longer fit and can only be rejected; ask the agent again.
+- Only changes to a note's text are reviewed. Creating, renaming, moving and deleting notes, and ticking todos, happen at once.
+- Unreviewed changes are kept in memory only. Before another cave opens or Granit closes, it asks whether to keep them all or discard them. A backup cannot be restored while changes wait for review.
+- To have the agent's edits written at once instead, turn off **Review edits** on the **Agent** page of the settings (`agent.review_edits`, see [[configuration]]). Like other agent settings, changing it starts a new conversation.
+
+What the agent's tools see of staged text is described in [[agent-tools-and-rag#reviewed-edits]].
+
 # Making it yours
 
 The agent's behavior is customizable through files in your cave:

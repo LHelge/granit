@@ -128,11 +128,45 @@ impl Markdown<'_> {
         }
         spans
     }
+
+    /// Which lines of `text` (0-based, split on `\n`) belong to a code block
+    /// (fenced, with its fences, or indented) or to a table: the lines a
+    /// plain-text view of the source draws in the monospace font, so their
+    /// columns line up.
+    pub fn preformatted_lines(text: &str) -> Vec<bool> {
+        let starts: Vec<usize> = std::iter::once(0)
+            .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+            .collect();
+        let mut lines = vec![false; starts.len()];
+        for (event, range) in Parser::new_ext(text, link_options()).into_offset_iter() {
+            if !matches!(event, Event::Start(Tag::CodeBlock(_) | Tag::Table(_))) {
+                continue;
+            }
+            let first = starts.partition_point(|start| *start <= range.start) - 1;
+            for (line, start) in starts.iter().enumerate().skip(first) {
+                if *start >= range.end {
+                    break;
+                }
+                lines[line] = true;
+            }
+        }
+        lines
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preformatted_lines_are_code_blocks_and_tables() {
+        let text = "Intro\n\n```rust\nlet a = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro `code`\n";
+        let lines = Markdown::preformatted_lines(text);
+        let marked: Vec<usize> = (0..lines.len()).filter(|line| lines[*line]).collect();
+        assert_eq!(marked, vec![2, 3, 4, 6, 7, 8]);
+        assert_eq!(lines.len(), text.split('\n').count());
+        assert_eq!(Markdown::preformatted_lines(""), vec![false]);
+    }
 
     fn targets(text: &str) -> Vec<String> {
         Markdown::link_spans(text)

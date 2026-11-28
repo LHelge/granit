@@ -386,34 +386,162 @@ fn note_rows_show_their_icon_and_favorite_star(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn staged_agent_edits_are_written_by_the_interim_keep(cx: &mut TestAppContext) {
-    let dir = fixture_cave();
-    let _app = App::with_cave(dir.path(), cx);
-    cx.update(|cx| {
-        Host::core(cx)
-            .with_cave(|cave| cave.stage_note_body("b", "# B\n\nStaged.\n"))
-            .unwrap();
-    });
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
-        NOTE_B,
-        "staging writes nothing"
-    );
-
-    cx.update(crate::cave_ops::keep_all_pending);
-    cx.run_until_parked();
-
-    assert_eq!(
-        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
-        "# B\n\nStaged.\n"
-    );
-    assert!(cx.update(|cx| Host::core(cx).pending_edits().is_empty()));
-}
-
-#[gpui::test]
 fn no_cave_at_startup_paints_the_open_prompt(cx: &mut TestAppContext) {
     let app = App::start(HostOptions::default(), StartupCave::None, cx);
     assert!(!cx.did_prompt_for_paths());
     assert!(app.rows(cx).is_empty());
     app.draw(cx);
+}
+
+/// Stage an edit of note `b` as an agent tool does.
+fn stage_b(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body("b", "# B\n\nStaged.\n"))
+            .unwrap();
+        crate::review_ops::announce(cx);
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn a_cave_switch_asks_about_the_agents_unreviewed_changes(cx: &mut TestAppContext) {
+    use crate::workspace::{DISCARD_PENDING_ANSWER, KEEP_PENDING_ANSWER};
+
+    let dir = fixture_cave();
+    let other = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let b = dir.path().join("sub/b.md");
+    let switch = |cx: &mut TestAppContext| {
+        let path = other.path().to_path_buf();
+        app.update_workspace(cx, |workspace, cx| workspace.open_cave(path, cx));
+    };
+
+    // Cancel: the cave and the staged change stay.
+    stage_b(cx);
+    switch(cx);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert_eq!(cave_path(cx).as_deref(), Some(dir.path()));
+    assert!(cx.update(|cx| crate::review_ops::has_pending(cx)));
+
+    // Keep all: written, then the other cave opens.
+    switch(cx);
+    cx.simulate_prompt_answer(KEEP_PENDING_ANSWER);
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&b).unwrap(), "# B\n\nStaged.\n");
+    assert_eq!(cave_path(cx).as_deref(), Some(other.path()));
+    assert!(cx.update(|cx| !crate::review_ops::has_pending(cx)));
+
+    // Discard: nothing is written.
+    let other_b = other.path().join("sub/b.md");
+    stage_b(cx);
+    let path = dir.path().to_path_buf();
+    app.update_workspace(cx, |workspace, cx| workspace.open_cave(path, cx));
+    cx.simulate_prompt_answer(DISCARD_PENDING_ANSWER);
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(&other_b).unwrap(), NOTE_B);
+    assert_eq!(cave_path(cx).as_deref(), Some(dir.path()));
+    assert!(cx.update(|cx| !crate::review_ops::has_pending(cx)));
+}
+
+#[gpui::test]
+fn the_review_cannot_be_switched_off_while_changes_wait(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let _app = App::with_cave(dir.path(), cx);
+    let review_edits =
+        |cx: &mut TestAppContext| cx.update(|cx| Host::core(cx).lock_config().agent.review_edits);
+    assert!(review_edits(cx), "on by default");
+
+    stage_b(cx);
+    let refused = cx.update(|cx| crate::review_ops::set_review_edits(false, cx));
+    assert!(refused.unwrap_err().contains("Keep or reject"));
+    assert!(review_edits(cx));
+
+    cx.update(crate::review_ops::reject_everything);
+    cx.update(|cx| crate::review_ops::set_review_edits(false, cx))
+        .unwrap();
+    assert!(!review_edits(cx));
+    let saved = std::fs::read_to_string(dir.path().join(".granit/config.yml")).unwrap();
+    assert!(saved.contains("review_edits: false"), "{saved}");
+}
+
+#[gpui::test]
+fn keeping_everything_keeps_what_it_can(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let _app = App::with_cave(dir.path(), cx);
+    stage_b(cx);
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body("a", "# A\n\nStaged.\n"))
+            .unwrap();
+        // `b` changes on disk under its staged edit.
+        crate::cave_ops::save_note("b", "# B\n\nMine.\n", cx).unwrap();
+    });
+
+    let failed = cx.update(crate::review_ops::keep_everything);
+    cx.run_until_parked();
+
+    assert_eq!(failed.len(), 1);
+    assert_eq!(failed[0].0, "b");
+    assert!(std::fs::read_to_string(dir.path().join("a.md"))
+        .unwrap()
+        .ends_with("---\n# A\n\nStaged.\n"));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
+        "# B\n\nMine.\n"
+    );
+    let left: Vec<String> = cx
+        .update(|cx| crate::review_ops::pending_summary(cx))
+        .into_iter()
+        .map(|entry| entry.slug)
+        .collect();
+    assert_eq!(left, vec!["b".to_string()]);
+}
+
+#[gpui::test]
+fn quitting_and_restoring_wait_for_the_agents_unreviewed_changes(cx: &mut TestAppContext) {
+    use crate::backup_ops::{BackupEvent, BackupOps};
+
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    stage_b(cx);
+
+    // Quit asks, wherever the focus is; Cancel keeps the app and the change.
+    cx.update(crate::workspace::quit);
+    cx.run_until_parked();
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    assert!(cx.update(|cx| crate::review_ops::has_pending(cx)));
+
+    // A restore would replace the cave the changes belong to: refused.
+    let failures = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _subscription = cx.update(|cx| {
+        let failures = failures.clone();
+        cx.subscribe(&BackupOps::entity(cx), move |_, event, _| {
+            if let BackupEvent::RestoreFailed(failed) = event {
+                failures.borrow_mut().push(failed.message.clone());
+            }
+        })
+    });
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.restore_backup(
+            granit_core::backup::RestoreRequest {
+                id: serde_json::from_value(serde_json::json!(
+                    "00000000-0000-0000-0000-000000000001"
+                ))
+                .unwrap(),
+                target: granit_types::RestoreTarget::CurrentCave,
+                passphrase: None,
+                credentials: None,
+            },
+            cx,
+        )
+    });
+    assert_eq!(failures.borrow().len(), 1);
+    assert!(failures.borrow()[0].contains("keep or reject the agent's changes"));
+    assert!(cx.update(|cx| BackupOps::running(cx).is_none()));
+    assert!(cx.update(|cx| crate::review_ops::has_pending(cx)));
 }
