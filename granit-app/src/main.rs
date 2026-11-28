@@ -1,6 +1,6 @@
 //! Granit's native desktop app, built on GPUI.
 //!
-//! `granit-app [<cave>]` opens the cave given on the command line, or else
+//! `granit [<cave>]` opens the cave given on the command line, or else
 //! the last-open cave, or else asks for one with the folder picker. A cave
 //! given on the command line is never remembered as the last-open cave, so
 //! testing against a scratch cave leaves the real one alone.

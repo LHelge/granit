@@ -16,7 +16,7 @@ fn main() {
 /// Explorer and the taskbar show, and the one GPUI loads for its windows.
 #[cfg(windows)]
 fn embed_windows_icon() {
-    const ICON: &str = "../src-tauri/icons/icon.ico";
+    const ICON: &str = "icons/icon.ico";
     println!("cargo:rerun-if-changed={ICON}");
     winresource::WindowsResource::new()
         .set_icon_with_id(ICON, "1")
