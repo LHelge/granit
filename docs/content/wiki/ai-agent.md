@@ -8,7 +8,7 @@ Granit includes an integrated AI agent that runs alongside your notes. It connec
 
 # The chat panel
 
-The chat panel sits on the right of the window. Show or hide it with the chat button at the top of the sidebar or `Cmd/Ctrl+Shift+A`; whether it is shown is saved per cave. Drag its left edge to resize it.
+The chat panel sits on the right of the window. Show or hide it with the chat button at the bottom of the icon rail or `Cmd/Ctrl+Shift+A`; whether it is shown is saved per cave. Drag its left edge to resize it.
 
 Type a message in the box at the bottom and press Enter (or the send button) to send it. Typing `/` at the start lists your [[skills-and-tasks#tasks|tasks]]. The panel's header picks the provider, and the **New conversation** button starts over with an empty history; the model and mode pickers sit under the input.
 

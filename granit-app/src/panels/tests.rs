@@ -97,7 +97,7 @@ fn settle_search(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_tab_bar_switches_the_sidebar_panel(cx: &mut TestAppContext) {
+fn the_selected_tab_is_the_sidebar_panel(cx: &mut TestAppContext) {
     let dir = panel_cave();
     let app = App::with_cave(dir.path(), cx);
     app.draw(cx);

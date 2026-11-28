@@ -1,15 +1,16 @@
 ---
 id: 4mw.25
 title: Sidebar with an icon rail
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:22:21.134941203Z"
-updated: "2026-11-28T21:22:21.134941203Z"
+updated: "2026-11-28T22:03:46.684479321Z"
 tags:
   - frontend
   - theme
 depends_on:
   - 4mw.xz
+attempts: 1
 ---
 
 ## Summary

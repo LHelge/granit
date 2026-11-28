@@ -44,7 +44,7 @@ A header change saves the editor's pending edits first, then changes only its ow
 - **Undo** — `Cmd/Ctrl+Z` undoes, `Cmd/Ctrl+Shift+Z` redoes.
 - **Completion** — typing `[[` completes note names (see [[wiki-links#writing-links]]), and typing `> [!` at the start of a line offers the five alert types.
 
-The keyboard button at the top of the sidebar opens the full list, read from the app's own key bindings.
+The keyboard button at the bottom of the icon rail opens the full list, read from the app's own key bindings.
 
 # Find and replace
 

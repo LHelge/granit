@@ -2,10 +2,10 @@
 //! search, the todos of every note, the tags, the favorite notes, the note
 //! templates, the agent's skills and tasks, and the calendar of daily notes.
 //!
-//! The sidebar shows the calendar above a tab bar ([`SidebarTab`]) that
-//! switches between the explorer and the [`SearchPanel`], [`TodosPanel`],
+//! The sidebar shows the calendar above the panel selected in the icon rail
+//! ([`SidebarTab`]): the explorer and the [`SearchPanel`], [`TodosPanel`],
 //! [`TagsPanel`], [`FavoritesPanel`], [`TemplatesPanel`] and
-//! [`AgentFilesPanel`], as the Tauri app does. Each panel
+//! [`AgentFilesPanel`]. Each panel
 //! asks the workspace to open a note with [`PanelEvent::OpenNote`] (with the
 //! spot to reveal for a search or todo match), a template with
 //! [`PanelEvent::OpenTemplate`], or a skill or task with
@@ -61,7 +61,7 @@ pub enum PanelEvent {
     OpenAgentDoc { kind: AgentDocKind, name: String },
 }
 
-/// The sidebar's tabs, in tab-bar order.
+/// The sidebar's panels, in the icon rail's order.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SidebarTab {
     /// The note tree.
@@ -87,9 +87,17 @@ impl SidebarTab {
         SidebarTab::Agent,
     ];
 
-    /// The tab's position in the tab bar.
-    pub fn index(self) -> usize {
-        Self::ALL.iter().position(|tab| *tab == self).unwrap_or(0)
+    /// The element id of the tab's button in the icon rail.
+    pub fn rail_id(self) -> &'static str {
+        match self {
+            SidebarTab::Notes => "tab-notes",
+            SidebarTab::Search => "tab-search",
+            SidebarTab::Todos => "tab-todos",
+            SidebarTab::Tags => "tab-tags",
+            SidebarTab::Favorites => "tab-favorites",
+            SidebarTab::Templates => "tab-templates",
+            SidebarTab::Agent => "tab-agent",
+        }
     }
 
     pub fn label(self) -> &'static str {
