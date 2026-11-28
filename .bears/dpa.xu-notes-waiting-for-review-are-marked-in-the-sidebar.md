@@ -1,16 +1,17 @@
 ---
 id: dpa.xu
 title: Notes waiting for review are marked in the sidebar
-status: open
+status: done
 priority: P3
 created: "2026-11-28T21:41:46.570768574Z"
-updated: "2026-11-28T21:41:46.570768574Z"
+updated: "2026-11-28T23:38:06.074513896Z"
 tags:
   - frontend
   - agent
 depends_on:
   - dpa.jc
   - 4mw.vm
+attempts: 1
 ---
 
 ## Summary

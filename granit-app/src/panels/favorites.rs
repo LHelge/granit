@@ -6,6 +6,7 @@
 //! while the panel is shown (a hidden panel is marked stale and rereads it
 //! once shown again).
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     div, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
@@ -22,6 +23,8 @@ use crate::ui;
 
 pub struct FavoritesPanel {
     favorites: Vec<DocumentMeta>,
+    /// The notes whose agent changes wait for review, by slug.
+    pending: std::collections::HashSet<String>,
     /// The note open in the main area.
     active: Option<String>,
     /// Whether the panel is the sidebar's shown tab.
@@ -45,6 +48,7 @@ impl FavoritesPanel {
         })];
         Self {
             favorites: Vec::new(),
+            pending: Default::default(),
             active: None,
             visible: false,
             stale: true,
@@ -70,6 +74,10 @@ impl FavoritesPanel {
     /// Reread the favorite notes.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.stale = false;
+        self.pending = crate::review_ops::pending_summary(cx)
+            .into_iter()
+            .map(|entry| entry.slug)
+            .collect();
         match cave_ops::list_favorites(cx) {
             Ok(favorites) => {
                 self.favorites = favorites;
@@ -135,8 +143,14 @@ impl FavoritesPanel {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(SharedString::from(slug)),
+                    .child(SharedString::from(slug.clone())),
             )
+            .when(self.pending.contains(&slug), |row| {
+                let selector = format!("favorite-review-{slug}");
+                row.child(
+                    ui::review_dot(("favorite-review", ix), cx).debug_selector(move || selector),
+                )
+            })
             .child(
                 Icon::new(IconName::Star)
                     .with_size(gpui::px(12.))

@@ -113,6 +113,8 @@ pub struct Explorer {
     tree: Entity<TreeState>,
     /// The cave's notes by slug, for the row icons and favorite stars.
     notes: HashMap<String, DocumentMeta>,
+    /// The notes whose agent changes wait for review, by slug.
+    pending: HashSet<String>,
     /// The display tree the rows were built from, for the visible order of
     /// the notes.
     nodes: Vec<TreeNode>,
@@ -165,6 +167,7 @@ impl Explorer {
         let mut this = Self {
             tree,
             notes: HashMap::new(),
+            pending: HashSet::new(),
             nodes: Vec::new(),
             expanded: HashSet::new(),
             selection: HashSet::new(),
@@ -207,6 +210,10 @@ impl Explorer {
         {
             self.anchor = None;
         }
+        self.pending = crate::review_ops::pending_summary(cx)
+            .into_iter()
+            .map(|entry| entry.slug)
+            .collect();
         self.nodes = build_tree(notes, folders);
         let items = to_tree_items(&self.nodes, &self.expanded);
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
@@ -318,6 +325,33 @@ impl Explorer {
             }
             cx.emit(ExplorerEvent::OpenNote(slug));
         }
+    }
+
+    /// Whether the row of `entry` gets the review dot: a note whose agent
+    /// changes wait for review, or a collapsed folder with such a note
+    /// anywhere below it (an expanded folder shows the notes themselves).
+    fn marks_review(&self, entry: &Entry, expanded: bool) -> bool {
+        match entry {
+            Entry::Note(slug) => self.pending.contains(slug),
+            Entry::Folder(path) => {
+                !expanded
+                    && self.pending.iter().any(|slug| {
+                        self.notes.get(slug).is_some_and(|meta| {
+                            meta.relative_path
+                                .strip_prefix(path.as_str())
+                                .is_some_and(|rest| rest.starts_with('/'))
+                        })
+                    })
+            }
+        }
+    }
+
+    /// The first note in the tree's order (collapsed folders included)
+    /// whose agent changes wait for review.
+    pub fn first_pending(&self) -> Option<String> {
+        tree_model::all_note_slugs(&self.nodes)
+            .into_iter()
+            .find(|slug| self.pending.contains(slug))
     }
 
     /// The notes of the tree in the order it shows them, leaving out those

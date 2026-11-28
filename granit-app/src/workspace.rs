@@ -174,6 +174,9 @@ pub struct Workspace {
     sidebar_focus: FocusHandle,
     /// How many notes the open cave has, for the sidebar's footer.
     note_count: usize,
+    /// How many notes have agent changes waiting for review, for the
+    /// sidebar's footer.
+    review_count: usize,
     note_view: Entity<NoteView>,
     chat: Entity<ChatPanel>,
     /// Whether the chat panel is shown.
@@ -347,6 +350,7 @@ impl Workspace {
             ),
             sidebar_focus: cx.focus_handle(),
             note_count: 0,
+            review_count: 0,
             note_view,
             chat,
             chat_visible: false,
@@ -1078,6 +1082,20 @@ impl Workspace {
         }
     }
 
+    /// Open the first note, in the explorer's order, whose agent changes
+    /// wait for review (the footer's "N to review").
+    pub fn open_first_review(&mut self, cx: &mut Context<Self>) {
+        if let Some(slug) = self.explorer.read(cx).first_pending() {
+            self.open_note_at(slug, None, cx);
+        }
+    }
+
+    /// How many notes the footer says wait for review, for tests.
+    #[cfg(test)]
+    pub fn review_count(&self) -> usize {
+        self.review_count
+    }
+
     /// Close the open note without writing it (it no longer exists).
     fn close_removed_note(&mut self, cx: &mut Context<Self>) {
         self.note_view.update(cx, |view, cx| view.forget(cx));
@@ -1087,8 +1105,10 @@ impl Workspace {
     fn on_cave_event(&mut self, event: &CaveEvent, cx: &mut Context<Self>) {
         // Every cave event may change the notes the footer counts.
         let note_count = cave_ops::note_count(cx).unwrap_or(0);
-        if note_count != self.note_count {
+        let review_count = review_ops::pending_summary(cx).len();
+        if note_count != self.note_count || review_count != self.review_count {
             self.note_count = note_count;
+            self.review_count = review_count;
             cx.notify();
         }
         match event {
@@ -1308,7 +1328,26 @@ impl Workspace {
                         .text_color(muted)
                         .border_t_1()
                         .border_color(border)
-                        .child(note_count_label(self.note_count)),
+                        .child(note_count_label(self.note_count))
+                        .child(div().flex_1())
+                        // Notes with agent changes waiting for review; a
+                        // click opens the first of them.
+                        .when(self.review_count > 0, |footer| {
+                            footer.child(
+                                h_flex()
+                                    .id("footer-review")
+                                    .debug_selector(|| "footer-review".into())
+                                    .flex_none()
+                                    .gap_1p5()
+                                    .cursor_pointer()
+                                    .hover(move |this| this.text_color(foreground))
+                                    .child(ui::review_dot("footer-review-dot", cx))
+                                    .child(format!("{} to review", self.review_count))
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.open_first_review(cx)),
+                                    ),
+                            )
+                        }),
                 )
             })
             .child(self.sidebar_resize.handle())

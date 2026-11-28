@@ -22,12 +22,14 @@
 
 use gpui::{
     div, px, App, ElementId, FontWeight, Hsla, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Stateful, Styled as _,
+    ParentElement as _, Pixels, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     h_flex,
     list::ListItem,
+    tooltip::Tooltip,
     ActiveTheme as _, Icon, Theme,
 };
 
@@ -138,6 +140,22 @@ pub fn count(count: usize, cx: &App) -> impl IntoElement {
         .text_size(TEXT_META)
         .text_color(cx.theme().muted_foreground)
         .child(count.to_string())
+}
+
+/// What the [`review_dot`] says on hover.
+pub const REVIEW_TOOLTIP: &str = "Agent changes to review";
+
+/// The marker of a note whose agent changes wait for review (or of a
+/// collapsed folder holding one): a small dot in the warning colour, at the
+/// right end of its row, left of the favorite star.
+pub fn review_dot(id: impl Into<ElementId>, cx: &App) -> Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .size(px(6.))
+        .rounded_full()
+        .bg(cx.theme().warning)
+        .tooltip(|window, cx| Tooltip::new(REVIEW_TOOLTIP).build(window, cx))
 }
 
 /// The side of a row's own action button (rename, delete).

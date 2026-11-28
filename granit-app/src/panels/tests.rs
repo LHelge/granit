@@ -957,3 +957,73 @@ fn tasks_are_created_renamed_and_deleted_and_the_chat_follows(cx: &mut TestAppCo
     update(&app, &panel, cx, |panel, _, cx| panel.toggle_help(cx));
     app.draw(cx);
 }
+
+/// Whether the element with the debug selector `selector` is drawn.
+fn drawn(app: &App, selector: &'static str, cx: &mut TestAppContext) -> bool {
+    app.draw(cx);
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .debug_bounds(selector)
+        .is_some()
+}
+
+#[gpui::test]
+fn notes_waiting_for_review_are_marked_in_the_sidebar(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    std::fs::write(
+        dir.path().join("sub/b.md"),
+        format!("---\nfavorite: true\n---\n{NOTE_B}"),
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    let review_count = |cx: &mut TestAppContext| {
+        cx.read_entity(&app.workspace, |workspace, _| workspace.review_count())
+    };
+    assert!(!drawn(&app, "footer-review", cx));
+
+    // The agent stages an edit of `b`, in the collapsed folder `sub`.
+    cx.update(|cx| {
+        crate::host::Host::core(cx)
+            .with_cave(|cave| cave.stage_note_body("b", "# B\n\nStaged.\n"))
+            .unwrap();
+        crate::review_ops::announce(cx);
+    });
+    cx.run_until_parked();
+
+    // The collapsed folder carries the dot, and the footer counts the note.
+    assert!(drawn(&app, "review-dot-folder:sub", cx));
+    assert!(!drawn(&app, "review-dot-note:b", cx));
+    assert!(!drawn(&app, "review-dot-note:a", cx));
+    assert_eq!(review_count(cx), 1);
+    assert!(drawn(&app, "footer-review", cx));
+
+    // The footer opens the first such note, which expands its folder: the
+    // dot is on the note now, not on the open folder.
+    app.update_workspace(cx, |workspace, cx| workspace.open_first_review(cx));
+    assert_eq!(app.active_note(cx).as_deref(), Some("b"));
+    assert!(drawn(&app, "review-dot-note:b", cx));
+    assert!(!drawn(&app, "review-dot-folder:sub", cx));
+
+    // The favorites and the search results mark it too.
+    show(&app, SidebarTab::Favorites, cx);
+    assert!(drawn(&app, "favorite-review-b", cx));
+    show(&app, SidebarTab::Search, cx);
+    let panel = search(&app, cx);
+    update(&app, &panel, cx, |panel, window, cx| {
+        panel.set_query("needle", window, cx)
+    });
+    settle_search(cx);
+    assert!(drawn(&app, "search-review-b", cx));
+    assert!(!drawn(&app, "search-review-a", cx));
+
+    // Kept: every mark goes.
+    assert!(cx.update(crate::review_ops::keep_everything).is_empty());
+    cx.run_until_parked();
+    settle_search(cx);
+    assert!(!drawn(&app, "search-review-b", cx));
+    assert!(!drawn(&app, "footer-review", cx));
+    assert_eq!(review_count(cx), 0);
+    show(&app, SidebarTab::Favorites, cx);
+    assert!(!drawn(&app, "favorite-review-b", cx));
+    show(&app, SidebarTab::Notes, cx);
+    assert!(!drawn(&app, "review-dot-note:b", cx));
+}

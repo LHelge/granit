@@ -20,6 +20,8 @@ The **Notes** tab shows your notes and folders as a tree, including nested subfo
 
 A new note opens at once with its name ready to edit.
 
+A small dot at the right of a note's row means the [[ai-agent|agent]] changed that note and the changes wait for your [[ai-agent#reviewing-edits|review]]; a collapsed folder shows the dot when a note inside it has one. The same dot marks such notes in the Favorites and Search tabs, and while any note is waiting the sidebar's footer says **N to review**: click it to open the first of them.
+
 > [!NOTE]
 > Renaming a note changes its slug, since the filename is the note's identity. Granit rewrites the wiki-links to a renamed note — see [[wiki-links]] and [[cave-rules]].
 
