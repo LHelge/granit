@@ -4,26 +4,39 @@ category: Reference
 tags: [themes, fonts, appearance]
 ---
 
-Granit has a light and a dark theme and lets you pick the fonts of your notes and of the agent chat, all stored per cave in `.granit/config.yml` and set on the **Appearance** page of the settings (`Cmd/Ctrl+,`). For the full configuration reference, see [[configuration]].
+Granit uses the four [Catppuccin](https://catppuccin.com) flavours, Latte for light and your choice of Frappé, Macchiato or Mocha for dark, and lets you pick the fonts of your notes and of the agent chat, all stored per cave in `.granit/config.yml` and set on the **Appearance** page of the settings (`Cmd/Ctrl+,`). For the full configuration reference, see [[configuration]].
 
 # Themes
 
+The **Theme** setting picks the mode:
+
 | Setting | Id | Theme |
 | --- | --- | --- |
-| Follow the system | `system` | Latte or Frappé, whichever matches the operating system's appearance |
-| Catppuccin Latte (light) | `light` | [Catppuccin](https://catppuccin.com) Latte |
-| Catppuccin Frappé (dark) | `dark` | Catppuccin Frappé |
+| Follow the system | `system` | Light or dark, whichever matches the operating system's appearance |
+| Light (Catppuccin Latte) | `light` | Catppuccin Latte |
+| Dark | `dark` | The dark flavour below |
 
-The default is `system`, which also switches the theme when the operating system changes between light and dark. Picking a theme in the settings applies it at once and writes its id to the `theme` key of the current cave's config:
+The default is `system`, which also switches the theme when the operating system changes between light and dark. Picking a theme in the settings applies it at once and writes its id to the `theme` key of the current cave's config.
+
+The **Dark flavour** setting, below it, picks which flavour the dark mode shows, from lightest to darkest:
+
+| Setting | Id | Background |
+| --- | --- | --- |
+| Frappé | `frappe` | Blue-grey (the default) |
+| Macchiato | `macchiato` | Deeper blue-grey |
+| Mocha | `mocha` | Near black |
+
+It is stored in the `dark_flavour` key and applies at once while the theme is dark. Chosen while the theme is light, it is saved and shows the next time the theme is dark (or the system turns dark). A missing or unknown value reads as `frappe`.
 
 ```yml
 theme: dark
+dark_flavour: mocha
 ```
 
 Because the theme is stored per cave, different caves can use different themes.
 
 > [!NOTE]
-> Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system.
+> Earlier versions of Granit offered a longer list of themes. A cave that still names one of them keeps that value until you pick a new theme: a known dark theme (such as `catppuccin-mocha` or `tokyo-night`) shows as dark, a known light one as light, and anything else follows the system. The old name never chooses the flavour: a cave with `theme: catppuccin-mocha` shows Frappé until you set **Dark flavour** to Mocha.
 
 # Fonts
 

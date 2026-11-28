@@ -2,7 +2,7 @@
 
 use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext};
 use gpui_kit::component::ActiveTheme as _;
-use granit_types::{ProviderConfig, ProviderEntry, ThemeChoice};
+use granit_types::{DarkFlavour, ProviderConfig, ProviderEntry, ThemeChoice};
 
 use super::fields::probe;
 use super::SettingsView;
@@ -66,6 +66,47 @@ fn a_theme_change_rethemes_the_editor(cx: &mut TestAppContext) {
     assert_ne!(light_editor, dark_editor);
     assert!(saved_config(&dir).contains("theme: light"));
     app.draw(cx);
+}
+
+#[gpui::test]
+fn picking_a_dark_flavour_rethemes_at_once(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_note(Some("a".into()), cx)
+    });
+    let view = cx.read_entity(&app.workspace, |workspace, _| workspace.note_view().clone());
+    let styled = |cx: &mut TestAppContext| {
+        cx.read_entity(&view, |view, cx| {
+            (
+                cx.theme().background,
+                view.highlight_theme_name(),
+                cx.theme().highlight_theme.name.clone(),
+            )
+        })
+    };
+    update(cx, |config| config.set_theme_choice(ThemeChoice::Dark));
+    let (frappe, _, _) = styled(cx);
+    assert_eq!(frappe, gpui::rgb(0x303446).into(), "Frappé by default");
+
+    update(cx, |config| config.dark_flavour = DarkFlavour::Mocha);
+    let (mocha, editor, theme) = styled(cx);
+    assert!(cx.update(|cx| cx.theme().is_dark()));
+    assert_eq!(mocha, gpui::rgb(0x1e1e2e).into(), "Mocha's base");
+    assert_eq!(editor, theme, "the editor follows");
+    assert!(saved_config(&dir).contains("dark_flavour: mocha"));
+
+    // While light, a flavour is saved but nothing visible changes.
+    update(cx, |config| config.set_theme_choice(ThemeChoice::Light));
+    let (light, _, _) = styled(cx);
+    update(cx, |config| config.dark_flavour = DarkFlavour::Macchiato);
+    assert_eq!(styled(cx).0, light);
+    assert!(saved_config(&dir).contains("dark_flavour: macchiato"));
+
+    // The flavour is kept for the next time the mode is dark.
+    update(cx, |config| config.set_theme_choice(ThemeChoice::Dark));
+    assert_eq!(styled(cx).0, gpui::rgb(0x24273a).into(), "Macchiato's base");
+    open_settings(&app, 0, cx);
 }
 
 #[gpui::test]

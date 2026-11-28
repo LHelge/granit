@@ -38,6 +38,7 @@ of the configuration.
 ```yml
 # Theme and fonts
 theme: dark
+dark_flavour: mocha
 
 reading_font:
   font_family: "Georgia"
@@ -98,8 +99,12 @@ agent:
 # Theme
 
 `theme` (string, default `"system"`) selects the theme: `light`, `dark`, or `system`, which follows
-the operating system's light or dark appearance. See [[themes]] for the themes and how values from
-earlier versions are read.
+the operating system's light or dark appearance.
+
+`dark_flavour` (string, default `"frappe"`) selects the Catppuccin flavour the dark theme shows:
+`frappe`, `macchiato` or `mocha`. An unknown value reads as `frappe`.
+
+See [[themes]] for the themes and how values from earlier versions are read.
 
 # Fonts
 

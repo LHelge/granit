@@ -30,4 +30,4 @@ Back up a whole cave to your own server, encrypted on your machine before it lea
 
 # Light and dark
 
-Catppuccin Latte and Frappé, or whichever matches your system, with your own fonts for notes and chat.
+Catppuccin Latte and your choice of Frappé, Macchiato or Mocha, following your system or not, with your own fonts for notes and chat.

@@ -1,14 +1,15 @@
 ---
 id: 4mw.d5
 title: Catppuccin Macchiato and Mocha themes
-status: open
+status: done
 priority: P1
 created: "2026-11-28T21:21:48.243602824Z"
-updated: "2026-11-28T21:21:48.243602824Z"
+updated: "2026-11-28T21:53:49.703793309Z"
 tags:
   - theme
   - frontend
   - backend
+attempts: 1
 ---
 
 ## Summary

@@ -5,8 +5,9 @@ fn default_theme() -> String {
     ThemeChoice::System.config_value().to_string()
 }
 
-/// The theme the GPUI app shows: Catppuccin Latte (light), Catppuccin Frappé
-/// (dark), or whichever matches the system appearance.
+/// The theme mode the GPUI app shows: Catppuccin Latte (light), the
+/// configured dark flavour ([`AppConfig::dark_flavour`]), or whichever matches
+/// the system appearance.
 ///
 /// It is read from [`AppConfig::theme`], which keeps the free-form name the
 /// Tauri app writes (a DaisyUI or community theme id). Reading never fails
@@ -117,9 +118,80 @@ impl ThemeChoice {
     pub fn label(self) -> &'static str {
         match self {
             Self::System => "Follow the system",
-            Self::Light => "Catppuccin Latte (light)",
-            Self::Dark => "Catppuccin Frappé (dark)",
+            Self::Light => "Light (Catppuccin Latte)",
+            Self::Dark => "Dark",
         }
+    }
+}
+
+/// The Catppuccin flavour that [`ThemeChoice::Dark`] (and
+/// [`ThemeChoice::System`] in a dark appearance) shows, stored in
+/// [`AppConfig::dark_flavour`]. Latte is the only light flavour.
+///
+/// It is stored as [`DarkFlavour::config_value`]; a stored value that is not
+/// one of those (or not a string) reads as the default, Frappé, the one dark
+/// theme before flavours could be chosen, so loading a config never fails on
+/// it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DarkFlavour {
+    #[default]
+    Frappe,
+    Macchiato,
+    Mocha,
+}
+
+impl DarkFlavour {
+    /// Every flavour, lightest first, in the order the settings offer them.
+    pub const ALL: [Self; 3] = [Self::Frappe, Self::Macchiato, Self::Mocha];
+
+    /// The value stored in the config.
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Frappe => "frappe",
+            Self::Macchiato => "macchiato",
+            Self::Mocha => "mocha",
+        }
+    }
+
+    /// What the settings call this flavour.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Frappe => "Frappé",
+            Self::Macchiato => "Macchiato",
+            Self::Mocha => "Mocha",
+        }
+    }
+
+    /// Read a stored value: one of the [`DarkFlavour::config_value`]s
+    /// (ignoring case and surrounding space), else the default.
+    pub fn from_config(value: &str) -> Self {
+        let value = value.trim();
+        Self::ALL
+            .into_iter()
+            .find(|flavour| flavour.config_value().eq_ignore_ascii_case(value))
+            .unwrap_or_default()
+    }
+}
+
+impl Serialize for DarkFlavour {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.config_value())
+    }
+}
+
+impl<'de> Deserialize<'de> for DarkFlavour {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// A string, or anything else (which reads as the default).
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Name(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Name(name) => Self::from_config(&name),
+            Stored::Other(_) => Self::default(),
+        })
     }
 }
 
@@ -202,6 +274,9 @@ pub struct AppConfig {
     /// it through [`AppConfig::theme_choice`].
     #[serde(default = "default_theme")]
     pub theme: String,
+    /// The dark flavour the dark mode shows (default Frappé).
+    #[serde(default)]
+    pub dark_flavour: DarkFlavour,
     /// Folder name/path (relative to cave root) where daily notes are stored.
     #[serde(default = "default_daily_note_folder")]
     pub daily_note_folder: String,
@@ -226,6 +301,7 @@ impl Default for AppConfig {
             sidebar: SidebarConfig::sidebar_default(),
             agent_panel: SidebarConfig::agent_default(),
             theme: default_theme(),
+            dark_flavour: DarkFlavour::default(),
             daily_note_folder: "Daily".to_string(),
             daily_note_template_slug: None,
             backup: crate::BackupConfig::default(),
@@ -402,6 +478,53 @@ mod tests {
         let yaml = serde_yml::to_string(&config).unwrap();
         let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
         assert_eq!(back, config);
+    }
+
+    #[test]
+    fn test_a_config_without_dark_flavour_reads_as_frappe() {
+        let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
+        assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
+        assert_eq!(AppConfig::default().dark_flavour, DarkFlavour::Frappe);
+    }
+
+    #[test]
+    fn test_dark_flavour_round_trips() {
+        for flavour in DarkFlavour::ALL {
+            let config = AppConfig {
+                dark_flavour: flavour,
+                ..AppConfig::default()
+            };
+            let yaml = serde_yml::to_string(&config).unwrap();
+            assert!(
+                yaml.contains(&format!("dark_flavour: {}", flavour.config_value())),
+                "{yaml}"
+            );
+            let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
+            assert_eq!(back, config);
+        }
+    }
+
+    #[test]
+    fn test_an_unknown_dark_flavour_reads_as_the_default() {
+        for yaml in [
+            "dark_flavour: espresso\n",
+            "dark_flavour: 3\n",
+            "dark_flavour: [mocha]\n",
+            "dark_flavour:\n",
+        ] {
+            let config: AppConfig = serde_yml::from_str(yaml).unwrap();
+            assert_eq!(config.dark_flavour, DarkFlavour::Frappe, "{yaml}");
+        }
+        let config: AppConfig = serde_yml::from_str("dark_flavour: \" Mocha \"\n").unwrap();
+        assert_eq!(config.dark_flavour, DarkFlavour::Mocha);
+    }
+
+    #[test]
+    fn test_a_tauri_mocha_theme_does_not_choose_the_flavour() {
+        let config: AppConfig = serde_yml::from_str("theme: catppuccin-mocha\n").unwrap();
+        assert_eq!(config.theme_choice(), ThemeChoice::Dark);
+        assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
+        assert_eq!(config.theme, "catppuccin-mocha");
     }
 
     #[test]
