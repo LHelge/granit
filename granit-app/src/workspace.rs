@@ -150,6 +150,9 @@ pub struct Workspace {
     window: gpui::AnyWindowHandle,
     /// The dialog about the agent's unreviewed changes is open.
     asking_about_pending: bool,
+    /// The folder picker for a cave is open: a second click on the cave
+    /// name (or the key) must not open another one.
+    picking_cave: bool,
     status: CaveStatus,
     /// Why the last attempt to open a cave failed. Any cave that was open
     /// stays open.
@@ -330,6 +333,7 @@ impl Workspace {
         let mut this = Self {
             window: window.window_handle(),
             asking_about_pending: false,
+            picking_cave: false,
             status: CaveStatus::Closed,
             open_error: None,
             explorer,
@@ -970,8 +974,12 @@ impl Workspace {
         cx.notify();
     }
 
-    /// Ask for a cave folder and open it.
+    /// Ask for a cave folder and open it. One folder picker at a time:
+    /// asking again while it is open does nothing.
     pub fn pick_cave(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.picking_cave, true) {
+            return;
+        }
         let paths = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -987,9 +995,13 @@ impl Workspace {
                     None
                 }
             };
-            if let Some(path) = picked {
-                this.update(cx, |this, cx| this.open_cave(path, cx)).ok();
-            }
+            this.update(cx, |this, cx| {
+                this.picking_cave = false;
+                if let Some(path) = picked {
+                    this.open_cave(path, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }

@@ -545,3 +545,30 @@ fn quitting_and_restoring_wait_for_the_agents_unreviewed_changes(cx: &mut TestAp
     assert!(cx.update(|cx| BackupOps::running(cx).is_none()));
     assert!(cx.update(|cx| crate::review_ops::has_pending(cx)));
 }
+
+#[gpui::test]
+fn picking_a_cave_twice_shows_one_folder_picker(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let other = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let pick = |cx: &mut TestAppContext| {
+        app.update_workspace(cx, |workspace, cx| workspace.pick_cave(cx));
+    };
+
+    // Two clicks on the cave name: one picker, answered once.
+    pick(cx);
+    pick(cx);
+    let picked = other.path().to_path_buf();
+    cx.simulate_path_prompt_response(move |_| Some(vec![picked]));
+    cx.run_until_parked();
+    assert_eq!(cave_path(cx).as_deref(), Some(other.path()));
+    assert!(!cx.did_prompt_for_paths(), "no second picker is left open");
+
+    // Once it is answered (or cancelled) the picker can be opened again.
+    pick(cx);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    cx.run_until_parked();
+    pick(cx);
+    assert!(cx.did_prompt_for_paths());
+}
