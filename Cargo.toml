@@ -1,5 +1,8 @@
 [workspace]
 members = ["granit-core", "granit-app", "granit-types", "granit-api", "backend"]
+# A bare `cargo run` or `cargo build` means the desktop app; everything else
+# is named with `-p` or `--workspace`.
+default-members = ["granit-app"]
 resolver = "2"
 
 [workspace.package]

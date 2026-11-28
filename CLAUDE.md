@@ -19,8 +19,8 @@ Granit was first a Tauri 2 app with a Leptos/WASM frontend; the GPUI app replace
 ## Build, test, run
 
 ```sh
-cargo run -p granit-app -- <cave>    # run the app on a cave (not remembered as the last-open cave)
-cargo run -p granit-app              # the last-open cave, else the folder picker
+cargo run -- <cave>                  # run the app on a cave (not remembered as the last-open cave)
+cargo run                            # the last-open cave, else the folder picker (granit-app is the workspace's default member)
 
 cargo fmt --all
 cargo clippy --workspace --all-targets -- -D warnings   # with SQLX_OFFLINE=true unless DATABASE_URL reaches a Postgres
