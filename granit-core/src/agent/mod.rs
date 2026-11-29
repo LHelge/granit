@@ -1,15 +1,16 @@
+pub mod activity;
 mod error;
 pub mod prompt;
 pub mod tools;
 pub mod vectordb;
 
 pub use crate::state::SharedCave;
+pub use activity::{tool_phrase, ReplyActivity};
 pub use error::AgentError;
-use rig_core::message::ToolCall;
 
 use granit_types::AttachedNote;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use granit_types::{AgentConfig, AgentMode, ProviderConfig, ToolCallInfo};
 use rig_agent::tool::server::ToolServer;
@@ -208,40 +209,123 @@ impl Agent {
             .history(history)
             .max_turns(self.max_turns)
             .stream();
+        let mut items = ItemMapper::default();
         Ok(AgentStream {
-            inner: Box::pin(stream.map(|item| {
-                item.map(map_item)
+            inner: Box::pin(stream.map(move |item| {
+                item.map(|item| items.map(item))
                     .map_err(|e| AgentError::Stream(e.to_string()))
             })),
         })
     }
 }
 
-/// Map one item of rig's streamed run onto the provider-independent
-/// [`AgentStreamItem`].
+/// Maps the items of one of rig's streamed runs onto the
+/// provider-independent [`AgentStreamItem`]s, keeping what it needs to
+/// report each tool call's start and its one end.
 ///
-/// A tool call is reported once it is committed to the run's history
-/// (`ToolCall`, before it runs), and its result once the batch settles
-/// (`ToolResult`); the provider's own tool-call events
-/// (`StreamEvent::{Start, Arguments, End}`), reasoning, the live
-/// `ToolExecutionStarted` / `ToolResultItem` progress, `CompletionCall` usage
-/// and the rest are `Other`.
-fn map_item(item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
-    use rig_agent::agent::MultiTurnStreamItem;
-    use rig_core::streaming::{Item, StreamEvent};
+/// Call ids need not be unique: rig accepts a provider that reuses an id in
+/// a later turn, or for several calls of one batch. So nothing here is a
+/// set of ids; per id it counts the calls still open.
+#[derive(Default)]
+struct ItemMapper {
+    /// Per id, the committed calls that have not ended, oldest first.
+    open: HashMap<String, VecDeque<ToolCallInfo>>,
+    /// Per id, the calls that ended with a live item and whose committed
+    /// `ToolResult` is still to come (it must then not end a call again).
+    ended_live: HashMap<String, usize>,
+}
 
-    match item {
-        MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
-            text, ..
-        })) => AgentStreamItem::Text(text),
-        MultiTurnStreamItem::ToolCall { tool_call } => {
-            AgentStreamItem::ToolCall(build_tool_call_info(tool_call))
+impl ItemMapper {
+    /// Map one item of the run.
+    ///
+    /// - A call starts with rig's live `ToolExecutionStarted`
+    ///   ([`AgentStreamItem::ToolStarted`]).
+    /// - It ends ([`AgentStreamItem::ToolEnded`], once per call) with its
+    ///   first live `ToolResultItem` (`index` 0), which comes as soon as the
+    ///   call is done rather than when its whole batch settles; a call that
+    ///   reports no live item (an empty JSON array, or one answered without
+    ///   running) ends with its committed `ToolResult`, which for a call
+    ///   that ended live is `Other`. Whether it failed is the result's
+    ///   `is_error`, which rig sets for a tool error, a refused call and a
+    ///   call that never ran, whatever text the model gets. Calls of one id
+    ///   end in the order they were committed.
+    /// - The model opening a tool-call part (`StreamEvent::Start` of
+    ///   `PartKind::ToolCall`, before its arguments stream) is
+    ///   [`AgentStreamItem::ToolCallOpened`].
+    /// - The committed `ToolCall` only records the call's main argument.
+    /// - The rest of the provider's tool-call events (`StreamEvent::{Start}`
+    ///   of other parts, `Arguments`, `End`), reasoning,
+    ///   `ToolExecutionCommitted`, `CompletionCall` usage and the rest are
+    ///   `Other`.
+    fn map(&mut self, item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
+        use rig_agent::agent::MultiTurnStreamItem;
+        use rig_core::streaming::{Item, PartKind, StreamEvent};
+
+        match item {
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
+                text,
+                ..
+            })) => AgentStreamItem::Text(text),
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Start {
+                kind: PartKind::ToolCall,
+                ..
+            })) => AgentStreamItem::ToolCallOpened,
+            MultiTurnStreamItem::ToolCall { tool_call } => {
+                self.open
+                    .entry(tool_call.id.to_string())
+                    .or_default()
+                    .push_back(activity::tool_call_info(&tool_call));
+                AgentStreamItem::Other
+            }
+            MultiTurnStreamItem::ToolExecutionStarted { tool_call } => {
+                AgentStreamItem::ToolStarted {
+                    id: tool_call.id.to_string(),
+                    call: activity::tool_call_info(&tool_call),
+                }
+            }
+            MultiTurnStreamItem::ToolResultItem {
+                tool_result, index, ..
+            } => {
+                if index != 0 {
+                    return AgentStreamItem::Other;
+                }
+                *self
+                    .ended_live
+                    .entry(tool_result.call.to_string())
+                    .or_default() += 1;
+                self.end(&tool_result)
+            }
+            MultiTurnStreamItem::ToolResult { tool_result } => {
+                let id = tool_result.call.to_string();
+                if let Some(count) = self.ended_live.get_mut(&id).filter(|count| **count > 0) {
+                    *count -= 1;
+                    return AgentStreamItem::Other;
+                }
+                self.end(&tool_result)
+            }
+            MultiTurnStreamItem::FinalResponse(response) => AgentStreamItem::Done(FinishedTurn {
+                messages: response.messages,
+            }),
+            _ => AgentStreamItem::Other,
         }
-        MultiTurnStreamItem::ToolResult { .. } => AgentStreamItem::ToolResult,
-        MultiTurnStreamItem::FinalResponse(response) => AgentStreamItem::Done(FinishedTurn {
-            messages: response.messages,
-        }),
-        _ => AgentStreamItem::Other,
+    }
+
+    /// The end of the oldest open call of `result`'s id.
+    fn end(&mut self, result: &rig_core::message::ToolResult) -> AgentStreamItem {
+        let id = result.call.to_string();
+        let call = self
+            .open
+            .get_mut(&id)
+            .and_then(VecDeque::pop_front)
+            .unwrap_or_else(|| ToolCallInfo {
+                name: result.name.as_str().to_string(),
+                param: None,
+            });
+        AgentStreamItem::ToolEnded {
+            id,
+            call,
+            failed: result.is_error,
+        }
     }
 }
 
@@ -371,33 +455,28 @@ fn dedup_model_infos(
         .collect()
 }
 
-fn build_tool_call_info(call: ToolCall) -> ToolCallInfo {
-    let name = call.function.name.as_str().to_string();
-    let args = &call.function.arguments;
-
-    let key = match name.as_str() {
-        "read_note" | "update_note" | "delete_note" | "edit_note" | "move_note" | "rename_note" => {
-            Some("slug")
-        }
-        "search_notes" | "search_content" | "semantic_search" | "web_search" => Some("query"),
-        "web_fetch" => Some("url"),
-        "open_daily_note" => Some("date"),
-        "create_note" | "use_skill" | "read_agent_doc" | "write_agent_doc" => Some("name"),
-        "create_folder" | "rename_folder" | "move_folder" | "delete_folder" => Some("path"),
-        _ => None,
-    };
-
-    let param = key.and_then(|k| args.get(k)?.as_str().map(String::from));
-
-    ToolCallInfo { name, param }
-}
-
 /// A type-erased stream item from the agent, independent of provider.
+#[derive(Clone, Debug, PartialEq)]
 pub enum AgentStreamItem {
+    /// A chunk of the reply text.
     Text(String),
-    ToolCall(ToolCallInfo),
-    /// A tool has finished executing (used to trigger cave refresh).
-    ToolResult,
+    /// The model began writing a tool call: its arguments stream now, and
+    /// it starts running later ([`Self::ToolStarted`]).
+    ToolCallOpened,
+    /// A tool call starts running. `id` is the call's id, which its
+    /// [`Self::ToolEnded`] carries too.
+    ToolStarted {
+        id: String,
+        call: ToolCallInfo,
+    },
+    /// A tool call ended, once per call: as soon as it is done, not when
+    /// its batch settles. `failed` when the tool failed, was refused or
+    /// never ran. A call that never started can still end.
+    ToolEnded {
+        id: String,
+        call: ToolCallInfo,
+        failed: bool,
+    },
     /// The run finished; the last item of a successful stream.
     Done(FinishedTurn),
     Other,
@@ -450,7 +529,7 @@ impl AgentStream {
 
     /// Consume the stream, collecting the full response text.
     /// Calls `on_chunk` for each text chunk received, and `on_tool` for
-    /// tool call / tool result items.
+    /// each tool call's start and end.
     ///
     /// Each wait for the next item is bounded by [`Self::ITEM_TIMEOUT`]; if
     /// the provider produces nothing in that window the stream is aborted
@@ -467,13 +546,13 @@ impl AgentStream {
                     full_response.push_str(&text);
                     on_chunk(&text);
                 }
-                Some(Ok(item @ AgentStreamItem::ToolCall(_)))
-                | Some(Ok(item @ AgentStreamItem::ToolResult)) => {
+                Some(Ok(item @ AgentStreamItem::ToolStarted { .. }))
+                | Some(Ok(item @ AgentStreamItem::ToolEnded { .. })) => {
                     on_tool(item);
                 }
                 Some(Ok(AgentStreamItem::Done(_))) | None => break,
                 Some(Err(e)) => return Err(e),
-                Some(Ok(AgentStreamItem::Other)) => {}
+                Some(Ok(AgentStreamItem::Other | AgentStreamItem::ToolCallOpened)) => {}
             }
         }
         Ok(full_response)
@@ -765,60 +844,146 @@ mod tests {
     }
 
     #[test]
-    fn map_item_keeps_text_committed_tool_calls_and_results() {
+    fn the_mapper_reports_text_and_each_calls_start_and_one_end() {
         use rig_agent::agent::MultiTurnStreamItem;
-        use rig_core::message::{ToolCall, ToolFunction, ToolName};
+        use rig_core::message::{ToolCall, ToolFunction, ToolName, ToolResultContent};
         use rig_core::streaming::{Item, Part, StreamEvent};
 
-        let text = map_item(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
+        let mut mapper = ItemMapper::default();
+        let text = mapper.map(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
             StreamEvent::Text {
                 part: Part::new(0),
                 text: "Hello".to_string(),
             },
         )));
-        assert!(matches!(text, AgentStreamItem::Text(t) if t == "Hello"));
+        assert_eq!(text, AgentStreamItem::Text("Hello".into()));
 
-        let reasoning = map_item(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
+        let reasoning = mapper.map(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
             StreamEvent::Reasoning {
                 part: Part::new(1),
                 text: "Hmm".to_string(),
             },
         )));
-        assert!(matches!(reasoning, AgentStreamItem::Other));
+        assert_eq!(reasoning, AgentStreamItem::Other);
 
-        let call = ToolCall::from_wire(
-            "call-1",
-            ToolFunction::new(
-                ToolName::new("read_note").unwrap(),
-                serde_json::json!({ "slug": "inbox" }),
-            ),
+        // The model opening a tool-call part is told apart from a text part.
+        let start = |kind| {
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Start {
+                part: Part::new(2),
+                kind,
+                name: None,
+            }))
+        };
+        assert_eq!(
+            mapper.map(start(rig_core::streaming::PartKind::ToolCall)),
+            AgentStreamItem::ToolCallOpened
         );
-        let started = map_item(MultiTurnStreamItem::ToolExecutionStarted {
-            tool_call: call.clone(),
-        });
-        assert!(matches!(started, AgentStreamItem::Other));
+        assert_eq!(
+            mapper.map(start(rig_core::streaming::PartKind::Text)),
+            AgentStreamItem::Other
+        );
 
-        let committed = map_item(MultiTurnStreamItem::ToolCall {
-            tool_call: call.clone(),
+        let call = |id: &str, name: &str, args| {
+            ToolCall::from_wire(id, ToolFunction::new(ToolName::new(name).unwrap(), args))
+        };
+        let read = call(
+            "call-1",
+            "read_note",
+            serde_json::json!({ "slug": "inbox" }),
+        );
+        let info = ToolCallInfo {
+            name: "read_note".into(),
+            param: Some("inbox".into()),
+        };
+
+        // The committed call comes first and reports nothing by itself.
+        let committed = mapper.map(MultiTurnStreamItem::ToolCall {
+            tool_call: read.clone(),
+        });
+        assert_eq!(committed, AgentStreamItem::Other);
+        let started = mapper.map(MultiTurnStreamItem::ToolExecutionStarted {
+            tool_call: read.clone(),
+        });
+        assert_eq!(
+            started,
+            AgentStreamItem::ToolStarted {
+                id: "call-1".into(),
+                call: info.clone(),
+            }
+        );
+
+        // The first live item ends the call; its other items and the
+        // committed result do not end it again.
+        let ended = AgentStreamItem::ToolEnded {
+            id: "call-1".into(),
+            call: info.clone(),
+            failed: false,
+        };
+        let result = read.result(vec![ToolResultContent::text("body")]);
+        for (index, expected) in [ended, AgentStreamItem::Other].into_iter().enumerate() {
+            let item = mapper.map(MultiTurnStreamItem::ToolResultItem {
+                tool_result: result.clone(),
+                index,
+                count: 2,
+            });
+            assert_eq!(item, expected);
+        }
+        let settled = mapper.map(MultiTurnStreamItem::ToolResult {
+            tool_result: result,
+        });
+        assert_eq!(settled, AgentStreamItem::Other);
+
+        // A failed call is told by the result's error flag, not its text.
+        let fetch = call(
+            "call-2",
+            "web_fetch",
+            serde_json::json!({ "url": "https://a.b" }),
+        );
+        mapper.map(MultiTurnStreamItem::ToolExecutionStarted {
+            tool_call: fetch.clone(),
+        });
+        let mut failure = fetch.result(vec![ToolResultContent::text("the tool failed")]);
+        failure.is_error = true;
+        let failed = mapper.map(MultiTurnStreamItem::ToolResultItem {
+            tool_result: failure,
+            index: 0,
+            count: 1,
         });
         assert!(matches!(
-            committed,
-            AgentStreamItem::ToolCall(ToolCallInfo { ref name, ref param })
-                if name == "read_note" && param.as_deref() == Some("inbox")
+            failed,
+            AgentStreamItem::ToolEnded { ref id, failed: true, .. } if id == "call-2"
         ));
 
-        let result = map_item(MultiTurnStreamItem::ToolResult {
-            tool_result: call.result(Vec::new()),
+        // A call with no live item (an empty array, or one never run) ends
+        // with its committed result.
+        let empty = call("call-3", "list_tags", serde_json::json!({}));
+        mapper.map(MultiTurnStreamItem::ToolCall {
+            tool_call: empty.clone(),
         });
-        assert!(matches!(result, AgentStreamItem::ToolResult));
+        let settled = mapper.map(MultiTurnStreamItem::ToolResult {
+            tool_result: empty.result(Vec::new()),
+        });
+        assert_eq!(
+            settled,
+            AgentStreamItem::ToolEnded {
+                id: "call-3".into(),
+                call: ToolCallInfo {
+                    name: "list_tags".into(),
+                    param: None,
+                },
+                failed: false,
+            }
+        );
 
         let mut response = rig_agent::agent::PromptResponse::new("Hi", Default::default());
         response.messages = vec![Message::user("Hello"), Message::assistant("Hi")];
-        let done = map_item(MultiTurnStreamItem::FinalResponse(response.clone()));
-        assert!(matches!(
+        let done = mapper.map(MultiTurnStreamItem::FinalResponse(response.clone()));
+        assert_eq!(
             done,
-            AgentStreamItem::Done(FinishedTurn { ref messages }) if *messages == response.messages
-        ));
+            AgentStreamItem::Done(FinishedTurn {
+                messages: response.messages
+            })
+        );
     }
 
     #[test]
@@ -851,7 +1016,14 @@ mod tests {
     async fn a_canned_stream_yields_its_items_then_ends() {
         let mut stream = AgentStream::from_items(vec![
             Ok(AgentStreamItem::Text("Hel".into())),
-            Ok(AgentStreamItem::ToolResult),
+            Ok(AgentStreamItem::ToolEnded {
+                id: "1".into(),
+                call: ToolCallInfo {
+                    name: "list_tags".into(),
+                    param: None,
+                },
+                failed: false,
+            }),
             Ok(AgentStreamItem::Text("lo".into())),
             Ok(AgentStreamItem::Done(FinishedTurn::default())),
         ]);
@@ -1019,6 +1191,193 @@ mod tests {
         });
         assert!(has_call, "{sent:?}");
         assert!(has_result, "{sent:?}");
+    }
+
+    /// One call `name(slug)` with the wire id `id`.
+    fn tool_call(id: &str, name: &str, slug: &str) -> rig_core::message::ToolCall {
+        use rig_core::message::{ToolCall, ToolFunction, ToolName};
+        ToolCall::from_wire(
+            id,
+            ToolFunction::new(
+                ToolName::new(name).unwrap(),
+                serde_json::json!({ "slug": slug }),
+            ),
+        )
+    }
+
+    /// The `(name, param)` of every `ToolEnded` that `items` map to.
+    fn ends(
+        mapper: &mut ItemMapper,
+        items: Vec<rig_agent::agent::MultiTurnStreamItem>,
+    ) -> Vec<(String, String)> {
+        items
+            .into_iter()
+            .filter_map(|item| match mapper.map(item) {
+                AgentStreamItem::ToolEnded { call, .. } => {
+                    Some((call.name, call.param.unwrap_or_default()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn pair(name: &str, slug: &str) -> (String, String) {
+        (name.to_string(), slug.to_string())
+    }
+
+    #[test]
+    fn an_id_reused_in_a_later_turn_still_ends_its_call() {
+        use rig_agent::agent::MultiTurnStreamItem as I;
+        use rig_core::message::ToolResultContent;
+
+        let mut mapper = ItemMapper::default();
+        for (name, slug) in [("read_note", "a"), ("edit_note", "b")] {
+            let call = tool_call("call_1", name, slug);
+            let result = call.result(vec![ToolResultContent::text("ok")]);
+            let turn = vec![
+                I::ToolCall {
+                    tool_call: call.clone(),
+                },
+                I::ToolExecutionStarted { tool_call: call },
+                I::ToolResultItem {
+                    tool_result: result.clone(),
+                    index: 0,
+                    count: 1,
+                },
+                I::ToolResult {
+                    tool_result: result,
+                },
+            ];
+            assert_eq!(ends(&mut mapper, turn), [pair(name, slug)]);
+        }
+    }
+
+    #[test]
+    fn calls_of_one_batch_sharing_an_id_each_end_once() {
+        use rig_agent::agent::MultiTurnStreamItem as I;
+        use rig_core::message::ToolResultContent;
+
+        let mut mapper = ItemMapper::default();
+        let first = tool_call("dup", "read_note", "a");
+        let second = tool_call("dup", "read_note", "b");
+        let third = tool_call("dup", "list_tags", "");
+        let items = |call: &rig_core::message::ToolCall, content: Vec<ToolResultContent>| {
+            call.result(content)
+        };
+        let first_result = items(&first, vec![ToolResultContent::text("A")]);
+        let second_result = items(&second, vec![ToolResultContent::text("B")]);
+        // An empty array: no live item, so its committed result ends it.
+        let third_result = items(&third, Vec::new());
+        let batch = vec![
+            I::ToolCall {
+                tool_call: first.clone(),
+            },
+            I::ToolCall {
+                tool_call: second.clone(),
+            },
+            I::ToolCall {
+                tool_call: third.clone(),
+            },
+            I::ToolExecutionStarted { tool_call: first },
+            I::ToolExecutionStarted { tool_call: second },
+            I::ToolExecutionStarted { tool_call: third },
+            I::ToolResultItem {
+                tool_result: first_result.clone(),
+                index: 0,
+                count: 2,
+            },
+            I::ToolResultItem {
+                tool_result: first_result.clone(),
+                index: 1,
+                count: 2,
+            },
+            I::ToolResultItem {
+                tool_result: second_result.clone(),
+                index: 0,
+                count: 1,
+            },
+            I::ToolResult {
+                tool_result: first_result,
+            },
+            I::ToolResult {
+                tool_result: second_result,
+            },
+            I::ToolResult {
+                tool_result: third_result,
+            },
+        ];
+        assert_eq!(
+            ends(&mut mapper, batch),
+            [
+                pair("read_note", "a"),
+                pair("read_note", "b"),
+                pair("list_tags", "")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_run_reports_each_tool_calls_start_and_end_and_whether_it_failed() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.md"), "The secret is 42.\n").unwrap();
+        let cave: SharedCave = std::sync::Arc::new(parking_lot::Mutex::new(Some(
+            crate::cave::Cave::open(dir.path().to_path_buf()).unwrap(),
+        )));
+        let model = MockCompletionModel::from_stream_turns([
+            vec![
+                MockStreamEvent::tool_call(
+                    "t1",
+                    "read_note",
+                    serde_json::json!({"slug": "target"}),
+                ),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+            vec![
+                MockStreamEvent::tool_call("t2", "read_note", serde_json::json!({"slug": "ghost"})),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+            vec![
+                MockStreamEvent::text("Only one exists."),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+        ]);
+        let config = AgentConfig::default();
+        let inner = configure_agent(
+            model.into(),
+            tools::build_toolset(cave, &config, None),
+            "You are a test.",
+            None,
+            0,
+        );
+        let agent = Agent::with_inner(inner, &config);
+
+        let mut stream = agent
+            .stream_with_history("Read target and ghost", Vec::new())
+            .await
+            .unwrap();
+        let mut tools = Vec::new();
+        while let Some(item) = stream.next_item().await {
+            match item.unwrap() {
+                AgentStreamItem::ToolStarted { id, call } => {
+                    tools.push(format!("start {id} {}", call.param.unwrap()))
+                }
+                AgentStreamItem::ToolEnded { id, call, failed } => {
+                    tools.push(format!("end {id} {} {failed}", call.param.unwrap()))
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            tools,
+            [
+                "start t1 target",
+                "end t1 target false",
+                "start t2 ghost",
+                "end t2 ghost true",
+            ]
+        );
     }
 
     #[test]

@@ -20,6 +20,37 @@ pub const USER_SURFACE: &str = "user";
 pub const TOOL_SURFACE: &str = "tool";
 /// The surface name of an error.
 pub const ERROR_SURFACE: &str = "error";
+/// How a tool call shown in the transcript ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolOutcome {
+    /// It ran and succeeded: the line is the call alone.
+    Done,
+    /// It failed, was refused or never ran: " — failed".
+    Failed,
+    /// It was still running when the reply was stopped or failed: "—
+    /// stopped", since a tool that writes may already have acted.
+    Stopped,
+}
+
+impl ToolOutcome {
+    /// The outcome of a call that ended, `failed` or not.
+    pub fn ended(failed: bool) -> Self {
+        if failed {
+            Self::Failed
+        } else {
+            Self::Done
+        }
+    }
+
+    /// What follows the call on its line.
+    fn suffix(self) -> &'static str {
+        match self {
+            Self::Done => "",
+            Self::Failed => " — failed",
+            Self::Stopped => " — stopped",
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Transcript {
@@ -73,15 +104,18 @@ impl Transcript {
         self.append(text)
     }
 
-    /// Append a tool call, `name(param)`. Ends the reply text before it.
-    pub fn push_tool_call(&mut self, info: &ToolCallInfo) -> String {
+    /// Append a tool call, `name(param)`, followed by what its `outcome`
+    /// adds (" — failed", " — stopped"). Ends the reply text before it.
+    pub fn push_tool_call(&mut self, info: &ToolCallInfo, outcome: ToolOutcome) -> String {
         let call = format!(
             "{}({})",
             info.name,
             info.param.as_deref().unwrap_or_default()
         );
+        let mut line = inline_code(&call);
+        line.push_str(outcome.suffix());
         let mut text = self.finish_reply();
-        text.push_str(&self.push_block(TOOL_SURFACE, &inline_code(&call)));
+        text.push_str(&self.push_block(TOOL_SURFACE, &line));
         text
     }
 
@@ -164,10 +198,13 @@ mod tests {
         let mut transcript = Transcript::default();
         let mut pushed = transcript.push_user("Hi [[a]]\n\nsecond");
         pushed.push_str(&transcript.push_reply("Reading "));
-        pushed.push_str(&transcript.push_tool_call(&ToolCallInfo {
+        let read = |slug: &str| ToolCallInfo {
             name: "read_note".into(),
-            param: Some("a".into()),
-        }));
+            param: Some(slug.into()),
+        };
+        pushed.push_str(&transcript.push_tool_call(&read("a"), ToolOutcome::Done));
+        pushed.push_str(&transcript.push_tool_call(&read("ghost"), ToolOutcome::Failed));
+        pushed.push_str(&transcript.push_tool_call(&read("slow"), ToolOutcome::Stopped));
         pushed.push_str(&transcript.push_reply("Done, see [["));
         pushed.push_str(&transcript.push_reply("b]]"));
         pushed.push_str(&transcript.finish_reply());
@@ -176,6 +213,8 @@ mod tests {
         let expected = concat!(
             "> [!user]\n> Hi [a](<wiki:a>)\n>\n> second\n\n",
             "Reading \n\n> [!tool]\n> `read_note(a)`\n\n",
+            "> [!tool]\n> `read_note(ghost)` — failed\n\n",
+            "> [!tool]\n> `read_note(slow)` — stopped\n\n",
             "Done, see [b](<wiki:b>)\n\n> [!error]\n> Boom \\*bold\\*\n\n",
         );
         assert_eq!(transcript.source(), expected);
