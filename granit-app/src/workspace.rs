@@ -96,6 +96,10 @@ pub const SIDEBAR_MIN_WIDTH: f32 = 240.;
 pub const SIDEBAR_MAX_WIDTH: f32 = 600.;
 /// The width of the icon rail left of the sidebar.
 pub const RAIL_WIDTH: f32 = 48.;
+/// The least width the main area keeps beside the side panels. A window
+/// too narrow for it and the chat collapses the chat, without touching
+/// its setting (`Workspace::chat_shown`).
+pub const MIN_MAIN_WIDTH: f32 = 360.;
 /// The height of the sidebar's header (and of the other panels' headers).
 const HEADER_HEIGHT: gpui::Pixels = px(44.);
 /// The height of the sidebar's footer (the note count).
@@ -181,8 +185,14 @@ pub struct Workspace {
     review_count: usize,
     note_view: Entity<NoteView>,
     chat: Entity<ChatPanel>,
-    /// Whether the chat panel is shown.
+    /// Whether the chat panel is wanted (the cave's `agent_panel.visible`);
+    /// [`Self::chat_shown`] says whether it is drawn.
     chat_visible: bool,
+    /// What the last draw decided about the chat, so a change (the window
+    /// resized) reaches the note view's chat button.
+    chat_drawn: bool,
+    /// The window's width at the last draw; `None` before the first.
+    viewport_width: Option<f32>,
     /// The settings view, while it replaces the note in the main area, and
     /// its close subscription.
     settings: Option<(Entity<SettingsView>, Subscription)>,
@@ -261,11 +271,7 @@ impl Workspace {
                         this.open_note_at(slug.clone(), reveal, cx)
                     }
                     ChatEvent::AttachActiveNote => this.attach_active_note(window, cx),
-                    ChatEvent::ShowPanel => {
-                        if !this.chat_visible {
-                            this.toggle_chat(cx);
-                        }
-                    }
+                    ChatEvent::ShowPanel => this.show_chat(cx),
                 },
             ),
             cx.subscribe_in(
@@ -365,6 +371,8 @@ impl Workspace {
             note_view,
             chat,
             chat_visible: false,
+            chat_drawn: false,
+            viewport_width: None,
             settings: None,
             disaster: None,
             active: None,
@@ -517,28 +525,92 @@ impl Workspace {
         &self.chat
     }
 
-    /// Whether the chat panel is shown.
+    /// Whether the chat panel is wanted (its setting), drawn or not.
     #[cfg(test)]
     pub fn chat_visible(&self) -> bool {
         self.chat_visible
     }
 
-    /// Show or hide the chat panel, remembering it in the cave's config.
+    /// Whether the chat panel is drawn: wanted, a cave open, and room for
+    /// it beside a main area of [`MIN_MAIN_WIDTH`] in the window as last
+    /// drawn. While either panel's edge is dragged it stays, so a drag never
+    /// makes it vanish under the pointer.
+    pub fn chat_shown(&self, cx: &App) -> bool {
+        self.chat_visible && matches!(self.status, CaveStatus::Open(_)) && self.chat_fits(cx)
+    }
+
+    /// Whether the chat has room beside the rail, the sidebar (when shown)
+    /// and a main area of [`MIN_MAIN_WIDTH`].
+    fn chat_fits(&self, cx: &App) -> bool {
+        let Some(viewport) = self.viewport_width else {
+            return true;
+        };
+        let chat = self.chat.read(cx);
+        if chat.is_resizing() || self.sidebar_resize.is_dragging() {
+            return true;
+        }
+        let sidebar = if self.sidebar_shown() {
+            self.sidebar_width(cx)
+        } else {
+            0.
+        };
+        viewport - RAIL_WIDTH - sidebar - chat.width(cx) >= MIN_MAIN_WIDTH
+    }
+
+    /// Show or hide the chat panel, remembering it in the cave's config. A
+    /// chat that is wanted but collapsed for lack of room is shown, as
+    /// [`Self::show_chat`] does.
     pub fn toggle_chat(&mut self, cx: &mut Context<Self>) {
+        if self.chat_visible && !self.chat_shown(cx) {
+            return self.show_chat(cx);
+        }
         self.set_chat_visible(!self.chat_visible, cx);
         if let Err(err) = agent_ops::set_chat_visible(self.chat_visible, cx) {
             warn!("Could not remember the chat panel: {err}");
         }
     }
 
-    fn set_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.chat_visible = visible;
-        self.note_view
-            .update(cx, |view, cx| view.set_chat_shown(visible, cx));
-        if visible {
-            self.chat.update(cx, |chat, cx| chat.shown(cx));
+    /// Show the chat panel (a delete waiting for an answer, or the toggle).
+    /// When the window has no room for it, the sidebar is hidden to make
+    /// some, as if the user had hidden it.
+    pub fn show_chat(&mut self, cx: &mut Context<Self>) {
+        if !self.chat_visible {
+            self.set_chat_visible(true, cx);
+            if let Err(err) = agent_ops::set_chat_visible(true, cx) {
+                warn!("Could not remember the chat panel: {err}");
+            }
+        }
+        if !self.chat_fits(cx) && self.sidebar_shown() {
+            // The focus leaves a hidden sidebar at the next draw
+            // (`render`), which has the window this needs.
+            self.sidebar_visible = false;
+            self.sync_panel_visibility(cx);
+            if let Err(err) = config_ops::update_config(cx, |config| config.sidebar.visible = false)
+            {
+                warn!("Could not remember the sidebar: {err}");
+            }
         }
         cx.notify();
+    }
+
+    fn set_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        self.chat_visible = visible;
+        cx.notify();
+    }
+
+    /// The chat's drawn state changed (shown, hidden, or collapsed or
+    /// restored by the window's width): tell the note view's chat button,
+    /// and let a newly shown chat list its models. Deferred, since it runs
+    /// from `render`.
+    fn chat_drawn_changed(&mut self, shown: bool, cx: &mut Context<Self>) {
+        self.chat_drawn = shown;
+        let (note_view, chat) = (self.note_view.clone(), self.chat.clone());
+        cx.defer(move |cx| {
+            note_view.update(cx, |view, cx| view.set_chat_shown(shown, cx));
+            if shown {
+                chat.update(cx, |chat, cx| chat.shown(cx));
+            }
+        });
     }
 
     /// Attach the open note to the chat's messages: its text as the editor
@@ -1250,9 +1322,7 @@ impl Workspace {
             CaveStatus::Open(_) => self.open_error.clone(),
             CaveStatus::Closed | CaveStatus::Opening(_) => None,
         };
-        let width = self
-            .sidebar_resize
-            .width(f32::from(Host::core(cx).lock_config().sidebar.width));
+        let width = self.sidebar_width(cx);
         // The resize handle on the right edge draws the border line.
         let panel = div()
             .id("sidebar")
@@ -1426,7 +1496,7 @@ impl Workspace {
                         "toggle-chat",
                         Icon::new(AppIcon::PanelRight),
                         "Toggle agent chat",
-                        self.chat_visible,
+                        self.chat_drawn,
                         cx,
                     )
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_chat(cx))),
@@ -1471,6 +1541,13 @@ impl Workspace {
             SidebarTab::Templates => self.templates.clone().into_any_element(),
             SidebarTab::Agent => self.agent_files.clone().into_any_element(),
         }
+    }
+
+    /// The width the sidebar is drawn at: the saved one, or where its edge
+    /// is being dragged.
+    fn sidebar_width(&self, cx: &App) -> f32 {
+        self.sidebar_resize
+            .width(f32::from(Host::core(cx).lock_config().sidebar.width))
     }
 
     fn render_main(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -1577,7 +1654,17 @@ impl Workspace {
 }
 
 impl Render for Workspace {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_width = Some(f32::from(window.viewport_size().width));
+        let chat_shown = self.chat_shown(cx);
+        if chat_shown != self.chat_drawn {
+            self.chat_drawn_changed(chat_shown, cx);
+        }
+        // A sidebar hidden without the window (`show_chat`) gives the focus
+        // inside it back here.
+        if !self.sidebar_shown() && self.sidebar_focus.contains_focused(window, cx) {
+            window.focus(&self.focus_handle, cx);
+        }
         let theme = cx.theme();
         div()
             .size_full()
@@ -1607,10 +1694,7 @@ impl Render for Workspace {
                 this.child(self.render_sidebar(cx).into_any_element())
             })
             .child(self.render_main(cx))
-            .when(
-                self.chat_visible && matches!(self.status, CaveStatus::Open(_)),
-                |this| this.child(self.chat.clone()),
-            )
+            .when(chat_shown, |this| this.child(self.chat.clone()))
     }
 }
 

@@ -1,6 +1,7 @@
 //! Headless window tests of the sidebar: hiding and showing it, resizing it
-//! by its edge, and its note count; and of the empty states: no cave, no
-//! note, and panels with nothing to list.
+//! by its edge, and its note count; of the chat collapsing in a narrow
+//! window; and of the empty states: no cave, no note, and panels with
+//! nothing to list.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -249,6 +250,82 @@ fn a_rail_click_shows_a_hidden_sidebar_on_that_panel_and_saves_it(cx: &mut TestA
         .is_none());
     click_rail(&app, "rail-toggle-chat", cx);
     assert_eq!(chat(cx), before);
+}
+
+fn resize(app: &App, width: f32, cx: &mut TestAppContext) {
+    VisualTestContext::from_window(app.window, cx).simulate_resize(gpui::size(px(width), px(800.)));
+    cx.run_until_parked();
+    app.draw(cx);
+    cx.run_until_parked();
+}
+
+/// Whether the chat is drawn, and whether the note's chat button says so.
+fn chat_drawn(app: &App, cx: &mut TestAppContext) -> (bool, bool) {
+    cx.read_entity(&app.workspace, |workspace, cx| {
+        (
+            workspace.chat_shown(cx),
+            workspace.note_view().read(cx).chat_shown(),
+        )
+    })
+}
+
+#[gpui::test]
+fn a_narrow_window_collapses_the_chat_without_hiding_it(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    // The defaults: a 320 px sidebar and a 320 px chat.
+    resize(&app, 1200., cx);
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    app.draw(cx);
+    cx.run_until_parked();
+    assert_eq!(chat_drawn(&app, cx), (true, true));
+
+    // 900 px leaves the note 900 - 48 - 320 - 320 = 212 px: too little.
+    resize(&app, 900., cx);
+    assert_eq!(chat_drawn(&app, cx), (false, false), "collapsed");
+    assert!(shown(&app, cx), "the sidebar stays");
+    assert!(
+        saved_config(&dir).agent_panel.visible,
+        "the setting is kept"
+    );
+
+    resize(&app, 1200., cx);
+    assert_eq!(chat_drawn(&app, cx), (true, true), "back with room");
+}
+
+#[gpui::test]
+fn asking_for_a_collapsed_chat_hides_the_sidebar_to_make_room(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    resize(&app, 900., cx);
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    app.draw(cx);
+    cx.run_until_parked();
+    assert_eq!(
+        chat_drawn(&app, cx),
+        (false, false),
+        "no room beside the sidebar"
+    );
+    assert!(saved_config(&dir).agent_panel.visible);
+
+    // The toggle again shows it rather than hiding the wanted chat: the
+    // sidebar makes room (900 - 48 - 320 = 532 px for the note).
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    app.draw(cx);
+    cx.run_until_parked();
+    assert_eq!(chat_drawn(&app, cx), (true, true));
+    assert!(!shown(&app, cx));
+    assert!(
+        !saved_config(&dir).sidebar.visible,
+        "remembered like a hide"
+    );
+
+    // Shown, the toggle hides it as before.
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    app.draw(cx);
+    cx.run_until_parked();
+    assert_eq!(chat_drawn(&app, cx), (false, false));
+    assert!(!saved_config(&dir).agent_panel.visible);
 }
 
 #[gpui::test]

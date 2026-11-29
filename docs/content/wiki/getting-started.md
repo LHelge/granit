@@ -65,6 +65,8 @@ Selecting a note opens it in a live-preview editor: you write Markdown, and it i
 
 The [[ai-agent]] panel (`Cmd/Ctrl+Shift+A`) hosts a streaming chat assistant that can read and modify notes in your cave through a set of tools. You choose the provider and model, and in Ask mode the agent can draw on retrieval over your cave. See [[agent-tools-and-rag]] for what the agent can do and how retrieval works.
 
+When the window is too narrow for the note beside the sidebar and the chat, the chat folds away until there is room again. Opening it then hides the sidebar to make room.
+
 ## Settings and shortcuts
 
 The settings button at the bottom of the icon rail (or `Cmd/Ctrl+,`) shows the settings in the main area, in place of the note: Appearance, Notes, Agent, Providers, and Backup. There is no Save button; a change is saved as you make it. See [[configuration]] for what each setting means.

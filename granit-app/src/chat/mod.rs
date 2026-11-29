@@ -622,6 +622,18 @@ impl ChatPanel {
         self.last_prompt.as_deref()
     }
 
+    /// The width the panel is drawn at: the saved one, or where its edge
+    /// is being dragged.
+    pub fn width(&self, cx: &gpui::App) -> f32 {
+        self.resize
+            .width(f32::from(Host::core(cx).lock_config().agent_panel.width))
+    }
+
+    /// Whether its edge is being dragged.
+    pub fn is_resizing(&self) -> bool {
+        self.resize.is_dragging()
+    }
+
     /// The panel's resizing, for tests.
     #[cfg(test)]
     pub fn resize(&self) -> &PanelResize {

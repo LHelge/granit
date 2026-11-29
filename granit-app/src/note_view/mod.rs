@@ -1207,6 +1207,12 @@ impl NoteView {
         }
     }
 
+    /// Whether the top bar's chat button shows the chat as shown.
+    #[cfg(test)]
+    pub fn chat_shown(&self) -> bool {
+        self.chat_shown
+    }
+
     /// What the top bar's breadcrumb shows, for tests.
     #[cfg(test)]
     pub(super) fn breadcrumb(&self) -> Option<(Option<&'static str>, Vec<String>)> {
@@ -1361,6 +1367,9 @@ impl Render for NoteView {
             .flex_1()
             .min_w_0()
             .h_full()
+            // In a window too narrow even for the main area's least width
+            // the content is clipped, never drawn over the side panels.
+            .overflow_hidden()
             .flex()
             .flex_col();
         let (session, folder) = match &self.note {

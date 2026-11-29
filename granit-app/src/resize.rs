@@ -62,7 +62,6 @@ impl PanelResize {
     }
 
     /// Whether the edge is being dragged.
-    #[cfg(test)]
     pub fn is_dragging(&self) -> bool {
         self.dragged.is_some()
     }
