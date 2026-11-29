@@ -11,7 +11,8 @@
 //! [`PanelEvent::OpenTemplate`], or a skill or task with
 //! [`PanelEvent::OpenAgentDoc`]; the todos panel asks it to toggle a todo with
 //! [`PanelEvent::ToggleTodo`], so the open note's pending edits are written
-//! first. The queries are the core's; the list panels run them on the
+//! first, and the agent files panel to run a task in the chat with
+//! [`PanelEvent::RunTask`]. The queries are the core's; the list panels run them on the
 //! background executor, and only while shown: a cave change marks a hidden
 //! panel stale and it reruns its query once shown again.
 
@@ -59,6 +60,8 @@ pub enum PanelEvent {
     OpenTemplate(String),
     /// Open the agent skill or task `name` in the editor.
     OpenAgentDoc { kind: AgentDocKind, name: String },
+    /// Run the task `name` in the chat, as `/name` sent with no input.
+    RunTask { name: String },
 }
 
 /// The sidebar's panels, in the icon rail's order.

@@ -958,6 +958,157 @@ fn tasks_are_created_renamed_and_deleted_and_the_chat_follows(cx: &mut TestAppCo
     app.draw(cx);
 }
 
+/// The agent cave open with the agent files shown and no provider, so a
+/// message reaches no model; `summarize`'s body gets a fixed text.
+fn run_task_app(cx: &mut TestAppContext) -> (tempfile::TempDir, App) {
+    let dir = agent_cave();
+    std::fs::write(
+        dir.path().join(".granit/agent/tasks/summarize.md"),
+        "---\ndescription: Sum up\n---\n\nSummarize the open note.\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    cx.update(|cx| Host::core(cx).lock_config().agent.providers.clear());
+    show(&app, SidebarTab::Agent, cx);
+    app.draw(cx);
+    (dir, app)
+}
+
+/// Hover the row of the task `summarize` (its actions show only on hover),
+/// then click its run button.
+fn click_run(app: &App, cx: &mut TestAppContext) {
+    app.draw(cx);
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    let row = window
+        .debug_bounds("agent-task-summarize")
+        .expect("the task's row is drawn");
+    assert!(
+        window.debug_bounds("agent-task-run-summarize").is_none(),
+        "the run button hides until the row is hovered"
+    );
+    window.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    window.run_until_parked();
+    app.draw(&mut window);
+    let button = window
+        .debug_bounds("agent-task-run-summarize")
+        .expect("the hovered row shows its run button");
+    window.simulate_click(button.center(), gpui::Modifiers::default());
+    window.run_until_parked();
+}
+
+fn chat(app: &App, cx: &mut TestAppContext) -> Entity<crate::chat::ChatPanel> {
+    cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone())
+}
+
+#[gpui::test]
+fn the_run_button_sends_the_task_in_the_chat(cx: &mut TestAppContext) {
+    let (_dir, app) = run_task_app(cx);
+    let chat = chat(&app, cx);
+    assert!(!cx.read_entity(&app.workspace, |workspace, _| workspace.chat_visible()));
+    // A draft in the composer stays as typed.
+    update(&app, &chat, cx, |chat, window, cx| {
+        chat.set_input("my draft", window, cx)
+    });
+
+    click_run(&app, cx);
+
+    assert!(
+        cx.read_entity(&app.workspace, |workspace, _| workspace.chat_visible()),
+        "the chat is shown"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string))
+            .as_deref()
+            .map(str::trim),
+        Some("Summarize the open note.")
+    );
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(source.starts_with("> [!user]\n> /summarize\n"), "{source}");
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.input_text(cx)),
+        "my draft"
+    );
+    assert_eq!(open_agent_doc(&app, cx), None, "the task is not opened");
+}
+
+#[gpui::test]
+fn the_run_button_sends_nothing_while_a_reply_runs(cx: &mut TestAppContext) {
+    let (_dir, app) = run_task_app(cx);
+    let chat = chat(&app, cx);
+    update(&app, &chat, cx, |chat, window, cx| {
+        chat.set_input("my draft", window, cx);
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx);
+    });
+
+    click_run(&app, cx);
+
+    assert!(
+        cx.read_entity(&chat, |chat, _| chat.is_streaming()),
+        "the reply goes on"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string)),
+        None
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        ""
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.input_text(cx)),
+        "my draft"
+    );
+}
+
+#[gpui::test]
+fn a_run_task_writes_the_open_notes_edits_first(cx: &mut TestAppContext) {
+    let (dir, app) = run_task_app(cx);
+    let chat = chat(&app, cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_note(Some("a".into()), cx)
+    });
+    let editor = cx.read_entity(&app.workspace, |workspace, cx| {
+        workspace.note_view().read(cx).editor().cloned().unwrap()
+    });
+    cx.update_window(app.window, |_, window, cx| {
+        editor.update(cx, |editor, cx| {
+            let end = editor.text().len();
+            editor.set_cursor(end, cx);
+            editor.replace_text_in_range(None, "typed\n", window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!read(dir.path(), "a.md").ends_with("typed\n"));
+
+    app.update_workspace(cx, |workspace, cx| workspace.run_task("summarize", cx));
+
+    assert!(read(dir.path(), "a.md").ends_with("typed\n"));
+    assert!(cx
+        .read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string))
+        .is_some());
+}
+
+#[gpui::test]
+fn running_a_deleted_task_shows_the_task_error(cx: &mut TestAppContext) {
+    let (dir, app) = run_task_app(cx);
+    let chat = chat(&app, cx);
+    // Deleted behind the panel's back, after its row was drawn.
+    std::fs::remove_file(dir.path().join(".granit/agent/tasks/summarize.md")).unwrap();
+    let panel = agent_files(&app, cx);
+    update(&app, &panel, cx, |panel, _, cx| {
+        panel.run_task("summarize".into(), cx)
+    });
+
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string)),
+        None
+    );
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(source.contains("> [!error]\n> Task error"), "{source}");
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+}
+
 /// Whether the element with the debug selector `selector` is drawn.
 fn drawn(app: &App, selector: &'static str, cx: &mut TestAppContext) -> bool {
     app.draw(cx);

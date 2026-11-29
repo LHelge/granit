@@ -4,7 +4,10 @@
 //! A click opens a skill or task in the editor (the workspace's
 //! [`crate::workspace::Workspace::open_agent_doc`]), where the header edits
 //! its description; each section's header button creates one and opens it,
-//! and each row has rename (inline) and delete buttons. Below the lists,
+//! and each row has rename (inline) and delete buttons; a task's row also
+//! has a run button, which runs it in the chat with no input
+//! ([`PanelEvent::RunTask`], answered by the workspace's
+//! [`crate::workspace::Workspace::run_task`]). Below the lists,
 //! "Agent files help" folds out what skills and tasks are and the Tera
 //! variables a task can use. (The system prompt is edited in the settings'
 //! Agent page.)
@@ -250,6 +253,12 @@ impl AgentFilesPanel {
         cx.emit(PanelEvent::OpenAgentDoc { kind, name });
     }
 
+    /// Ask the workspace to run the task `name` in the chat; the task is
+    /// not opened.
+    pub fn run_task(&mut self, name: String, cx: &mut Context<Self>) {
+        cx.emit(PanelEvent::RunTask { name });
+    }
+
     /// Create a skill or task, open it and start renaming it.
     pub fn new_doc(&mut self, kind: AgentDocKind, window: &mut Window, cx: &mut Context<Self>) {
         let result = cave_ops::create_agent_doc(kind, cx);
@@ -363,7 +372,9 @@ impl AgentFilesPanel {
             });
         // A row with a description is two lines, so it grows from the
         // row height instead of being fixed to it.
+        let row_selector = format!("agent-{}-{name}", section.row_id);
         let row = ui::list_row((section.row_id, ix), active, cx)
+            .debug_selector(move || row_selector)
             .group(section.group)
             .h_auto()
             .min_h(ui::row_height())
@@ -389,6 +400,19 @@ impl AgentFilesPanel {
         let open_name = name.clone();
         let rename_name = name.clone();
         let delete_name = name.clone();
+        // A task runs in the chat from its row; a skill is not run.
+        let run = (kind == AgentDocKind::Task).then(|| {
+            let run_name = name.clone();
+            let selector = format!("agent-task-run-{name}");
+            div().debug_selector(move || selector).child(
+                ui::icon_button(("run-task", ix), AppIcon::Play, "Run task")
+                    .size(ui::row_action_size())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.run_task(run_name.clone(), cx)
+                    })),
+            )
+        });
         row.cursor_pointer()
             .on_click(cx.listener(move |this, _, _, cx| this.open(kind, open_name.clone(), cx)))
             .child(
@@ -399,9 +423,10 @@ impl AgentFilesPanel {
                     .children(description),
             )
             .child(
-                // Rename and delete show on the hovered row and stay on
-                // the open document's.
+                // Run (tasks), rename and delete show on the hovered row
+                // and stay on the open document's.
                 ui::row_actions(section.group, active)
+                    .children(run)
                     .child(
                         ui::icon_button(
                             (section.rename_id, ix),
