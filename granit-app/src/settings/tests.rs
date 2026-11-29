@@ -818,6 +818,90 @@ fn the_rag_context_limits_are_typed_fields_that_reset_the_agent(cx: &mut TestApp
     );
 }
 
+/// The brain folder picker offers "None" and the cave's folders, checks the
+/// configured one in any spelling, and keeps one that does not exist.
+#[test]
+fn the_brain_folder_choices_are_none_and_the_folders() {
+    let folders = || vec!["Brain".to_string(), "Brain/old".to_string()];
+    let choices = |stored: Option<&str>| {
+        let mut config = granit_types::AppConfig::default();
+        config.agent.brain_folder = stored.map(str::to_string);
+        let choices = super::agent::brain_folder_choices(folders(), &config);
+        let values: Vec<String> = choices
+            .options
+            .iter()
+            .map(|(value, _)| value.to_string())
+            .collect();
+        (values, choices.selected.to_string())
+    };
+    assert_eq!(
+        choices(None),
+        (
+            vec!["".into(), "Brain".into(), "Brain/old".into()],
+            "".into()
+        )
+    );
+    assert_eq!(choices(Some(" ")).1, "", "a blank setting is none");
+    assert_eq!(
+        choices(Some("./brain/")),
+        (
+            vec!["".into(), "Brain".into(), "Brain/old".into()],
+            "Brain".into()
+        ),
+        "the listed folder is checked"
+    );
+    assert_eq!(
+        choices(Some("Gone/")),
+        (
+            vec!["".into(), "Gone".into(), "Brain".into(), "Brain/old".into()],
+            "Gone".into()
+        ),
+        "a missing folder stays selectable"
+    );
+}
+
+#[gpui::test]
+fn the_brain_folder_picker_writes_the_config(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    // Tall enough that the picker is not under the page's fold, where a
+    // click does not reach it.
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(2400.)));
+    open_settings(&app, 2, cx);
+    let brain = |cx: &mut TestAppContext| {
+        cx.update(|cx| Host::core(cx).lock_config().agent.brain_folder.clone())
+    };
+    assert_eq!(brain(cx), None);
+    assert!(!saved_config(&dir).contains("brain_folder"));
+    let generation = agent_generation(cx);
+
+    // The menu lists none and the fixture's folders; a pick saves at once.
+    click(&app, "brain-folder", cx);
+    for selector in ["brain-folder-none", "brain-folder-sub"] {
+        let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+        assert!(window.debug_bounds(selector).is_some(), "{selector}");
+    }
+    click(&app, "brain-folder-empty", cx);
+    assert_eq!(brain(cx).as_deref(), Some("empty"));
+    assert!(saved_config(&dir).contains("brain_folder: empty"));
+    assert_eq!(agent_generation(cx), generation + 1, "the agent is reset");
+
+    // A typed spelling of a listed folder is kept when that folder is picked.
+    update(cx, |config| {
+        config.agent.brain_folder = Some("./Sub/".into())
+    });
+    click(&app, "brain-folder", cx);
+    click(&app, "brain-folder-sub", cx);
+    assert_eq!(brain(cx).as_deref(), Some("./Sub/"));
+
+    // None unsets it.
+    click(&app, "brain-folder", cx);
+    click(&app, "brain-folder-none", cx);
+    assert_eq!(brain(cx), None);
+    assert!(!saved_config(&dir).contains("brain_folder"));
+}
+
 #[gpui::test]
 fn the_reasoning_segments_save_at_once_and_reset_the_agent(cx: &mut TestAppContext) {
     let dir = fixture_cave();

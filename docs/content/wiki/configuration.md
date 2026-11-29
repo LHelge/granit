@@ -100,6 +100,7 @@ agent:
   max_turns: 10
   reasoning: auto
   review_edits: true
+  brain_folder: Brain
   disabled_tools:
     - delete_note
   tool_config:
@@ -310,6 +311,14 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
   `false` makes them write immediately. It is the **Review edits** switch on the **Agent** page
   of the settings, which cannot be turned off while changes wait for review. See
   [[ai-agent#reviewing-edits]] and [[agent-tools-and-rag#reviewed-edits]].
+- `brain_folder` (string, optional, not written while unset) — a folder (relative to the cave
+  root, e.g. `Brain` or `work/brain`) that belongs to the agent: while `review_edits` is on, its
+  changes to the text of notes in it, at any depth, are written at once. Spaces around each part,
+  extra `/` and `.` parts are ignored (`./Brain/` is `Brain`), and the folder is matched by name
+  ignoring case; a blank value, `/` or `.` means none. It is the **Brain folder** picker on the
+  **Agent** page of the settings, under **Review edits**, which lists **None** and the cave's
+  existing folders and saves at once; a value written by hand is kept until another folder is
+  picked. Changing it starts a new conversation. See [[ai-agent#brain-folder]].
 
 ## RAG
 

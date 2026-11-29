@@ -24,6 +24,10 @@ pub struct PromptContext {
     /// Whether the agent's note body edits are staged for the user's review
     /// (`agent.review_edits`, Agent mode) instead of written at once.
     pub review_edits: bool,
+    /// The agent's own folder, whose notes' edits are written at once
+    /// (`agent.brain_folder`, normalized; Agent mode only, since Ask mode
+    /// edits nothing).
+    pub brain_folder: Option<String>,
 }
 
 impl PromptContext {
@@ -44,13 +48,16 @@ impl PromptContext {
             rag: config.mode == AgentMode::Ask && has_vector_index,
             presentations,
             review_edits: config.mode == AgentMode::Agent && config.review_edits,
+            brain_folder: config
+                .brain_folder()
+                .filter(|_| config.mode == AgentMode::Agent),
         }
     }
 }
 
 /// Render the system prompt template `base` with the standard context
 /// variables: `mode`, `tools`, `icons`, `skills`, `rag`, `presentations`,
-/// `review_edits`, and
+/// `review_edits`, `brain_folder` (`null` while unset), and
 /// the date variables `today`, `year`, `month`, `day`, `weekday`,
 /// `weekday_short`.
 ///
@@ -77,6 +84,7 @@ pub fn assemble_system_prompt(base: &str, ctx: &PromptContext) -> String {
     context.insert("rag", &ctx.rag);
     context.insert("presentations", &ctx.presentations);
     context.insert("review_edits", &ctx.review_edits);
+    context.insert("brain_folder", &ctx.brain_folder);
 
     match tera::Tera::one_off(base, &context, false) {
         Ok(rendered) => rendered,
@@ -100,7 +108,58 @@ mod tests {
             rag: false,
             presentations: Vec::new(),
             review_edits: false,
+            brain_folder: None,
         }
+    }
+
+    #[test]
+    fn default_template_tells_of_the_brain_folder_only_when_set() {
+        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        assert!(!prompt.contains("knowledge base"), "got: {prompt}");
+
+        let mut context = ctx(AgentMode::Agent);
+        context.brain_folder = Some("Brain".to_string());
+        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        assert!(
+            prompt.contains("The folder \"Brain\" is your own knowledge base"),
+            "got: {prompt}"
+        );
+        assert!(prompt.contains("are written at once."), "got: {prompt}");
+        assert!(!prompt.contains("still proposed"), "got: {prompt}");
+        assert!(prompt.contains("link to it"), "got: {prompt}");
+        assert!(!prompt.contains("{%"), "got: {prompt}");
+
+        // With the review on, it says that edits elsewhere are still proposed.
+        context.review_edits = true;
+        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        assert!(
+            prompt.contains("anywhere else are still proposed"),
+            "got: {prompt}"
+        );
+        // Its own paragraph.
+        assert!(prompt.contains("\n\nThe folder \"Brain\""), "got: {prompt}");
+        assert!(prompt.contains("under another name.\n\n"), "got: {prompt}");
+
+        // Set from the config in Agent mode only, normalized.
+        let config = AgentConfig {
+            brain_folder: Some(" /Brain/ ".to_string()),
+            ..AgentConfig::default()
+        };
+        let from = |config: &AgentConfig| {
+            PromptContext::from_config(config, false, Vec::new(), Vec::new()).brain_folder
+        };
+        assert_eq!(from(&config).as_deref(), Some("Brain"));
+        let ask = AgentConfig {
+            mode: AgentMode::Ask,
+            ..config
+        };
+        assert_eq!(from(&ask), None);
+        let prompt = assemble_system_prompt(
+            DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+            &PromptContext::from_config(&ask, false, Vec::new(), Vec::new()),
+        );
+        assert!(!prompt.contains("knowledge base"), "got: {prompt}");
+        assert_eq!(from(&AgentConfig::default()), None);
     }
 
     #[test]

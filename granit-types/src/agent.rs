@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 /// `mode` ("agent"/"ask"), `tools` (names of the actually registered tools),
 /// `icons` (note icon IDs), `skills` (list of `{name, description}`), `rag`
 /// (whether automatic note-context injection is active), `presentations`,
-/// `review_edits` (whether note body edits are staged for review), and the date
+/// `review_edits` (whether note body edits are staged for review),
+/// `brain_folder` (the agent's own folder, Agent mode only; unset otherwise), and the date
 /// variables `today`, `year`, `month`, `day`, `weekday`, `weekday_short`.
 pub const DEFAULT_SYSTEM_PROMPT_TEMPLATE: &str = r#"You are a helpful assistant integrated into Granit, a personal note-taking app.
 The notes are stored in markdown format in a 'cave' on the user's local filesystem and are identified by a unique slug (filename without .md extension).
@@ -23,6 +24,10 @@ Deleting a note or a folder needs the user's approval: the user is asked before 
 
 {% if review_edits %}
 Your edits to the text of a note are proposed, not written: the user reviews each change and the note on disk changes only when the user keeps them.
+{% endif %}
+
+{% if brain_folder %}
+The folder "{{ brain_folder }}" is your own knowledge base: pages you synthesize from the user's notes, such as people, projects, topics and decisions. Your edits to notes in that folder, and in the folders below it, are written at once{% if review_edits %}, while your edits to notes anywhere else are still proposed for the user's review{% endif %}. Each page there links the notes it was built from with wiki-links. Note names are unique across the whole cave: when a name is already taken by a note outside the folder, that note is the user's page for the subject, so link to it and do not create a second page under another name.
 {% endif %}
 
 {% if "semantic_search" in tools %}
@@ -594,6 +599,12 @@ pub struct AgentConfig {
     /// the user's review instead of writing them at once.
     #[serde(default = "default_review_edits")]
     pub review_edits: bool,
+    /// The folder (relative to the cave root) that is the agent's own
+    /// knowledge base: its body edits to notes in it, at any depth, are
+    /// written at once even while `review_edits` is on. Stored as typed;
+    /// read it through [`AgentConfig::brain_folder`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brain_folder: Option<String>,
     /// How hard a reasoning model thinks; `auto` (the default) sends no
     /// reasoning option.
     #[serde(default)]
@@ -618,6 +629,23 @@ impl AgentConfig {
             name: None,
             provider: ProviderConfig::Ollama { base_url: None },
         }]
+    }
+
+    /// The brain folder as a cave-relative path: [`AgentConfig::brain_folder`]
+    /// (the field) split on `/` or `\`, each part trimmed of whitespace,
+    /// empty and `.` parts dropped, joined with `/` (`./Brain/` is `Brain`);
+    /// `None` when unset or nothing is left. The cave root is therefore
+    /// never the brain folder, which would switch the review off for every
+    /// note.
+    pub fn brain_folder(&self) -> Option<String> {
+        let parts: Vec<&str> = self
+            .brain_folder
+            .as_deref()?
+            .split(['/', '\\'])
+            .map(str::trim)
+            .filter(|part| !part.is_empty() && *part != ".")
+            .collect();
+        (!parts.is_empty()).then(|| parts.join("/"))
     }
 
     /// Add an Ollama provider with its default URL at the end.
@@ -708,6 +736,7 @@ impl Default for AgentConfig {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: default_review_edits(),
+            brain_folder: None,
             reasoning: ReasoningEffort::default(),
         }
     }
@@ -1142,6 +1171,7 @@ mod tests {
             },
             rag: RagConfig::default(),
             review_edits: false,
+            brain_folder: Some("Brain".into()),
             reasoning: ReasoningEffort::High,
         };
 
@@ -1247,6 +1277,42 @@ mod tests {
         // A config written before the field existed reviews edits too.
         let parsed: AgentConfig = serde_yml::from_str("max_turns: 3\n").unwrap();
         assert!(parsed.review_edits);
+    }
+
+    #[test]
+    fn the_brain_folder_is_unset_by_default_and_not_written_while_unset() {
+        let parsed: AgentConfig = serde_yml::from_str("max_turns: 3\n").unwrap();
+        assert_eq!(parsed.brain_folder, None);
+        assert_eq!(parsed.brain_folder(), None);
+        let yaml = serde_yml::to_string(&AgentConfig::default()).unwrap();
+        assert!(!yaml.contains("brain_folder"), "{yaml}");
+
+        let set = AgentConfig {
+            brain_folder: Some("Brain".into()),
+            ..AgentConfig::default()
+        };
+        let yaml = serde_yml::to_string(&set).unwrap();
+        assert!(yaml.contains("brain_folder: Brain"), "{yaml}");
+        assert_eq!(serde_yml::from_str::<AgentConfig>(&yaml).unwrap(), set);
+    }
+
+    #[test]
+    fn the_brain_folder_is_read_trimmed_and_never_the_cave_root() {
+        let read = |value: &str| {
+            AgentConfig {
+                brain_folder: Some(value.to_string()),
+                ..AgentConfig::default()
+            }
+            .brain_folder()
+        };
+        assert_eq!(read("Brain").as_deref(), Some("Brain"));
+        assert_eq!(read("  /Brain/ ").as_deref(), Some("Brain"));
+        assert_eq!(read("/ work/brain /").as_deref(), Some("work/brain"));
+        assert_eq!(read("./Brain/").as_deref(), Some("Brain"));
+        assert_eq!(read("work\\.\\brain").as_deref(), Some("work/brain"));
+        for blank in ["", "   ", "/", " // ", ".", "./", " . / . ", "\\"] {
+            assert_eq!(read(blank), None, "{blank:?}");
+        }
     }
 
     #[test]

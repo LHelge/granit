@@ -164,21 +164,21 @@ fn every_tool_hands_its_error_message_to_the_model() {
         feedback(
             &UpdateNoteTool {
                 cave: c(),
-                review_edits: true,
+                review: crate::cave::ReviewPolicy::new(true, None),
             },
             error(),
         ),
         feedback(
             &EditNoteTool {
                 cave: c(),
-                review_edits: true,
+                review: crate::cave::ReviewPolicy::new(true, None),
             },
             error(),
         ),
         feedback(
             &AppendNoteTool {
                 cave: c(),
-                review_edits: true,
+                review: crate::cave::ReviewPolicy::new(true, None),
             },
             error(),
         ),

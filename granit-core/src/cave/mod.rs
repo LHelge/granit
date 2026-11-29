@@ -15,7 +15,7 @@ mod todos;
 
 pub use conversation::{HeldWith, SavedConversation};
 pub use error::CaveError;
-pub use folders::FolderContents;
+pub use folders::{path_in_folder, same_folder, FolderContents};
 use granit_types::AppConfig;
 pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
@@ -24,7 +24,8 @@ pub use helpers::{Document, DocumentMeta, RenderedDocument};
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
 pub use notes::{append_to_body, BrokenLink};
 pub use pending::{
-    Change, PendingEdits, PendingError, PendingSummary, SharedPendingEdits, WordRanges,
+    Change, PendingEdits, PendingError, PendingSummary, ReviewPolicy, SharedPendingEdits,
+    WordRanges,
 };
 pub use presentations::PRESENTATIONS_DIR;
 pub use search::{ContentSearch, LineMatch, NoteMatches};
@@ -119,6 +120,30 @@ impl Cave {
         let disk = self.read_note(slug)?.content;
         self.pending.lock().stage(slug, &disk, proposed);
         Ok(())
+    }
+
+    /// Whether the agent's body edit of the note `slug` is staged for review under `policy` rather than written: never
+    /// with the review off; always for a note that already has a staged
+    /// edit, wherever it is now, so the new edit merges into it; otherwise
+    /// unless the note lies in the brain folder ([`path_in_folder`] of its
+    /// cave-relative path). Lock order: takes the pending edits' lock, so
+    /// call it with the cave lock held or none, never with that one.
+    pub fn stages_agent_edit(&self, slug: &str, policy: &ReviewPolicy) -> Result<bool, CaveError> {
+        if !policy.reviews() {
+            return Ok(false);
+        }
+        if self.pending.lock().contains(slug) {
+            return Ok(true);
+        }
+        let Some(brain) = policy.brain_folder() else {
+            return Ok(true);
+        };
+        let abs = self
+            .lookup_slug(slug)
+            .and_then(|slug| self.notes.get(slug))
+            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
+        let relative = self.relative_path(abs);
+        Ok(!path_in_folder(&relative.to_string_lossy(), brain))
     }
 
     /// Populate the in-memory indexes (notes, backlinks, templates) by

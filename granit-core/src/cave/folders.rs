@@ -14,6 +14,38 @@ pub struct FolderContents {
     pub folders: usize,
 }
 
+/// Whether the cave-relative `path` (a note's or a folder's, `/` or `\`
+/// separated) is the folder `folder` (cave-relative) or lies anywhere below
+/// it. Path components are compared whole and case-insensitively, like
+/// slugs, so `brain` holds `Brain/x.md` and `brain/sub/x.md` but not
+/// `brainstorm/x.md` or `brain.md`. Empty and `.` components are ignored;
+/// a `folder` with no components left (the cave root) holds nothing.
+pub fn path_in_folder(path: &str, folder: &str) -> bool {
+    let mut path = path_parts(path);
+    let mut folder = path_parts(folder).peekable();
+    if folder.peek().is_none() {
+        return false;
+    }
+    folder.all(|part| path.next().is_some_and(|p| p == part))
+}
+
+/// Whether the cave-relative folder `path` is the folder `folder` itself
+/// (not one below it), by [`path_in_folder`]'s rule: whole components,
+/// case-insensitive, `/` or `\` separated, empty and `.` components
+/// ignored, and a `folder` with no components left matches nothing.
+pub fn same_folder(path: &str, folder: &str) -> bool {
+    let folder: Vec<String> = path_parts(folder).collect();
+    !folder.is_empty() && path_parts(path).eq(folder)
+}
+
+/// The components of a cave-relative path, lowercased, without empty and
+/// `.` ones.
+fn path_parts(path: &str) -> impl Iterator<Item = String> + '_ {
+    path.split(['/', '\\'])
+        .filter(|part| !part.is_empty() && *part != ".")
+        .map(str::to_lowercase)
+}
+
 /// Add every entry below `dir` to `contents`: a directory as a folder (and
 /// its entries), a path in `notes` as a note, anything else as a file.
 fn count_entries(
@@ -334,8 +366,94 @@ impl Cave {
 
 #[cfg(test)]
 mod tests {
-    use crate::cave::{Cave, CaveError};
+    use crate::cave::{path_in_folder, same_folder, Cave, CaveError, ReviewPolicy};
     use std::path::Path;
+
+    #[test]
+    fn a_folder_is_the_same_by_its_whole_path_ignoring_case() {
+        for (path, folder) in [
+            ("brain", "brain"),
+            ("Brain", "BRAIN"),
+            ("work/brain", "work/brain"),
+            ("work\\brain", "/work/brain/"),
+            ("./brain", "brain//"),
+        ] {
+            assert!(same_folder(path, folder), "{path} is {folder}");
+        }
+        for (path, folder) in [
+            ("brain/sub", "brain"),
+            ("work/brain", "brain"),
+            ("work", "work/brain"),
+            ("brainstorm", "brain"),
+            (" brain", "brain"),
+            ("", ""),
+            ("brain", "/"),
+            ("brain", "."),
+        ] {
+            assert!(!same_folder(path, folder), "{path} is not {folder}");
+        }
+    }
+
+    #[test]
+    fn a_path_is_in_a_folder_by_whole_components_ignoring_case() {
+        for (path, folder) in [
+            ("brain/Volvo.md", "brain"),
+            ("Brain/Volvo.md", "brain"),
+            ("brain/teams/deep/x.md", "BRAIN"),
+            ("brain", "brain"),
+            ("work/brain/x.md", "work/brain"),
+            ("work\\brain\\x.md", "work/brain"),
+            ("/brain//x.md", "./brain/"),
+        ] {
+            assert!(path_in_folder(path, folder), "{path} in {folder}");
+        }
+        for (path, folder) in [
+            ("brainstorm/x.md", "brain"),
+            ("brain.md", "brain"),
+            ("x.md", "brain"),
+            ("work/x.md", "work/brain"),
+            ("other/brain/x.md", "brain"),
+            ("brain/x.md", ""),
+            ("brain/x.md", "/"),
+            ("brain/x.md", "."),
+        ] {
+            assert!(!path_in_folder(path, folder), "{path} not in {folder}");
+        }
+    }
+
+    #[test]
+    fn an_agent_edit_is_staged_unless_its_note_is_in_the_brain() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["Brain/a.md", "Brain/sub/b.md", "Brainstorm/c.md", "d.md"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.ensure_scanned().unwrap();
+        let brain = ReviewPolicy::new(true, Some("brain"));
+        let stages = |slug, policy: &ReviewPolicy| cave.stages_agent_edit(slug, policy).unwrap();
+
+        assert!(!stages("a", &brain));
+        assert!(
+            !stages("B", &brain),
+            "below it, the slug matched as slugs are"
+        );
+        assert!(stages("c", &brain));
+        assert!(stages("d", &brain));
+        // Without a brain, or with the review off, as before.
+        for slug in ["a", "b", "c", "d"] {
+            assert!(stages(slug, &ReviewPolicy::new(true, None)));
+            assert!(!stages(slug, &ReviewPolicy::new(false, Some("brain"))));
+        }
+        // A note with a staged edit stays staged.
+        cave.stage_note_body("a", "y").unwrap();
+        assert!(stages("a", &brain));
+        assert!(matches!(
+            cave.stages_agent_edit("ghost", &brain),
+            Err(CaveError::NotFound(_))
+        ));
+    }
 
     #[test]
     fn test_create_folder() {

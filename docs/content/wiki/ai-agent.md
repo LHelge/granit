@@ -105,6 +105,20 @@ Things to know:
 
 What the agent's tools see of staged text is described in [[agent-tools-and-rag#reviewed-edits]].
 
+# The brain folder {#brain-folder}
+
+A brain folder is a folder of the cave that belongs to the agent: its own knowledge base of pages it writes from your notes, such as people, projects, topics and decisions. Pick it in **Brain folder** on the **Agent** page of the settings, right under **Review edits** (`agent.brain_folder`, see [[configuration#reviewing-edits]]): the list holds the cave's folders, so create the folder in the explorer first. **None**, the default, means there is no brain folder; the cave root cannot be one. A configured folder that no longer exists stays listed and selected until you pick another.
+
+- With **Review edits** on, the agent's changes to the text of a note in the brain folder, or in any folder below it, are written at once. Its changes to every other note still wait for your review.
+- The folder is matched by name, ignoring case: `Brain` holds `Brain/Alex Morgan.md` and `brain/projects/Garden.md`, but not `Brainstorm/Ideas.md`.
+- A note that already has a change waiting for review keeps being reviewed, even if it is moved into the brain folder or the setting changes meanwhile. A note moved out of the folder is yours again: the agent's next change to it waits for review.
+- Deleting a note or folder in the brain still asks first (see [[#approving-deletes]]).
+- The brain folder is an ordinary folder: it shows in the explorer, and links, backlinks, tags and search work across it and your notes. A note can only be created in a folder that exists, so if the brain folder is deleted (or a subfolder of it is needed), the agent creates it first (with `create_folder`).
+- The setting is a name, not a link to the folder: if you rename or move the folder, change the setting too.
+- Note names are unique across the whole cave, so a brain page cannot share a name with one of your notes. The agent is told that a name already taken outside the folder is your page for that subject, which it links to instead of making a second page.
+
+With a brain folder set, the default system prompt tells the agent about it in Agent mode. A cave whose `system.md` was written before the setting existed does not get that text by itself; [[system-prompt#brain-folder]] has the block to paste. Changing the setting starts a new conversation, like other agent settings.
+
 # Approving deletes {#approving-deletes}
 
 A delete cannot be undone, so before the agent deletes a note or a folder it asks you. The reply pauses, the status line says **Waiting for you…**, and a card above the message box says what would go: "Delete the note Volvo?", or for a folder everything in it, since deleting a folder removes all of it: "Delete the folder Projects/Old with 3 notes, 40 other files and 2 folders?" (images, attachments and hidden files and folders count too; "empty" means there is nothing in it at all). If the chat panel is hidden, it opens for the question.

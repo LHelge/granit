@@ -187,6 +187,22 @@ mod tests {
     }
 
     #[test]
+    fn the_brain_folder_resets_the_agent_without_touching_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+        let generation = state.agent_generation();
+
+        let change = state
+            .update_config(|config| config.agent.brain_folder = Some("Brain".to_string()))
+            .unwrap()
+            .expect("a change");
+        assert!(change.agent);
+        assert_eq!(change.rag, RagIndexAction::None);
+        assert_eq!(state.agent_generation(), generation + 1);
+        assert!(saved_yaml(&dir).contains("brain_folder: Brain"));
+    }
+
+    #[test]
     fn rag_index_action_enabling_rag_rebuilds() {
         assert_eq!(
             rag_index_action(&rag(false, 5, None), &rag(true, 5, None)),
