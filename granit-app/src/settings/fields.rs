@@ -25,7 +25,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex, ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Theme,
 };
-use granit_types::{Accent, DarkFlavour, FontConfig, ReasoningEffort, SizeRange, ThemeChoice};
+use granit_types::{Accent, DarkFlavour, FontConfig, SizeRange, ThemeChoice};
 
 /// The inputs [`text_field`] created on this thread, by key, for tests.
 #[cfg(test)]
@@ -678,23 +678,6 @@ pub fn theme_mode_field(
         ThemeChoice::ALL
             .into_iter()
             .map(|mode| (mode, mode.label(), mode.config_value()))
-            .collect(),
-        get,
-        set,
-    )
-}
-
-/// The reasoning effort as a five-segment control: Auto, Off, Low,
-/// Medium, High.
-pub fn reasoning_field(
-    get: impl Fn(&App) -> ReasoningEffort + 'static,
-    set: impl Fn(ReasoningEffort, &mut App) + 'static,
-) -> SettingField<SharedString> {
-    segmented_field(
-        "reasoning",
-        ReasoningEffort::ALL
-            .into_iter()
-            .map(|effort| (effort, effort.label(), effort.config_value()))
             .collect(),
         get,
         set,

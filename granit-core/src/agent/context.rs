@@ -377,6 +377,7 @@ mod tests {
             "You are a test.",
             context,
             super::super::generation_options(config.reasoning, true),
+            None,
         );
         (Agent::with_inner(inner, cave, &config, None), model)
     }

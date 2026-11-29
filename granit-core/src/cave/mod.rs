@@ -215,20 +215,43 @@ impl Cave {
         Ok(())
     }
 
+    /// The cave's config, with the one-time migrations of
+    /// [`migrate_config`] applied (in memory; [`Self::load_and_migrate_config`]
+    /// also writes them).
     pub fn load_config(&self) -> Result<AppConfig, CaveError> {
+        self.read_config().map(|(config, _)| config)
+    }
+
+    /// [`Self::load_config`], saving the config when a migration changed it,
+    /// so it runs once per cave. For the open-cave flow; a cave that cannot
+    /// be written still opens (the migration is then applied again on the
+    /// next load, to the same effect).
+    pub fn load_and_migrate_config(&self) -> Result<AppConfig, CaveError> {
+        let (config, migrated) = self.read_config()?;
+        if migrated {
+            if let Err(err) = self.save_config(&config) {
+                log::warn!("Failed to save the migrated config: {err}");
+            }
+        }
+        Ok(config)
+    }
+
+    /// The config and whether [`migrate_config`] changed it.
+    fn read_config(&self) -> Result<(AppConfig, bool), CaveError> {
         let path = self.config_path();
         match std::fs::read_to_string(&path) {
             Ok(contents) => {
                 // serde_yml 0.0.13 rejects fully empty documents; an empty
                 // config.yml must keep meaning "all defaults".
                 if contents.trim().is_empty() {
-                    return Ok(AppConfig::default());
+                    return Ok((AppConfig::default(), false));
                 }
                 let mut config: AppConfig = serde_yml::from_str(&contents)?;
                 config.active_cave = None;
-                Ok(config)
+                let migrated = migrate_config(&mut config);
+                Ok((config, migrated))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(AppConfig::default()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((AppConfig::default(), false)),
             Err(e) => Err(e.into()),
         }
     }
@@ -580,9 +603,74 @@ impl Cave {
     }
 }
 
+/// Apply the config's one-time migrations; returns whether one changed it.
+///
+/// - Reasoning: Granit 0.12 and 0.13 wrote `reasoning: auto` into every
+///   config they saved, so a stored `auto` without the
+///   `reasoning_migrated` marker was not chosen: it becomes the default,
+///   `medium`, and the marker is set (and saved by the next write), so an
+///   `auto` the user picks afterwards is kept.
+pub fn migrate_config(config: &mut AppConfig) -> bool {
+    let agent = &mut config.agent;
+    if agent.reasoning_migrated {
+        return false;
+    }
+    if agent.reasoning == granit_types::ReasoningEffort::Auto {
+        agent.reasoning = granit_types::ReasoningEffort::Medium;
+    }
+    agent.reasoning_migrated = true;
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stored_auto_reads_as_medium_once_and_a_later_auto_sticks() {
+        use granit_types::ReasoningEffort;
+
+        let dir = tempfile::tempdir().unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir_all(dir.path().join(".granit")).unwrap();
+        // What Granit 0.13 wrote, the user never having picked an effort.
+        std::fs::write(
+            cave.config_path(),
+            "agent:\n  max_turns: 9\n  reasoning: auto\n",
+        )
+        .unwrap();
+
+        assert_eq!(
+            cave.load_config().unwrap().agent.reasoning,
+            ReasoningEffort::Medium
+        );
+        // The open flow writes the migration, marker and all.
+        let config = cave.load_and_migrate_config().unwrap();
+        assert_eq!(config.agent.reasoning, ReasoningEffort::Medium);
+        assert_eq!(config.agent.max_turns, 9, "nothing else changes");
+        let yaml = std::fs::read_to_string(cave.config_path()).unwrap();
+        assert!(yaml.contains("reasoning: medium"), "{yaml}");
+        assert!(yaml.contains("reasoning_migrated: true"), "{yaml}");
+
+        // Auto picked afterwards is kept across reopening.
+        let mut config = config;
+        config.agent.reasoning = ReasoningEffort::Auto;
+        cave.save_config(&config).unwrap();
+        let reopened = cave.load_and_migrate_config().unwrap();
+        assert_eq!(reopened.agent.reasoning, ReasoningEffort::Auto);
+        assert!(std::fs::read_to_string(cave.config_path())
+            .unwrap()
+            .contains("reasoning: auto"));
+
+        // A stored effort other than auto stays, only marked.
+        std::fs::write(cave.config_path(), "agent:\n  reasoning: high\n").unwrap();
+        assert_eq!(
+            cave.load_config().unwrap().agent.reasoning,
+            ReasoningEffort::High
+        );
+        // A new cave's config carries the marker.
+        assert!(AppConfig::default().agent.reasoning_migrated);
+    }
 
     #[test]
     fn test_ensure_config_bootstraps_default_yaml() {

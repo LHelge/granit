@@ -1,13 +1,15 @@
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use parking_lot::{Mutex, MutexGuard};
 
+use crate::agent::reasoning::{self, ModelReasoning};
 use crate::agent::vectordb::CaveVectorIndex;
 use crate::agent::{Agent, AgentError, Message};
 use crate::backup::OperationGuard;
 use crate::cave::{Cave, CaveError, PendingEdits, SharedPendingEdits};
-use granit_types::AppConfig;
+use granit_types::{AppConfig, ProviderConfig};
 
 /// Shared handle to the currently open cave, used by `CoreState` and agent tools.
 pub type SharedCave = Arc<Mutex<Option<Cave>>>;
@@ -46,6 +48,9 @@ pub struct CoreState {
     pending_edits: SharedPendingEdits,
     /// Held by the running backup or restore (`backup_guard`).
     pub(crate) backup_guard: OperationGuard,
+    /// What Ollama daemons said of their models' reasoning, by
+    /// [`reasoning::probe_key`].
+    probed_reasoning: Mutex<HashMap<String, ModelReasoning>>,
 }
 
 impl CoreState {
@@ -59,7 +64,71 @@ impl CoreState {
             vector_index: Mutex::new(None),
             pending_edits: SharedPendingEdits::default(),
             backup_guard: OperationGuard::default(),
+            probed_reasoning: Mutex::new(HashMap::new()),
         }
+    }
+
+    /// The selected provider and the model in use (the selected one, else
+    /// the provider's default), if there is a selected provider.
+    pub fn selected_model(&self) -> Option<(ProviderConfig, String)> {
+        let config = self.lock_config();
+        let entry = config.agent.providers.get(config.agent.selected_provider)?;
+        let model = config
+            .agent
+            .selected_model
+            .clone()
+            .unwrap_or_else(|| entry.provider.default_model().to_string());
+        Some((entry.provider.clone(), model))
+    }
+
+    /// What is known of the reasoning of the model in use: the efforts the
+    /// chat's picker offers ([`ModelReasoning::choices`]) and the one the
+    /// stored setting comes to on it ([`ModelReasoning::effective`]).
+    /// Builds the model's client to read rig's catalog, so a host keeps
+    /// the answer rather than asking on every frame.
+    pub fn model_reasoning(&self) -> ModelReasoning {
+        match self.selected_model() {
+            Some((provider, model)) => {
+                let probed = self.probed_for(&provider, &model);
+                reasoning::model_reasoning(&provider, &model, probed.as_ref())
+            }
+            None => ModelReasoning::Unknown,
+        }
+    }
+
+    /// Whether the Ollama daemon must still be asked about the model in
+    /// use ([`reasoning::probe_reasoning`]): it is one the catalog does not
+    /// describe, and nothing is recorded for it.
+    pub fn needs_reasoning_probe(&self) -> Option<(ProviderConfig, String)> {
+        let (provider, model) = self.selected_model()?;
+        let key = reasoning::probe_key(&provider, &model)?;
+        (!self.probed_reasoning.lock().contains_key(&key)).then_some((provider, model))
+    }
+
+    /// Record what the daemon said of `model` of `provider`. When it is the
+    /// model in use and the facts changed, the agent is rebuilt with them on
+    /// the same conversation ([`Self::refresh_agent`]).
+    pub fn record_reasoning_probe(
+        &self,
+        provider: &ProviderConfig,
+        model: &str,
+        facts: ModelReasoning,
+    ) {
+        let Some(key) = reasoning::probe_key(provider, model) else {
+            return;
+        };
+        let changed = self.probed_reasoning.lock().insert(key, facts.clone()) != Some(facts);
+        let in_use = self
+            .selected_model()
+            .is_some_and(|(selected, name)| selected == *provider && name == model);
+        if changed && in_use {
+            self.refresh_agent();
+        }
+    }
+
+    fn probed_for(&self, provider: &ProviderConfig, model: &str) -> Option<ModelReasoning> {
+        let key = reasoning::probe_key(provider, model)?;
+        self.probed_reasoning.lock().get(&key).cloned()
     }
 
     /// The agent's staged, unreviewed note edits of the open cave. Read
@@ -167,7 +236,15 @@ impl CoreState {
         }
         let agent_config = self.lock_config().agent.clone();
         let vector_index = self.vector_index();
-        let agent = Agent::from_config(&agent_config, self.cave.clone(), vector_index)?;
+        let probed = self
+            .selected_model()
+            .and_then(|(provider, model)| self.probed_for(&provider, &model));
+        let agent = Agent::from_config_probed(
+            &agent_config,
+            self.cave.clone(),
+            vector_index,
+            probed.as_ref(),
+        )?;
         self.install_agent(agent);
         Ok(())
     }
@@ -270,6 +347,73 @@ mod tests {
         core.ensure_agent().unwrap();
         let history = core.lock_agent().as_ref().unwrap().history_turns();
         assert_eq!(history, vec![turns()[0].clone(), more()]);
+    }
+
+    /// A core whose model in use is an Ollama model rig's catalog does not
+    /// describe, served at `base_url`.
+    fn unlisted_ollama(base_url: Option<String>) -> CoreState {
+        let mut config = AppConfig::default();
+        config.agent.providers[0].provider = ProviderConfig::Ollama { base_url };
+        config.agent.selected_model = Some("my-model:7b".into());
+        CoreState::new(config)
+    }
+
+    #[tokio::test]
+    async fn a_daemons_answer_refreshes_the_agent_of_the_model_in_use_only() {
+        // Nothing listens on port 9 of the loopback address.
+        let core = unlisted_ollama(Some("http://127.0.0.1:9".into()));
+        let (provider, model) = core.needs_reasoning_probe().expect("to be asked");
+        assert_eq!(model, "my-model:7b");
+        assert_eq!(core.model_reasoning(), ModelReasoning::Unknown);
+        core.ensure_agent().unwrap();
+        core.record_turn(turns()[0].clone());
+        let generation = core.agent_generation();
+
+        // No answer (no daemon): a host records nothing, so it is still to
+        // be asked.
+        assert_eq!(reasoning::probe_reasoning(&provider, &model).await, None);
+        assert!(core.needs_reasoning_probe().is_some());
+
+        // An answer about another model rebuilds nothing.
+        core.record_reasoning_probe(&provider, "other:1b", ModelReasoning::OllamaThinking);
+        assert!(core.lock_agent().is_some());
+        assert!(core.needs_reasoning_probe().is_some());
+
+        // An answer that changes the facts of the model in use: rebuilt on
+        // the same conversation, and not asked again.
+        core.record_reasoning_probe(&provider, &model, ModelReasoning::OllamaThinking);
+        assert!(core.lock_agent().is_none(), "rebuilt on the next message");
+        assert_eq!(core.agent_generation(), generation);
+        assert_eq!(core.history_turns(), turns());
+        assert_eq!(core.model_reasoning(), ModelReasoning::OllamaThinking);
+        assert!(core.needs_reasoning_probe().is_none());
+
+        // The same answer again rebuilds nothing.
+        core.ensure_agent().unwrap();
+        core.record_reasoning_probe(&provider, &model, ModelReasoning::OllamaThinking);
+        assert!(core.lock_agent().is_some());
+        assert_eq!(core.history_turns(), turns());
+    }
+
+    #[tokio::test]
+    async fn the_rebuilt_agent_turns_thinking_on() {
+        let (base, server) = crate::agent::reasoning::tests::serve_status_once(
+            "400 Bad Request",
+            r#"{"error":"stop here"}"#,
+        );
+        let core = unlisted_ollama(Some(base));
+        let (provider, model) = core.selected_model().unwrap();
+        core.record_reasoning_probe(&provider, &model, ModelReasoning::OllamaThinking);
+        core.ensure_agent().unwrap();
+        let (agent, history) = core.lock_agent().as_ref().unwrap().snapshot();
+        // The request fails at the loopback server, which keeps its body.
+        if let Ok(mut stream) = agent.stream_with_history("Hi", history).await {
+            let _ = stream.collect_with(|_| {}, |_| {}).await;
+        }
+        let request = server.join().unwrap();
+        let body = &request[request.find("\r\n\r\n").unwrap() + 4..];
+        let body: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(body["think"], serde_json::json!(true), "{body}");
     }
 
     #[tokio::test]

@@ -2,9 +2,7 @@
 
 use gpui::{AppContext as _, Entity, Focusable as _, TestAppContext};
 use gpui_kit::component::ActiveTheme as _;
-use granit_types::{
-    Accent, DarkFlavour, ProviderConfig, ProviderEntry, ReasoningEffort, ThemeChoice,
-};
+use granit_types::{Accent, DarkFlavour, ProviderConfig, ProviderEntry, ThemeChoice};
 
 use super::fields::probe;
 use super::SettingsView;
@@ -903,39 +901,23 @@ fn the_brain_folder_picker_writes_the_config(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_reasoning_segments_save_at_once_and_reset_the_agent(cx: &mut TestAppContext) {
+fn the_agent_page_no_longer_offers_the_reasoning_effort(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let app = App::with_cave(dir.path(), cx);
     open_settings(&app, 2, cx);
-    let effort =
-        |cx: &mut TestAppContext| cx.update(|cx| Host::core(cx).lock_config().agent.reasoning);
-    assert_eq!(effort(cx), ReasoningEffort::Auto);
-    let generation = agent_generation(cx);
-
-    click(&app, "reasoning-high", cx);
-    assert_eq!(effort(cx), ReasoningEffort::High);
-    assert!(saved_config(&dir).contains("reasoning: high"));
-    assert_eq!(agent_generation(cx), generation + 1, "the agent is reset");
-
-    for (name, expected) in [
-        ("reasoning-low", ReasoningEffort::Low),
-        ("reasoning-medium", ReasoningEffort::Medium),
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    // The page is drawn (the brain folder beside where the effort was is
+    // there), but the effort is picked in the chat's composer now.
+    assert!(window.debug_bounds("brain-folder").is_some());
+    for selector in [
+        "reasoning-auto",
+        "reasoning-off",
+        "reasoning-low",
+        "reasoning-medium",
+        "reasoning-high",
     ] {
-        click(&app, name, cx);
-        assert_eq!(effort(cx), expected);
+        assert!(window.debug_bounds(selector).is_none(), "{selector}");
     }
-    let generation = agent_generation(cx);
-
-    click(&app, "reasoning-off", cx);
-    assert_eq!(effort(cx), ReasoningEffort::Off);
-    assert!(saved_config(&dir).contains("reasoning: off"));
-
-    // Picking the chosen one again changes nothing.
-    click(&app, "reasoning-off", cx);
-    assert_eq!(agent_generation(cx), generation + 1);
-
-    click(&app, "reasoning-auto", cx);
-    assert!(saved_config(&dir).contains("reasoning: auto"));
 }
 
 #[gpui::test]

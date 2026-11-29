@@ -1,12 +1,13 @@
 //! Agent settings and prompts of the UI, on top of the core.
 //!
-//! Selecting the provider, model and mode, listing models, and the `/task`
-//! prompts: each selection changes the cave's config, saves it to
-//! `.granit/config.yml` and resets the agent, so the next message builds a
-//! new one (with empty history).
+//! Selecting the provider, model, mode and reasoning effort, listing
+//! models, and the `/task` prompts: each selection changes the cave's
+//! config and saves it to `.granit/config.yml`. A provider, model or mode
+//! change resets the agent, so the next message builds a new one (with
+//! empty history); an effort change rebuilds it on the same history.
 
 use gpui::App;
-use granit_types::{AgentDocInfo, AgentMode, AppConfig, ProviderConfig};
+use granit_types::{AgentDocInfo, AgentMode, AppConfig, ProviderConfig, ReasoningEffort};
 
 use crate::config_ops;
 use crate::host::Host;
@@ -69,6 +70,26 @@ pub fn select_mode(mode: AgentMode, cx: &mut App) -> Result<bool, String> {
         config.agent.mode = mode;
         Ok(true)
     })
+}
+
+/// Use the reasoning effort `effort`. Returns whether it changed. Unlike
+/// the other picks this keeps the conversation: the core rebuilds the
+/// agent on the same history (`CoreState::refresh_agent`), so a reply
+/// streaming meanwhile goes on at the old effort and the next message
+/// uses the new one.
+pub fn select_reasoning(effort: ReasoningEffort, cx: &mut App) -> Result<bool, String> {
+    update_agent_config(cx, |config| {
+        if config.agent.reasoning == effort {
+            return Ok(false);
+        }
+        config.agent.reasoning = effort;
+        Ok(true)
+    })
+}
+
+/// The reasoning effort in use.
+pub fn reasoning(cx: &App) -> ReasoningEffort {
+    Host::core(cx).lock_config().agent.reasoning
 }
 
 /// Remember whether the chat panel is shown, in the cave's config. Does not

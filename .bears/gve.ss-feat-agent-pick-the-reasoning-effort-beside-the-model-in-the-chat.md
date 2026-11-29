@@ -1,13 +1,14 @@
 ---
 id: gve.ss
 title: "feat(agent): pick the reasoning effort beside the model in the chat"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T18:06:32.163785654Z"
-updated: "2026-11-29T18:06:32.163785654Z"
+updated: "2026-11-29T18:20:08.413898861Z"
 tags:
   - agent
   - frontend
+attempts: 1
 ---
 
 ## Summary
