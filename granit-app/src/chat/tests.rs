@@ -8,7 +8,7 @@ use gpui::{
     point, px, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
 };
 use gpui_kit::base::text::Link;
-use granit_core::agent::{AgentError, AgentStream, AgentStreamItem};
+use granit_core::agent::{AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message};
 use granit_core::cave::Cave;
 use granit_types::{AgentMode, AppConfig, ToolCallInfo};
 
@@ -74,7 +74,7 @@ async fn a_streamed_reply_renders_with_links_tools_and_code(cx: &mut TestAppCont
         })),
         Ok(AgentStreamItem::ToolResult),
         text("Done, see `[[b]]`."),
-        Ok(AgentStreamItem::Done),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
     let task = chat.update(cx, |chat, cx| {
         chat.run_stream(
@@ -248,10 +248,79 @@ fn the_send_button_stops_a_running_reply(cx: &mut TestAppContext) {
         "what arrived is kept"
     );
     assert_eq!(
-        cx.read_entity(&chat, |chat, _| chat.recorded().cloned()),
-        Some(("hi".to_string(), "Partial".to_string())),
-        "and the agent remembers the stopped turn"
+        cx.read_entity(&chat, |chat, _| chat.recorded().map(<[Message]>::to_vec)),
+        Some(vec![Message::user("hi"), Message::assistant("Partial")]),
+        "and the agent remembers the stopped turn as its prompt and text"
     );
+}
+
+#[gpui::test]
+async fn a_finished_reply_records_the_messages_of_its_run(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    // What rig would hand back: the prompt, a tool call turn, its result
+    // and the answer (stand-ins here; the chat passes them on as they are).
+    let messages = vec![
+        Message::user("hi"),
+        Message::assistant("calling read_note"),
+        Message::user("the note's text"),
+        Message::assistant("Hello."),
+    ];
+    let items = vec![
+        Ok(AgentStreamItem::ToolCall(ToolCallInfo {
+            name: "read_note".into(),
+            param: Some("a".into()),
+        })),
+        Ok(AgentStreamItem::ToolResult),
+        text("Hello."),
+        Ok(AgentStreamItem::Done(FinishedTurn {
+            messages: messages.clone(),
+        })),
+    ];
+    let task = chat.update(cx, |chat, cx| {
+        chat.run_stream(
+            async move { Ok(AgentStream::from_items(items)) },
+            "hi".into(),
+            generation,
+            cx,
+        );
+        chat.take_stream().unwrap()
+    });
+    cx.executor().allow_parking();
+    task.await;
+    settle(&app, cx);
+
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.recorded().map(<[Message]>::to_vec)),
+        Some(messages),
+        "the whole turn is recorded, not just the prompt and the reply text"
+    );
+}
+
+#[gpui::test]
+async fn a_reply_of_a_reset_agent_is_not_recorded(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    let items = vec![
+        text("Hello."),
+        Ok(AgentStreamItem::Done(FinishedTurn {
+            messages: vec![Message::user("hi"), Message::assistant("Hello.")],
+        })),
+    ];
+    let task = chat.update(cx, |chat, cx| {
+        chat.run_stream(
+            async move { Ok(AgentStream::from_items(items)) },
+            "hi".into(),
+            generation + 1,
+            cx,
+        );
+        chat.take_stream().unwrap()
+    });
+    cx.executor().allow_parking();
+    task.await;
+    settle(&app, cx);
+
+    assert!(cx.read_entity(&chat, |chat, _| chat.recorded().is_none()));
 }
 
 #[gpui::test]
@@ -493,7 +562,7 @@ async fn indented_code_in_a_list_item_is_code_as_in_the_reader(cx: &mut TestAppC
     let items = vec![
         text("- item\n\n      [[x"),
         text("]]\n\nAfter [[a]]."),
-        Ok(AgentStreamItem::Done),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
     stream(&app, &chat, items, cx).await;
 
@@ -519,7 +588,7 @@ async fn links_and_fences_split_across_chunks_are_decided_whole(cx: &mut TestApp
         text("`\n[[b]]\n`"),
         text("``\nAfter [["),
         text("c]]"),
-        Ok(AgentStreamItem::Done),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
     stream(&app, &chat, items, cx).await;
 
@@ -565,7 +634,7 @@ async fn link_labels_render_as_written(cx: &mut TestAppContext) {
     let items = vec![
         text("See [[*x*]] and [[t|a\\b]], "),
         text("not [[a\\]]."),
-        Ok(AgentStreamItem::Done),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
     let task = chat.update(cx, |chat, cx| {
         chat.run_stream(

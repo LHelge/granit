@@ -56,3 +56,5 @@ similar = "2.7"
 minisign = "0.7.9"
 # Property tests of the staged-edit review (keep / reject in any order).
 proptest = "1.12"
+# rig's scripted completion model, for agent runs that reach no provider.
+rig-agent = { version = "0.47.1", features = ["test-utils"] }

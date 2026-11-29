@@ -18,7 +18,10 @@
 //! call of it reaches the new cave. Changing the provider,
 //! model or mode saves the cave's config, resets the agent and cancels a
 //! running reply, as the Tauri app does; "New conversation" clears the
-//! agent's history. History lives in the agent, per session.
+//! agent's history. History lives in the agent, per session: a finished
+//! reply is recorded as the messages of its run (`FinishedTurn`, tool calls
+//! and results included), a stopped one as the prompt and the text that
+//! arrived.
 
 mod links;
 mod review_card;
@@ -42,7 +45,9 @@ use gpui_kit::component::{
     text::{MarkdownExtensions, TextView, TextViewState},
     v_flex, ActiveTheme, Disableable, Icon, IconName, Sizable,
 };
-use granit_core::agent::{build_agent_prompt, AgentError, AgentStream, AgentStreamItem};
+use granit_core::agent::{
+    build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Message,
+};
 use granit_types::{
     AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig, ToolCallInfo,
 };
@@ -99,6 +104,7 @@ struct ActiveNote {
 
 /// A message sent to the agent and the reply text that has arrived so far.
 struct Exchange {
+    /// The prompt as sent (attachments included).
     message: String,
     reply: String,
     /// The agent generation the message was sent to.
@@ -132,9 +138,9 @@ pub struct ChatPanel {
     /// The exchange of the running reply, so a reply the user stops can
     /// still be recorded with what arrived of it.
     running: Option<Exchange>,
-    /// The exchange last recorded in the agent's history, for tests.
+    /// The turn last recorded in the agent's history, for tests.
     #[cfg(test)]
-    recorded: Option<(String, String)>,
+    recorded: Option<Vec<Message>>,
     /// The note open in the main area.
     active_note: Option<ActiveNote>,
     /// Notes attached to every message sent, as they were when attached.
@@ -327,34 +333,37 @@ impl ChatPanel {
         let running = self.running.take();
         self.stop_reply(cx);
         if let Some(exchange) = running {
-            self.record(&exchange.message, &exchange.reply, exchange.generation, cx);
+            // rig hands out no message list for a run that did not finish:
+            // the prompt and the text that arrived stand for it.
+            let turn = partial_turn(&exchange.message, &exchange.reply);
+            self.record(turn, exchange.generation, cx);
         }
         // Whatever the tools did before the stop, the views catch up.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
         cx.notify();
     }
 
-    /// Record an exchange in the agent's history, unless the agent was
-    /// reset since the message was sent or no reply text arrived.
-    fn record(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
+    /// Record a turn's messages in the agent's history, unless the agent
+    /// was reset since the message was sent or the turn is empty.
+    fn record(&mut self, messages: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
         let core = Host::core(cx);
-        if core.agent_generation() != generation || reply.is_empty() {
+        if core.agent_generation() != generation || messages.is_empty() {
             return;
         }
         #[cfg(test)]
         {
-            self.recorded = Some((message.to_string(), reply.to_string()));
+            self.recorded = Some(messages.clone());
         }
         let mut agent = core.lock_agent();
         if let Some(agent) = agent.as_mut() {
-            agent.record_exchange(message, reply);
+            agent.record_turn(messages);
         }
     }
 
-    /// The exchange last recorded in the agent's history, for tests.
+    /// The turn last recorded in the agent's history, for tests.
     #[cfg(test)]
-    pub fn recorded(&self) -> Option<&(String, String)> {
-        self.recorded.as_ref()
+    pub fn recorded(&self) -> Option<&[Message]> {
+        self.recorded.as_deref()
     }
 
     /// The font family and size the panel was last drawn with.
@@ -581,13 +590,16 @@ impl ChatPanel {
         else {
             return self.show_error(&AgentError::NotInitialized.to_string(), cx);
         };
+        let sent = prompt.clone();
         let open = async move { agent.stream_with_history(&prompt, history).await };
-        self.run_stream(open, message, generation, cx);
+        self.run_stream(open, sent, generation, cx);
     }
 
-    /// Stream the reply that `open` starts, recording `message` and the
-    /// reply in the agent's history when it completes and the agent is
-    /// still of `generation`.
+    /// Stream the reply that `open` starts, recording its turn in the
+    /// agent's history when it ends and the agent is still of `generation`:
+    /// the messages of the finished run, or `message` (the prompt as sent)
+    /// and the reply text when the stream ended without finishing or the
+    /// user stopped it.
     pub(crate) fn run_stream(
         &mut self,
         open: impl Future<Output = Result<AgentStream, AgentError>> + Send + 'static,
@@ -615,6 +627,7 @@ impl ChatPanel {
                 }
             };
             let mut reply = String::new();
+            let mut finished = None;
             loop {
                 let next = runtime::spawn_abortable(async move {
                     let item = stream.next_item().await;
@@ -645,7 +658,11 @@ impl ChatPanel {
                         this.announce_staged(cx);
                     }),
                     Some(Ok(AgentStreamItem::Other)) => Ok(()),
-                    Some(Ok(AgentStreamItem::Done)) | None => break,
+                    Some(Ok(AgentStreamItem::Done(turn))) => {
+                        finished = Some(turn.messages);
+                        break;
+                    }
+                    None => break,
                     Some(Err(err)) => {
                         this.update(cx, |this, cx| this.fail(&err.to_string(), cx))
                             .ok();
@@ -656,7 +673,8 @@ impl ChatPanel {
                     return;
                 }
             }
-            this.update(cx, |this, cx| this.finish(&message, &reply, generation, cx))
+            let turn = finished.unwrap_or_else(|| partial_turn(&message, &reply));
+            this.update(cx, |this, cx| this.finish(turn, generation, cx))
                 .ok();
         });
         self.stream = Some(task);
@@ -676,14 +694,14 @@ impl ChatPanel {
         self.push_view(pushed, cx);
     }
 
-    /// The reply is complete.
-    fn finish(&mut self, message: &str, reply: &str, generation: u64, cx: &mut Context<Self>) {
+    /// The reply is complete; `turn` is what the agent remembers of it.
+    fn finish(&mut self, turn: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
         self.stream = None;
         self.running = None;
         self.announce_staged(cx);
         let pushed = self.transcript.finish_reply();
         self.push_view(pushed, cx);
-        self.record(message, reply, generation, cx);
+        self.record(turn, generation, cx);
         // Whatever the tools did, the views catch up once more at the end.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
         cx.notify();

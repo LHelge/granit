@@ -9,7 +9,7 @@ use gpui::{
     MouseButton, MouseDownEvent, MouseUpEvent, Pixels, PlatformInput, Point, TestAppContext,
     VisualTestContext, Window,
 };
-use granit_core::agent::{AgentStream, AgentStreamItem};
+use granit_core::agent::{AgentStream, AgentStreamItem, FinishedTurn};
 use granit_core::cave::{DocumentHeader, HeaderEdit};
 use granit_core::markdown::Markdown;
 use zorite_editor::EditorState;
@@ -1509,7 +1509,7 @@ async fn a_skill_round_trips_through_the_editor(cx: &mut TestAppContext) {
     let chat = cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone());
     let items = vec![
         Ok(AgentStreamItem::Text("Hello there.".into())),
-        Ok(AgentStreamItem::Done),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
     let task = chat.update(cx, |chat, cx| {
         chat.run_stream(
