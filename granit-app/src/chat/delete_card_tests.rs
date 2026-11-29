@@ -201,6 +201,39 @@ fn the_card_asks_and_delete_deletes(cx: &mut TestAppContext) {
     );
 }
 
+/// The slug of the note open in the main area.
+fn open_note(app: &App, cx: &mut TestAppContext) -> Option<String> {
+    cx.read_entity(&app.workspace, |workspace, cx| {
+        workspace.note_view().read(cx).slug().map(str::to_string)
+    })
+}
+
+#[gpui::test]
+fn the_note_name_opens_the_note_and_the_question_waits(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    assert_eq!(open_note(&app, cx), None);
+
+    reply_calling(&chat, "delete_note", serde_json::json!({ "slug": "a" }), cx);
+    wait_for_card(&app, &chat, cx);
+    assert!(drawn(&app, "delete-confirm-note", cx));
+
+    click(&app, "delete-confirm-note", cx);
+    let_it_run(cx);
+    assert_eq!(open_note(&app, cx).as_deref(), Some("a"), "the note opens");
+    assert_eq!(
+        question(&chat, cx).as_deref(),
+        Some("Delete the note a?"),
+        "still asked"
+    );
+    assert!(drawn(&app, "delete-confirm", cx));
+    assert!(streaming(&chat, cx));
+    assert!(dir.path().join("a.md").exists());
+
+    click(&app, "delete-confirm-deny", cx);
+    wait_until(cx, |cx| !streaming(&chat, cx));
+    assert!(dir.path().join("a.md").exists());
+}
+
 #[gpui::test]
 fn deny_keeps_the_folder_and_says_so(cx: &mut TestAppContext) {
     let (dir, app, chat) = start(cx);
@@ -216,6 +249,7 @@ fn deny_keeps_the_folder_and_says_so(cx: &mut TestAppContext) {
         question(&chat, cx).as_deref(),
         Some("Delete the folder sub with 1 note and 1 other file?")
     );
+    assert!(!drawn(&app, "delete-confirm-note", cx), "no link");
 
     click(&app, "delete-confirm-deny", cx);
     wait_until(cx, |cx| !streaming(&chat, cx));
