@@ -1,13 +1,14 @@
 ---
 id: gve.uj
 title: "fix(agent): notes the agent writes directly reach the note-context index"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T15:38:40.103861360Z"
-updated: "2026-11-29T17:20:46.970204298Z"
+updated: "2026-11-29T17:29:22.644868706Z"
 tags:
   - agent
   - backend
+attempts: 1
 ---
 
 ## Summary

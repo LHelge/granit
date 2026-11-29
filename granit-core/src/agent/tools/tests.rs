@@ -12,7 +12,9 @@ use serde_json::json;
 fn cave_with(files: &[(&str, &str)]) -> (tempfile::TempDir, SharedCave) {
     let dir = tempfile::tempdir().unwrap();
     for (name, text) in files {
-        std::fs::write(dir.path().join(name), text).unwrap();
+        let path = dir.path().join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
     }
     let cave: SharedCave = std::sync::Arc::new(parking_lot::Mutex::new(Some(
         Cave::open(dir.path().to_path_buf()).unwrap(),
@@ -40,6 +42,17 @@ async fn run_call(
     tool: &str,
     args: serde_json::Value,
 ) -> (ToolResult, ToolResult) {
+    run_call_with(cave, &AgentConfig::default(), None, tool, args).await
+}
+
+/// [`run_call`] over the toolset of `config` and `index`.
+async fn run_call_with(
+    cave: SharedCave,
+    config: &AgentConfig,
+    index: Option<&CaveVectorIndex>,
+    tool: &str,
+    args: serde_json::Value,
+) -> (ToolResult, ToolResult) {
     let model = MockCompletionModel::from_stream_turns([
         vec![
             MockStreamEvent::tool_call("t1", tool, args),
@@ -51,7 +64,7 @@ async fn run_call(
         ],
     ]);
     let agent = rig_agent::AgentBuilder::new(model.clone())
-        .tool_server_handle(build_toolset(cave, &AgentConfig::default(), None).run())
+        .tool_server_handle(build_toolset(cave, config, index).run())
         .build();
     let mut stream = agent.prompt("go").max_turns(3).stream();
     let mut streamed = None;
@@ -155,16 +168,24 @@ fn feedback<T: Tool>(tool: &T, error: T::Error) -> (&'static str, String) {
 fn every_tool_hands_its_error_message_to_the_model() {
     let (_dir, cave) = cave_with(&[]);
     let c = || cave.clone();
+    let i = IndexUpdates::default;
     let error = || CaveError::NotFound("x".to_string());
     let expected = error().to_string();
     let mut seen = vec![
         feedback(&ReadNoteTool { cave: c() }, error()),
         feedback(&ListNotesTool { cave: c() }, error()),
-        feedback(&CreateNoteTool { cave: c() }, error()),
+        feedback(
+            &CreateNoteTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
         feedback(
             &UpdateNoteTool {
                 cave: c(),
                 review: crate::cave::ReviewPolicy::new(true, None),
+                index: i(),
             },
             error(),
         ),
@@ -172,6 +193,7 @@ fn every_tool_hands_its_error_message_to_the_model() {
             &EditNoteTool {
                 cave: c(),
                 review: crate::cave::ReviewPolicy::new(true, None),
+                index: i(),
             },
             error(),
         ),
@@ -179,22 +201,53 @@ fn every_tool_hands_its_error_message_to_the_model() {
             &AppendNoteTool {
                 cave: c(),
                 review: crate::cave::ReviewPolicy::new(true, None),
+                index: i(),
             },
             error(),
         ),
-        feedback(&DeleteNoteTool { cave: c() }, error()),
-        feedback(&MoveNoteTool { cave: c() }, error()),
+        feedback(
+            &DeleteNoteTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
+        feedback(
+            &MoveNoteTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
         feedback(&CreateFolderTool { cave: c() }, error()),
         feedback(&MoveFolderTool { cave: c() }, error()),
-        feedback(&DeleteFolderTool { cave: c() }, error()),
-        feedback(&OpenDailyNoteTool { cave: c() }, error()),
+        feedback(
+            &DeleteFolderTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
+        feedback(
+            &OpenDailyNoteTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
         feedback(&ListFoldersTool { cave: c() }, error()),
         feedback(&SearchContentTool { cave: c() }, error()),
         feedback(&ListTemplatesTool { cave: c() }, error()),
         feedback(&ListTagsTool { cave: c() }, error()),
         feedback(&ListBrokenLinksTool { cave: c() }, error()),
         feedback(&ListTodosTool { cave: c() }, error()),
-        feedback(&ToggleTodoTool { cave: c() }, error()),
+        feedback(
+            &ToggleTodoTool {
+                cave: c(),
+                index: i(),
+            },
+            error(),
+        ),
         feedback(&UseSkillTool { cave: c() }, error()),
         feedback(&ReadAgentDocTool { cave: c() }, error()),
         feedback(&WriteAgentDocTool { cave: c() }, error()),
@@ -418,6 +471,158 @@ async fn move_note_without_a_change_tells_the_model_what_to_pass() {
     assert!(message.contains("new_name"), "{message}");
     assert!(message.contains("folder"), "{message}");
     assert_model_told(&streamed, &sent, &message);
+}
+
+// ── The note-context index follows the agent's writes ───────────────
+
+/// A built index of the cave in `dir`, with the bundled model, whose
+/// debounced updates wait `holdoff`.
+async fn built_index(cave: SharedCave, holdoff: std::time::Duration) -> CaveVectorIndex {
+    let model_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../granit-app/resources/models/all-MiniLM-L6-v2-onnx");
+    let models = tempfile::tempdir().unwrap();
+    let index = CaveVectorIndex::new(cave, "AllMiniLML6V2Q", models.path(), Some(&model_dir))
+        .unwrap()
+        .with_update_holdoff(holdoff);
+    index.rebuild().await.unwrap();
+    index
+}
+
+/// Waits (at most 30 s) until the index holds exactly `slugs`.
+async fn wait_for_slugs(index: &CaveVectorIndex, slugs: &[&str]) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let held = index.slugs().await;
+        if held == slugs {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the index holds {held:?}, not {slugs:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+/// Waits (at most 30 s) until a passage the index holds for `slug`
+/// contains `needle`.
+async fn wait_for_text(index: &CaveVectorIndex, slug: &str, needle: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        let texts = index.passage_texts(slug).await;
+        if texts.iter().any(|text| text.contains(needle)) {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{slug} is indexed as {texts:?}, without {needle:?}"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn notes_the_agent_writes_at_once_reach_the_index_and_staged_ones_do_not() {
+    let (dir, cave) = cave_with(&[
+        (
+            "pasta.md",
+            "# Pasta\n\nBoil the spaghetti for nine minutes.\n",
+        ),
+        (
+            "meeting.md",
+            "# Team meeting\n\nThe release moves to Thursday.\n",
+        ),
+        ("draft.md", "# Draft\n\nA few words about the garden.\n"),
+        ("links.md", "See [[draft]].\n"),
+        ("todo.md", "- [ ] Buy winter tyres\n"),
+        ("Old/archive.md", "# Archive\n\nLast year's receipts.\n"),
+        ("Old/deep/scan.md", "# Scan\n\nA scanned letter.\n"),
+    ]);
+    std::fs::create_dir_all(dir.path().join("Brain")).unwrap();
+    with_shared_cave(&cave, |cave| cave.ensure_config()).unwrap();
+    let holdoff = std::time::Duration::from_millis(200);
+    let index = built_index(cave.clone(), holdoff).await;
+    assert_eq!(
+        index.slugs().await,
+        ["archive", "draft", "links", "meeting", "pasta", "scan", "todo"]
+    );
+    let config = AgentConfig {
+        review_edits: true,
+        brain_folder: Some("Brain".to_string()),
+        ..AgentConfig::default()
+    };
+    let run = |tool: &'static str, args: serde_json::Value| {
+        let cave = cave.clone();
+        let config = config.clone();
+        let index = index.clone();
+        async move {
+            let (streamed, _) = run_call_with(cave, &config, Some(&index), tool, args).await;
+            assert!(!streamed.is_error, "{tool}: {streamed:?}");
+        }
+    };
+
+    // A brain page: created, then written at once with review on.
+    run("create_note", json!({ "name": "Volvo", "folder": "Brain" })).await;
+    run(
+        "append_note",
+        json!({
+            "slug": "Volvo",
+            "text": "The brake pads and discs were replaced at the garage, because the \
+                     brakes squealed when stopping."
+        }),
+    )
+    .await;
+    let volvo = std::fs::read_to_string(dir.path().join("Brain/Volvo.md")).unwrap();
+    assert!(volvo.contains("brake pads"), "written at once: {volvo}");
+    // A note outside the brain: the edit is staged, not written.
+    run(
+        "append_note",
+        json!({ "slug": "pasta", "text": "The submarine surfaced next to the lighthouse." }),
+    )
+    .await;
+    let pending = with_shared_cave(&cave, |cave| Ok(cave.pending_edits().clone())).unwrap();
+    assert!(pending.lock().contains("pasta"), "staged");
+    // A rename re-keys the note; a delete drops it.
+    run(
+        "move_note",
+        json!({ "slug": "draft", "new_name": "garden" }),
+    )
+    .await;
+    run("delete_note", json!({ "slug": "meeting" })).await;
+    // A folder takes the notes at any depth below it along.
+    run("delete_folder", json!({ "path": "Old" })).await;
+    // A daily note the call creates is added.
+    run("open_daily_note", json!({ "date": "2026-11-29" })).await;
+    // A toggled todo is written at once.
+    run("toggle_todo", json!({ "slug": "todo", "line": 1 })).await;
+
+    wait_for_slugs(
+        &index,
+        &["2026-11-29", "Volvo", "garden", "links", "pasta", "todo"],
+    )
+    .await;
+    // The rename rewrote the link in `links`, and the toggle the todo: both
+    // are embedded again.
+    wait_for_text(&index, "links", "[[garden]]").await;
+    wait_for_text(&index, "todo", "- [x] Buy winter tyres").await;
+    let found = index
+        .search_passages("when were the brake pads replaced", 3, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(found[0].slug, "Volvo", "{found:?}");
+    assert!(found[0].text.contains("brake pads"), "{found:?}");
+
+    // The staged text is not in the index, even once the holdoff has passed
+    // again: keeping it goes through the app's `cave_ops`, which indexes it.
+    tokio::time::sleep(holdoff * 3).await;
+    let found = index
+        .search_passages("a submarine near the lighthouse", 5, 2, None)
+        .await
+        .unwrap();
+    assert!(
+        found.iter().all(|m| !m.text.contains("submarine")),
+        "{found:?}"
+    );
 }
 
 #[tokio::test]

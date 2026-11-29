@@ -55,6 +55,52 @@ where
     ToolExecutionError::other(error.to_string()).with_source(error)
 }
 
+/// Keeps the note-context index ([`CaveVectorIndex`]) current for the notes
+/// a tool writes to disk at once. The app's `cave_ops` does the same for the
+/// UI's writes; an agent tool writes through the `Cave` directly, so it
+/// tells the index itself, once it has released the cave lock. A staged
+/// body is not written, so it is not indexed: keeping it saves the note
+/// through `cave_ops`, which updates the index then.
+///
+/// Updates are the index's debounced ones (`schedule_note_update`),
+/// removals run at once. Without an index (RAG off, or not built yet) every
+/// call does nothing; the mtime-based rebuild on the next cave open catches
+/// up on what was missed.
+#[derive(Clone, Default)]
+pub struct IndexUpdates(Option<CaveVectorIndex>);
+
+impl IndexUpdates {
+    pub fn new(index: Option<CaveVectorIndex>) -> Self {
+        Self(index)
+    }
+
+    /// Re-embed the notes `slugs`, created or changed on disk.
+    pub(crate) fn changed<I, S>(&self, slugs: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        if let Some(index) = &self.0 {
+            for slug in slugs {
+                index.schedule_note_update(slug.into());
+            }
+        }
+    }
+
+    /// Drop the notes `slugs`, deleted or renamed away.
+    pub(crate) fn removed<I, S>(&self, slugs: I)
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        if let Some(index) = &self.0 {
+            for slug in slugs {
+                index.schedule_note_removal(slug.into());
+            }
+        }
+    }
+}
+
 /// Static metadata about each tool, for the settings UI.
 struct ToolMeta {
     name: &'static str,
@@ -290,45 +336,61 @@ pub fn build_toolset(
         disabled.iter().any(|d| d == name) || (ask_mode && MUTATING_TOOLS.contains(&name))
     };
 
-    // Cave tools
-    type CaveToolBuilder = fn(ToolServer, SharedCave) -> ToolServer;
+    // Cave tools. The ones that write notes at once keep the note-context
+    // index current (`IndexUpdates`).
+    let index = IndexUpdates::new(vector_index.cloned());
+    type CaveToolBuilder = fn(ToolServer, SharedCave, IndexUpdates) -> ToolServer;
     let cave_entries: &[(&str, CaveToolBuilder)] = &[
-        ("read_note", |s, c| s.tool(ReadNoteTool { cave: c })),
-        ("list_notes", |s, c| s.tool(ListNotesTool { cave: c })),
-        ("create_note", |s, c| s.tool(CreateNoteTool { cave: c })),
-        ("delete_note", |s, c| s.tool(DeleteNoteTool { cave: c })),
-        ("move_note", |s, c| s.tool(MoveNoteTool { cave: c })),
-        ("create_folder", |s, c| s.tool(CreateFolderTool { cave: c })),
-        ("move_folder", |s, c| s.tool(MoveFolderTool { cave: c })),
-        ("delete_folder", |s, c| s.tool(DeleteFolderTool { cave: c })),
-        ("open_daily_note", |s, c| {
-            s.tool(OpenDailyNoteTool { cave: c })
+        ("read_note", |s, c, _| s.tool(ReadNoteTool { cave: c })),
+        ("list_notes", |s, c, _| s.tool(ListNotesTool { cave: c })),
+        ("create_note", |s, c, i| {
+            s.tool(CreateNoteTool { cave: c, index: i })
         }),
-        ("list_folders", |s, c| s.tool(ListFoldersTool { cave: c })),
-        ("search_content", |s, c| {
+        ("delete_note", |s, c, i| {
+            s.tool(DeleteNoteTool { cave: c, index: i })
+        }),
+        ("move_note", |s, c, i| {
+            s.tool(MoveNoteTool { cave: c, index: i })
+        }),
+        ("create_folder", |s, c, _| {
+            s.tool(CreateFolderTool { cave: c })
+        }),
+        ("move_folder", |s, c, _| s.tool(MoveFolderTool { cave: c })),
+        ("delete_folder", |s, c, i| {
+            s.tool(DeleteFolderTool { cave: c, index: i })
+        }),
+        ("open_daily_note", |s, c, i| {
+            s.tool(OpenDailyNoteTool { cave: c, index: i })
+        }),
+        ("list_folders", |s, c, _| {
+            s.tool(ListFoldersTool { cave: c })
+        }),
+        ("search_content", |s, c, _| {
             s.tool(SearchContentTool { cave: c })
         }),
-        ("list_templates", |s, c| {
+        ("list_templates", |s, c, _| {
             s.tool(ListTemplatesTool { cave: c })
         }),
-        ("list_tags", |s, c| s.tool(ListTagsTool { cave: c })),
-        ("list_broken_links", |s, c| {
+        ("list_tags", |s, c, _| s.tool(ListTagsTool { cave: c })),
+        ("list_broken_links", |s, c, _| {
             s.tool(ListBrokenLinksTool { cave: c })
         }),
-        ("list_todos", |s, c| s.tool(ListTodosTool { cave: c })),
-        ("toggle_todo", |s, c| s.tool(ToggleTodoTool { cave: c })),
-        ("use_skill", |s, c| s.tool(UseSkillTool { cave: c })),
-        ("read_agent_doc", |s, c| {
+        ("list_todos", |s, c, _| s.tool(ListTodosTool { cave: c })),
+        ("toggle_todo", |s, c, i| {
+            s.tool(ToggleTodoTool { cave: c, index: i })
+        }),
+        ("use_skill", |s, c, _| s.tool(UseSkillTool { cave: c })),
+        ("read_agent_doc", |s, c, _| {
             s.tool(ReadAgentDocTool { cave: c })
         }),
-        ("write_agent_doc", |s, c| {
+        ("write_agent_doc", |s, c, _| {
             s.tool(WriteAgentDocTool { cave: c })
         }),
     ];
 
     for (name, add) in cave_entries {
         if !is_excluded(name) {
-            server = add(server, cave.clone());
+            server = add(server, cave.clone(), index.clone());
         }
     }
 
@@ -340,18 +402,21 @@ pub fn build_toolset(
         server = server.tool(UpdateNoteTool {
             cave: cave.clone(),
             review: review.clone(),
+            index: index.clone(),
         });
     }
     if !is_excluded("edit_note") {
         server = server.tool(EditNoteTool {
             cave: cave.clone(),
             review: review.clone(),
+            index: index.clone(),
         });
     }
     if !is_excluded("append_note") {
         server = server.tool(AppendNoteTool {
             cave: cave.clone(),
             review,
+            index,
         });
     }
 

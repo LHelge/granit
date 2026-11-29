@@ -2,7 +2,7 @@ use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
 use crate::cave::CaveError;
 
 // ── list_todos ─────────────────────────────────────────────────────
@@ -109,6 +109,8 @@ pub struct ToggleTodoOutput {
 
 pub struct ToggleTodoTool {
     pub cave: SharedCave,
+    /// Told about the note this tool wrote.
+    pub index: IndexUpdates,
 }
 
 impl Tool for ToggleTodoTool {
@@ -147,7 +149,7 @@ impl Tool for ToggleTodoTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let result = with_shared_cave(&self.cave, |cave| {
             // Writing the note would move it off the base of its staged
             // edits (which could then not be kept), and the line comes from
             // the disk while the agent reads the staged text.
@@ -155,10 +157,17 @@ impl Tool for ToggleTodoTool {
                 return Err(CaveError::TodoInStagedNote(args.slug.clone()));
             }
             cave.toggle_todo(&args.slug, args.line)?;
-            Ok(ToggleTodoOutput {
-                message: format!("Toggled todo on line {} in '{}'", args.line, args.slug),
-            })
-        })
+            let slug = cave.resolve_slug(&args.slug)?;
+            Ok((
+                slug,
+                ToggleTodoOutput {
+                    message: format!("Toggled todo on line {} in '{}'", args.line, args.slug),
+                },
+            ))
+        });
+        let (slug, output) = result?;
+        self.index.changed([slug]);
+        Ok(output)
     }
 }
 
@@ -179,6 +188,7 @@ mod tests {
             .unwrap();
         let tool = ToggleTodoTool {
             cave: Arc::new(Mutex::new(Some(cave))),
+            index: IndexUpdates::default(),
         };
 
         let err = tool

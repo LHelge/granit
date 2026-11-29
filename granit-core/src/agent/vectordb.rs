@@ -106,6 +106,9 @@ struct CaveVectorIndexInner {
     /// it, so [`CaveVectorIndex::schedule_note_update`] also works from host
     /// threads outside the runtime (e.g. synchronous UI command handlers).
     runtime: tokio::runtime::Handle,
+    /// How long a debounced update waits ([`EMBED_UPDATE_HOLDOFF`]; tests
+    /// shorten it).
+    update_holdoff: Duration,
 }
 
 /// Holdoff between a note mutation and the embedding update. Saves arriving
@@ -180,8 +183,19 @@ impl CaveVectorIndex {
                 pending_updates: Mutex::new(HashSet::new()),
                 flush_armed: std::sync::atomic::AtomicBool::new(false),
                 runtime,
+                update_holdoff: EMBED_UPDATE_HOLDOFF,
             }),
         })
+    }
+
+    /// This fresh index with debounced updates waiting `holdoff` instead of
+    /// [`EMBED_UPDATE_HOLDOFF`].
+    #[cfg(test)]
+    pub(crate) fn with_update_holdoff(mut self, holdoff: Duration) -> Self {
+        Arc::get_mut(&mut self.inner)
+            .expect("the holdoff is set before the index is shared")
+            .update_holdoff = holdoff;
+        self
     }
 
     /// Queue a debounced embedding update for `slug`.
@@ -200,7 +214,7 @@ impl CaveVectorIndex {
         }
         let index = self.clone();
         self.inner.runtime.spawn(async move {
-            tokio::time::sleep(EMBED_UPDATE_HOLDOFF).await;
+            tokio::time::sleep(index.inner.update_holdoff).await;
             // Disarm before draining: a save landing after the drain arms a
             // fresh flush instead of being silently dropped.
             index
@@ -215,6 +229,15 @@ impl CaveVectorIndex {
                 index.update_note(&slug).await;
             }
         });
+    }
+
+    /// Drop the passages of `slug` (a deleted note, or a renamed note's old
+    /// slug) on the index's runtime, without waiting for it.
+    pub fn schedule_note_removal(&self, slug: String) {
+        let index = self.clone();
+        self.inner
+            .runtime
+            .spawn(async move { index.remove_note(&slug).await });
     }
 
     /// Mark this index as superseded, aborting any in-flight rebuild at the
@@ -570,6 +593,27 @@ impl CaveVectorIndex {
         let entries = self.inner.entries.read().await;
         let passages = entries.values().map(|note| note.passages.len()).sum();
         (entries.len(), passages)
+    }
+
+    /// The slugs of the notes the index holds, sorted.
+    #[cfg(test)]
+    pub(crate) async fn slugs(&self) -> Vec<String> {
+        let entries = self.inner.entries.read().await;
+        let mut slugs: Vec<String> = entries.keys().cloned().collect();
+        slugs.sort();
+        slugs
+    }
+
+    /// The texts of the passages the index holds for `slug`.
+    #[cfg(test)]
+    pub(crate) async fn passage_texts(&self, slug: &str) -> Vec<String> {
+        let entries = self.inner.entries.read().await;
+        entries.get(slug).map_or_else(Vec::new, |note| {
+            note.passages
+                .iter()
+                .map(|indexed| indexed.passage.text.clone())
+                .collect()
+        })
     }
 
     async fn save_cache(&self) {
