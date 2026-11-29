@@ -119,6 +119,8 @@ A brain folder is a folder of the cave that belongs to the agent: its own knowle
 
 With a brain folder set, the default system prompt tells the agent about it in Agent mode. A cave whose `system.md` was written before the setting existed does not get that text by itself; [[system-prompt#brain-folder]] has the block to paste. Changing the setting starts a new conversation, like other agent settings.
 
+[[second-brain]] shows how to put a brain to work: a skill with its conventions and tasks to copy that build it from your notes and from outside sources you hand it (a web page, a pasted email or chat), prepare a meeting from it and check it.
+
 # Approving deletes {#approving-deletes}
 
 A delete cannot be undone, so before the agent deletes a note or a folder it asks you. The reply pauses, the status line says **Waiting for you…**, and a card above the message box says what would go: "Delete the note Volvo?", or for a folder everything in it, since deleting a folder removes all of it: "Delete the folder Projects/Old with 3 notes, 40 other files and 2 folders?" (images, attachments and hidden files and folders count too; "empty" means there is nothing in it at all). If the chat panel is hidden, it opens for the question.
