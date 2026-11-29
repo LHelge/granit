@@ -10,7 +10,7 @@ use gpui_kit::component::{
     IconNamed as _, Theme,
 };
 use granit_types::FontConfig;
-use zorite_editor::{AlertIcons, SyntaxStyle};
+use zorite_editor::{AlertIcons, DiagnosticStyle, SyntaxStyle};
 
 use crate::assets::AppIcon;
 use crate::ui;
@@ -87,6 +87,20 @@ pub fn markdown_style(theme: &Theme) -> SyntaxStyle {
         property_icon: None,
     }
 }
+
+/// How the editor draws broken wiki-links, the only diagnostics the note
+/// view sets: the text at 40 % strength, as the Tauri app drew them, instead
+/// of the editor's red spell-check squiggle. The link keeps its own
+/// underline, in that muted colour.
+pub fn diagnostic_style(theme: &Theme) -> DiagnosticStyle {
+    DiagnosticStyle {
+        color: Some(with_alpha(theme.foreground, BROKEN_LINK_ALPHA)),
+        underline: None,
+    }
+}
+
+/// The strength of a broken link's text.
+const BROKEN_LINK_ALPHA: f32 = 0.4;
 
 /// The icons the editor draws beside an alert's title, from the app's
 /// icon assets.
@@ -227,6 +241,19 @@ fn set_scroll_y(scroll: &ScrollHandle, y: Pixels) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn broken_links_are_muted_text_not_a_squiggle() {
+        let theme = Theme::default();
+        let style = diagnostic_style(&theme);
+        assert_eq!(style.underline, None);
+        let color = style.color.expect("a text color");
+        assert_eq!((color.h, color.s, color.l), {
+            let f = theme.foreground;
+            (f.h, f.s, f.l)
+        });
+        assert_eq!(color.a, BROKEN_LINK_ALPHA);
+    }
 
     #[test]
     fn the_language_tag_offers_the_highlighters_languages() {

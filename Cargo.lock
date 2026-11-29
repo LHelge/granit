@@ -12654,8 +12654,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zorite-editor"
 version = "0.11.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0902d054898972c19401d87ff3c0505c04f23f90f0f180bd84d09b1e92afd143"
+source = "git+https://github.com/LHelge/zorite-editor?rev=2dea6ab#2dea6abff01a83d7514a404b6e7953a15d9ac31b"
 dependencies = [
  "gpui-bidi",
  "gpui-pre",

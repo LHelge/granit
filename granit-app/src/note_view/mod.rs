@@ -937,16 +937,18 @@ impl NoteView {
     }
 
     /// Restyle the editor from the active theme: live-preview colors and
-    /// fonts plus code-block token colors.
+    /// fonts, the broken-link style, plus code-block token colors.
     pub fn apply_theme(&mut self, cx: &mut Context<Self>) {
         let theme = cx.theme();
         let style = style::markdown_style(theme);
+        let diagnostics = style::diagnostic_style(theme);
         self.highlighter.set_theme(theme.highlight_theme.clone());
         let hook = self.highlighter.hook();
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| {
                 editor.set_code_highlighter(hook);
                 editor.set_markdown_style(style, cx);
+                editor.set_diagnostic_style(diagnostics, cx);
             });
         }
         cx.notify();

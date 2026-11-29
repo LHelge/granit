@@ -105,8 +105,8 @@ impl NoteView {
     }
 
     /// Underline the open note's wiki-links whose target does not resolve.
-    /// The editor has one link color, so broken links get its diagnostic
-    /// squiggle instead.
+    /// The editor has one link color, so broken links are its diagnostics,
+    /// drawn muted (`style::diagnostic_style`).
     pub(super) fn mark_broken_links(&mut self, cx: &mut Context<Self>) {
         let Some(editor) = self.editor.clone() else {
             return;

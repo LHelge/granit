@@ -13,3 +13,10 @@ license = "MIT OR Apache-2.0"
 # GPUI app (86 MB to 65 MB on macOS).
 [profile.release]
 strip = true
+
+# The broken-link and link-hover styles (`DiagnosticStyle`,
+# `LinkHoverStyle`) are in packetThrower/zorite-editor#8 and #9, not yet in a
+# release: the fork's branch with both, pinned to its commit. Drop this once
+# a release has them (Bears `bvr`).
+[patch.crates-io]
+zorite-editor = { git = "https://github.com/LHelge/zorite-editor", rev = "2dea6ab" }
