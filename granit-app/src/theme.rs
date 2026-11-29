@@ -31,7 +31,7 @@
 use std::rc::Rc;
 
 use gpui::{px, App, Hsla, Pixels, SharedString, Window, WindowAppearance};
-use gpui_kit::component::{Theme, ThemeConfig, ThemeMode, ThemeSet};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode, ThemeSet};
 use granit_types::{Accent, DarkFlavour, FontConfig, ThemeChoice};
 
 use crate::host::Host;
@@ -293,6 +293,35 @@ pub fn sync(window: &mut Window, cx: &mut App) {
         theme.dark_theme = Rc::new(dark);
     });
     Theme::change(mode_for(choice, window.appearance()), None, cx);
+    apply_code_font(cx);
+}
+
+/// The monospace font the Kit's theme came with, kept so the code font
+/// setting can go back to it.
+struct ThemeMonoFont(SharedString);
+
+impl gpui::Global for ThemeMonoFont {}
+
+/// Make the cave's `code_font_family` the theme's monospace font, which
+/// the editor's code, the chat's code blocks and every other monospaced
+/// text draw with; `monospace` (or nothing) is the theme's own.
+fn apply_code_font(cx: &mut App) {
+    if !cx.has_global::<ThemeMonoFont>() {
+        let own = cx.theme().mono_font_family.clone();
+        cx.set_global(ThemeMonoFont(own));
+    }
+    let configured = if cx.has_global::<Host>() {
+        Host::core(cx).lock_config().code_font_family.clone()
+    } else {
+        String::new()
+    };
+    let family = match configured.trim() {
+        "" | MONO_FONT | "ui-monospace" => cx.global::<ThemeMonoFont>().0.clone(),
+        family => SharedString::from(family.to_string()),
+    };
+    if cx.theme().mono_font_family != family {
+        Theme::global_mut(cx).mono_font_family = family;
+    }
 }
 
 /// The open cave's theme choice, dark flavour and accent (following the

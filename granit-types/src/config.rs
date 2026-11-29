@@ -432,6 +432,11 @@ pub struct AppConfig {
     /// follow it. Read it through [`AppConfig::sidebar_item_size`].
     #[serde(default = "default_sidebar_item_size")]
     pub sidebar_item_size: u8,
+    /// The font family of code (inline code, code blocks, and everything
+    /// else the app draws monospaced): an installed family, or `monospace`
+    /// (the default) for the theme's own.
+    #[serde(default = "default_code_font_family")]
+    pub code_font_family: String,
     /// Folder name/path (relative to cave root) where daily notes are stored.
     #[serde(default = "default_daily_note_folder")]
     pub daily_note_folder: String,
@@ -481,6 +486,10 @@ pub const SIDEBAR_ITEM_SIZE: SizeRange = SizeRange {
     max: 18,
 };
 
+fn default_code_font_family() -> String {
+    "monospace".to_string()
+}
+
 fn default_icon_size() -> u8 {
     ICON_SIZE.default
 }
@@ -525,6 +534,7 @@ impl Default for AppConfig {
             icon_size: ICON_SIZE.default,
             rail_icon_size: RAIL_ICON_SIZE.default,
             sidebar_item_size: SIDEBAR_ITEM_SIZE.default,
+            code_font_family: default_code_font_family(),
             daily_note_folder: "Daily".to_string(),
             daily_note_template_slug: None,
             backup: crate::BackupConfig::default(),

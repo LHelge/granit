@@ -101,8 +101,11 @@ impl CoreState {
             rag: rag_index_action(&old.agent.rag, &new.agent.rag),
             theme: new.theme != old.theme
                 || new.dark_flavour != old.dark_flavour
-                || new.accent != old.accent,
+                || new.accent != old.accent
+                // The code font is the theme's monospace font.
+                || new.code_font_family != old.code_font_family,
             fonts: new.markdown_font != old.markdown_font
+                || new.code_font_family != old.code_font_family
                 || new.reading_font != old.reading_font
                 || new.agent_font != old.agent_font,
             config: new,

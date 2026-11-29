@@ -63,7 +63,9 @@ Two surfaces have their own font, each a family and a size in pixels:
 | Note font | `reading_font` | The note editor | `sans-serif` | `16` |
 | Chat font | `agent_font` | The agent chat panel | `sans-serif` | `14` |
 
-The family picker is searchable and lists the theme's own sans-serif and monospace fonts (stored as `sans-serif` and `monospace`) followed by every font installed on your system, each drawn in its own typeface, with a preview line below. Sizes go from 8 to 48. Code in notes always uses the theme's monospace font.
+The family picker is searchable and lists the theme's own sans-serif and monospace fonts (stored as `sans-serif` and `monospace`) followed by every font installed on your system, each drawn in its own typeface, with a preview line below. Sizes go from 8 to 48. Code in notes uses the code font.
+
+The **Code font** is a family only (`code_font_family`, default `monospace`, the theme's own). It is used for inline code and code blocks in notes and in the chat, and for the app's other monospaced text. Choosing "Theme monospace font" for the note or chat font gives them the code font too.
 
 # Sizes {#sizes}
 

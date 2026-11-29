@@ -47,6 +47,7 @@ reading_font:
 agent_font:
   font_family: "Inter"
   font_size: 14
+code_font_family: "JetBrains Mono"
 icon_size: 18
 rail_icon_size: 20
 sidebar_item_size: 14
@@ -129,6 +130,9 @@ The note editor and the chat panel each have their own font. A font block has tw
 | --- | --- | --- | --- |
 | `reading_font` | Note editor | `sans-serif` | `16` |
 | `agent_font` | Agent chat panel | `sans-serif` | `14` |
+
+`code_font_family` (string, default `"monospace"`) is the family of inline code, code blocks and
+the app's other monospaced text: an installed family, or `"monospace"` for the theme's own.
 
 Three sizes in pixels, each changed with a slider on the Appearance page (see [[themes#sizes]]); a
 value outside its range reads as the nearest end:
