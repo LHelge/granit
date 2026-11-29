@@ -28,7 +28,7 @@ Below the bar, the note is laid out as a page: a centred column, at most 680 pix
 
 - **Icon** — click it to pick one from a searchable grid, or choose **Remove icon**.
 - **Title** — click it to rename the note. Enter or clicking away applies the new name, Escape cancels. A rename also rewrites every wiki-link pointing at the note (see [[cave-rules]]).
-- **Tags** — each tag is a pill; hover it for its remove button. Click **Add tag**, type, and press Enter or a comma to add one. Tags are trimmed and lowercased.
+- **Tags** — each tag is a pill; hover it for its remove button. Click **Add tag**, type, and press Enter or a comma to add one; clicking elsewhere adds what you typed too. Tags are trimmed and lowercased.
 - **Dates and length** — one line with the created and modified dates, word count, and reading time.
 - **Backlinks** — the same line ends with the number of notes that link to this one; click it to list them, and click one to open it.
 

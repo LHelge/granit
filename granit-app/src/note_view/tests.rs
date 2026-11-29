@@ -2311,3 +2311,41 @@ fn code_and_table_lines_of_the_review_are_monospace(cx: &mut TestAppContext) {
     assert_eq!(mono("| 1 | 2 |"), Some((' ', true)));
     assert_eq!(mono("End"), Some((' ', false)));
 }
+
+#[gpui::test]
+fn a_typed_tag_is_added_when_the_input_loses_the_focus(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    // Focus events reach only an active window.
+    cx.update_window(app.window, |_, window, _| window.activate_window())
+        .unwrap();
+    app.draw(cx);
+    click_selector(&app, "add-tag", cx);
+    update_view(&app, cx, |view, window, cx| {
+        view.type_tag(" Idea ", false, window, cx);
+    });
+    app.draw(cx);
+    assert_eq!(
+        read(dir.path(), "sub/b.md"),
+        NOTE_B,
+        "not added while typing"
+    );
+
+    // A click elsewhere: the editor takes the focus.
+    update_editor(&app, cx, |editor, window, cx| editor.focus(window, cx));
+    app.draw(cx);
+    cx.run_until_parked();
+
+    assert_eq!(header_tags(&app, cx), vec!["idea"]);
+    assert!(read(dir.path(), "sub/b.md").contains("idea"));
+    let view = view(&app, cx);
+    assert_eq!(
+        cx.read_entity(&view, |view, cx| view.tag_input_text(cx)),
+        ""
+    );
+    // The input is the pill again.
+    app.draw(cx);
+    let pill = VisualTestContext::from_window(app.window, cx).debug_bounds("add-tag");
+    assert!(pill.is_some());
+}

@@ -128,8 +128,10 @@ impl Header {
                 InputEvent::Change if input.read(cx).value().contains(',') => {
                     this.commit_tags(false, window, cx)
                 }
-                // Left empty, the input goes back to being the pill.
-                InputEvent::Blur if input.read(cx).value().trim().is_empty() => {
+                // Leaving the input adds what was typed, like Enter; the
+                // input goes back to being the pill.
+                InputEvent::Blur => {
+                    this.commit_tags(true, window, cx);
                     this.header.adding_tag = false;
                     cx.notify();
                 }
