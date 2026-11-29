@@ -380,11 +380,17 @@ fn write_provider<T: 'static>(
     })
 }
 
-fn provider_group(ctx: &SettingsCtx, index: usize, entry: &ProviderEntry) -> SettingGroup {
-    let types = ProviderConfig::TYPES
+/// The type picker's choices, as (`provider_type`, label): every
+/// [`ProviderConfig::TYPES`], in its order.
+pub(super) fn provider_types() -> Vec<(SharedString, SharedString)> {
+    ProviderConfig::TYPES
         .iter()
         .map(|(id, label)| (SharedString::from(*id), SharedString::from(*label)))
-        .collect();
+        .collect()
+}
+
+fn provider_group(ctx: &SettingsCtx, index: usize, entry: &ProviderEntry) -> SettingGroup {
+    let types = provider_types();
     let mut group = SettingGroup::new()
         .title(format!("Provider {}: {}", index + 1, entry.display_name()))
         .item(SettingItem::new(

@@ -20,6 +20,7 @@ pub use rig_core::completion::message::Message;
 use rig_core::completion::{Effort, GenerationOptions, OnUnsupported, Reasoning};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{self, Anthropic};
+use rig_core::providers::gemini::{Gemini, GeminiConfig};
 use rig_core::providers::mistral;
 use rig_core::providers::ollama::{Ollama, OllamaConfig};
 use rig_core::providers::openai::{self, OpenAI, OpenAIConfig};
@@ -362,7 +363,12 @@ pub fn partial_turn(prompt: &str, reply: &str) -> Vec<Message> {
 ///   OpenAI-compatible `/v1`, which rig's `completion` would pick.
 /// - Anthropic: the Messages API, with `max_tokens` filled in when rig's
 ///   catalog does not know the model ([`anthropic_completion_model`]).
+/// - OpenAI: OpenAI's own API on the Responses endpoint (`responses`, the
+///   OpenAI dialect's default route), where reasoning is returned.
+/// - Gemini: the native GenerateContent API.
 /// - Mistral: the OpenAI client in its Mistral dialect, on Chat Completions.
+/// - OpenRouter: the OpenAI client in its OpenRouter dialect, on Chat
+///   Completions.
 /// - OpenAI-compatible: the OpenAI dialect at the configured base URL, always
 ///   on Chat Completions (`chat`), never the Responses API that rig's OpenAI
 ///   dialect defaults to.
@@ -374,13 +380,43 @@ fn completion_model(provider: &ProviderConfig, model: &str) -> DynModel<Completi
         ProviderConfig::Anthropic { api_key } => {
             anthropic_completion_model(&Anthropic::new(api_key.as_str()), model).into()
         }
+        ProviderConfig::OpenAi { api_key } => {
+            openai_model(OpenAIConfig::new(api_key.as_str()), model)
+        }
+        ProviderConfig::Gemini { api_key } => {
+            gemini_model(GeminiConfig::new(api_key.as_str()), model)
+        }
         ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).chat(model).into(),
+        ProviderConfig::OpenRouter { api_key } => {
+            openrouter_model(openrouter_config(api_key), model)
+        }
         ProviderConfig::OpenAiCompatible { api_key, base_url } => {
             openai_compatible_client(api_key, base_url)
                 .chat(model)
                 .into()
         }
     }
+}
+
+/// OpenAI's `model` on the Responses endpoint, as `config` reaches it.
+fn openai_model(config: OpenAIConfig, model: &str) -> DynModel<Completion> {
+    config.client().responses(model).into()
+}
+
+/// Gemini's `model` on GenerateContent, as `config` reaches it.
+fn gemini_model(config: GeminiConfig, model: &str) -> DynModel<Completion> {
+    config.client().completion(model).into()
+}
+
+/// OpenRouter: the OpenAI client in rig's OpenRouter dialect, at its public
+/// base URL.
+fn openrouter_config(api_key: &str) -> OpenAIConfig {
+    OpenAIConfig::with_key(&openai::wire::OPENROUTER, api_key)
+}
+
+/// OpenRouter's `model` on Chat Completions, as `config` reaches it.
+fn openrouter_model(config: OpenAIConfig, model: &str) -> DynModel<Completion> {
+    config.client().chat(model).into()
 }
 
 /// The Ollama daemon at `base_url`, or the local one.
@@ -460,7 +496,10 @@ fn reasoning_options(effort: ReasoningEffort) -> Option<GenerationOptions> {
     )
 }
 
-/// Query the selected provider's API for available models.
+/// Query the selected provider's API for available models: deduplicated by
+/// id, in the provider's order, except OpenRouter's (hundreds of models from
+/// many vendors), which are sorted by name so each vendor's models stand
+/// together ([`sort_by_name`]).
 pub async fn list_models(
     provider: &ProviderConfig,
 ) -> Result<Vec<granit_types::ModelInfo>, AgentError> {
@@ -471,7 +510,12 @@ pub async fn list_models(
         ProviderConfig::Anthropic { api_key } => {
             Anthropic::new(api_key.as_str()).list_models().await?
         }
+        ProviderConfig::OpenAi { api_key } => OpenAI::new(api_key.as_str()).list_models().await?,
+        ProviderConfig::Gemini { api_key } => Gemini::new(api_key.as_str()).list_models().await?,
         ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).list_models().await?,
+        ProviderConfig::OpenRouter { api_key } => {
+            openrouter_config(api_key).client().list_models().await?
+        }
         ProviderConfig::OpenAiCompatible { api_key, base_url } => {
             openai_compatible_client(api_key, base_url)
                 .list_models()
@@ -479,12 +523,22 @@ pub async fn list_models(
         }
     };
 
-    let models = dedup_model_infos(models.into_iter().map(|m| granit_types::ModelInfo {
+    let mut models = dedup_model_infos(models.into_iter().map(|m| granit_types::ModelInfo {
         id: m.id,
         name: m.name,
     }));
+    if matches!(provider, ProviderConfig::OpenRouter { .. }) {
+        sort_by_name(&mut models);
+    }
 
     Ok(models)
+}
+
+/// Sort `models` by their shown name, ignoring case, then by id.
+/// OpenRouter names its models "Vendor: Model", so a vendor's models end up
+/// together.
+fn sort_by_name(models: &mut [granit_types::ModelInfo]) {
+    models.sort_by_cached_key(|model| (model.display_name().to_lowercase(), model.id.clone()));
 }
 
 fn dedup_model_infos(
@@ -832,6 +886,20 @@ mod tests {
     /// answers 400, so the call fails without a retry; nothing leaves the
     /// machine.
     fn request_line_of(model: impl FnOnce(&str) -> DynModel<Completion>) -> String {
+        answer_once(
+            b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{}",
+            model,
+        )
+        .0
+    }
+
+    /// Send one completion through `model` to a loopback server that
+    /// answers `response` (an error status, so the call fails without a
+    /// retry). Returns the request line it received and the call's error.
+    fn answer_once(
+        response: &'static [u8],
+        model: impl FnOnce(&str) -> DynModel<Completion>,
+    ) -> (String, String) {
         use std::io::{Read, Write};
 
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -847,11 +915,7 @@ mod tests {
                 }
                 head.extend_from_slice(&buf[..n]);
             }
-            socket
-                .write_all(
-                    b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{}",
-                )
-                .unwrap();
+            socket.write_all(response).unwrap();
             let head = String::from_utf8_lossy(&head).into_owned();
             head.lines().next().unwrap_or_default().to_string()
         });
@@ -868,8 +932,12 @@ mod tests {
             )
             .await
         });
-        assert!(matches!(result, Ok(Err(_))), "the 400 fails the call");
-        server.join().unwrap()
+        let error = match result {
+            Ok(Err(error)) => error.to_string(),
+            Ok(Ok(_)) => panic!("the error status fails the call"),
+            Err(_) => panic!("the call timed out"),
+        };
+        (server.join().unwrap(), error)
     }
 
     #[test]
@@ -898,6 +966,132 @@ mod tests {
             )
         });
         assert_eq!(line, "POST /v1/chat/completions HTTP/1.1");
+    }
+
+    #[test]
+    fn openai_sends_to_the_responses_api() {
+        let line = request_line_of(|base_url| {
+            openai_model(
+                OpenAIConfig::new("test-key").with_base_url(format!("{base_url}/v1")),
+                ProviderConfig::OpenAi {
+                    api_key: String::new(),
+                }
+                .default_model(),
+            )
+        });
+        assert_eq!(line, "POST /v1/responses HTTP/1.1");
+    }
+
+    #[test]
+    fn gemini_sends_to_generate_content() {
+        let line = request_line_of(|base_url| {
+            gemini_model(
+                GeminiConfig::new("test-key").with_base_url(base_url),
+                "gemini-4-hydrogen",
+            )
+        });
+        assert_eq!(
+            line,
+            "POST /v1beta/models/gemini-4-hydrogen:generateContent HTTP/1.1"
+        );
+    }
+
+    #[test]
+    fn openrouter_sends_to_chat_completions() {
+        let line = request_line_of(|base_url| {
+            openrouter_model(
+                openrouter_config("test-key").with_base_url(format!("{base_url}/api/v1")),
+                "anthropic/claude-sonnet-5.5",
+            )
+        });
+        assert_eq!(line, "POST /api/v1/chat/completions HTTP/1.1");
+        // The dialect's own base URL is OpenRouter's.
+        assert_eq!(
+            openrouter_config("k").base_url,
+            "https://openrouter.ai/api/v1"
+        );
+    }
+
+    #[test]
+    fn a_model_without_tools_fails_with_the_providers_reason() {
+        // OpenRouter's answer when no endpoint of a model takes tools.
+        let (_, error) = answer_once(
+            b"HTTP/1.1 404 Not Found\r\ncontent-length: 75\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{\"error\":{\"message\":\"No endpoints found that support tool use\",\"code\":404}}",
+            |base_url| {
+                openrouter_model(
+                    openrouter_config("test-key").with_base_url(base_url),
+                    "some/tool-less-model",
+                )
+            },
+        );
+        assert!(
+            error.contains("No endpoints found that support tool use"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_hosted_providers_build_with_an_api_key() {
+        for provider in [
+            ProviderConfig::OpenAi {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::Gemini {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::OpenRouter {
+                api_key: "test-key".to_string(),
+            },
+        ] {
+            let config = provider_config(ProviderEntry {
+                name: None,
+                provider: provider.clone(),
+            });
+            let result = Agent::from_config(&config, empty_cave(), None);
+            assert!(result.is_ok(), "{provider:?} builds");
+
+            // Without a key it does not, and says which provider.
+            let mut empty = config.clone();
+            empty.providers[0].provider.set_api_key("");
+            let err = Agent::from_config(&empty, empty_cave(), None).unwrap_err();
+            assert!(
+                err.to_string().contains(provider.label()),
+                "{provider:?}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn models_sorted_by_name_group_by_vendor() {
+        let model = |id: &str, name: Option<&str>| ModelInfo {
+            id: id.to_string(),
+            name: name.map(String::from),
+        };
+        let mut models = vec![
+            model("openai/gpt-6.2-sol", Some("OpenAI: GPT-6.2 Sol")),
+            model(
+                "anthropic/claude-sonnet-5.5",
+                Some("Anthropic: Claude Sonnet 5.5"),
+            ),
+            model("zeta/unnamed", None),
+            model("openai/gpt-6-luna", Some("openai: GPT-6 Luna")),
+            model(
+                "anthropic/claude-haiku-5.5",
+                Some("Anthropic: Claude Haiku 5.5"),
+            ),
+        ];
+        sort_by_name(&mut models);
+        let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            [
+                "anthropic/claude-haiku-5.5",
+                "anthropic/claude-sonnet-5.5",
+                "openai/gpt-6-luna",
+                "openai/gpt-6.2-sol",
+                "zeta/unnamed",
+            ]
+        );
     }
 
     #[test]
@@ -1055,7 +1249,16 @@ mod tests {
             ProviderConfig::Anthropic {
                 api_key: "test-key".to_string(),
             },
+            ProviderConfig::OpenAi {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::Gemini {
+                api_key: "test-key".to_string(),
+            },
             ProviderConfig::Mistral {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::OpenRouter {
                 api_key: "test-key".to_string(),
             },
             ProviderConfig::OpenAiCompatible {
@@ -1063,6 +1266,7 @@ mod tests {
                 base_url: "http://localhost:1234/v1".to_string(),
             },
         ];
+        assert_eq!(providers.len(), ProviderConfig::TYPES.len());
         let names: Vec<String> = providers
             .iter()
             .map(|provider| {
@@ -1071,7 +1275,19 @@ mod tests {
                 model.name().to_string()
             })
             .collect();
-        assert_eq!(names, ["ollama", "anthropic", "mistral", "openai"]);
+        assert_eq!(
+            names,
+            [
+                "ollama",
+                "anthropic",
+                "openai",
+                // rig's catalog key for Gemini's API.
+                "gcp.gemini",
+                "mistral",
+                "openrouter",
+                "openai"
+            ]
+        );
     }
 
     #[tokio::test]

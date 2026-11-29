@@ -159,6 +159,9 @@ impl<'de> Deserialize<'de> for ReasoningEffort {
 ///   - provider: anthropic
 ///     api_key: sk-ant-...
 /// ```
+///
+/// The tag `openai` is the generic OpenAI-compatible endpoint (caves have
+/// it with a `base_url`); OpenAI's own API is `openai-api`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "provider", rename_all = "lowercase")]
 pub enum ProviderConfig {
@@ -169,7 +172,20 @@ pub enum ProviderConfig {
     Anthropic {
         api_key: String,
     },
+    /// OpenAI's own API, on its Responses endpoint.
+    #[serde(rename = "openai-api")]
+    OpenAi {
+        api_key: String,
+    },
+    /// Google Gemini, on its native GenerateContent API.
+    Gemini {
+        api_key: String,
+    },
     Mistral {
+        api_key: String,
+    },
+    /// OpenRouter, the gateway to many vendors' models.
+    OpenRouter {
         api_key: String,
     },
     /// Any OpenAI/ChatGPT-compatible endpoint, configured with a custom base URL.
@@ -186,43 +202,63 @@ impl ProviderConfig {
         match self {
             Self::Ollama { .. } => "qwen3.5:9b",
             Self::Anthropic { .. } => "claude-sonnet-4-6",
+            Self::OpenAi { .. } | Self::OpenAiCompatible { .. } => "gpt-6.2-sol",
+            Self::Gemini { .. } => "gemini-4-hydrogen",
             Self::Mistral { .. } => "mistral-small-latest",
-            Self::OpenAiCompatible { .. } => "gpt-4o-mini",
+            Self::OpenRouter { .. } => "anthropic/claude-sonnet-5.5",
         }
     }
 
-    /// Short lowercase label for the provider variant (e.g. `"ollama"`).
+    /// Short lowercase label for the provider variant (e.g. `"ollama"`): its
+    /// serialized tag.
     pub fn provider_type(&self) -> &str {
         match self {
             Self::Ollama { .. } => "ollama",
             Self::Anthropic { .. } => "anthropic",
+            Self::OpenAi { .. } => "openai-api",
+            Self::Gemini { .. } => "gemini",
             Self::Mistral { .. } => "mistral",
+            Self::OpenRouter { .. } => "openrouter",
             Self::OpenAiCompatible { .. } => "openai",
         }
     }
 
     /// The provider types, as (`provider_type`, label), in the order the
     /// settings offer them.
-    pub const TYPES: [(&'static str, &'static str); 4] = [
+    pub const TYPES: [(&'static str, &'static str); 7] = [
         ("ollama", "Ollama"),
         ("anthropic", "Anthropic"),
+        ("openai-api", "OpenAI"),
+        ("gemini", "Gemini"),
         ("mistral", "Mistral"),
+        ("openrouter", "OpenRouter"),
         ("openai", "OpenAI-compatible"),
     ];
+
+    /// What the settings call this provider's type: its [`Self::TYPES`]
+    /// label.
+    pub fn label(&self) -> &'static str {
+        let kind = self.provider_type();
+        Self::TYPES
+            .iter()
+            .find(|(id, _)| *id == kind)
+            .map(|(_, label)| *label)
+            .unwrap_or_default()
+    }
 
     /// A provider of `provider_type` with empty fields, or `None` for an
     /// unknown type.
     pub fn empty(provider_type: &str) -> Option<Self> {
+        let api_key = String::new();
         Some(match provider_type {
             "ollama" => Self::Ollama { base_url: None },
-            "anthropic" => Self::Anthropic {
-                api_key: String::new(),
-            },
-            "mistral" => Self::Mistral {
-                api_key: String::new(),
-            },
+            "anthropic" => Self::Anthropic { api_key },
+            "openai-api" => Self::OpenAi { api_key },
+            "gemini" => Self::Gemini { api_key },
+            "mistral" => Self::Mistral { api_key },
+            "openrouter" => Self::OpenRouter { api_key },
             "openai" => Self::OpenAiCompatible {
-                api_key: String::new(),
+                api_key,
                 base_url: String::new(),
             },
             _ => return None,
@@ -235,7 +271,11 @@ impl ProviderConfig {
         match self {
             Self::Ollama { base_url } => Some(base_url.as_deref().unwrap_or_default()),
             Self::OpenAiCompatible { base_url, .. } => Some(base_url),
-            Self::Anthropic { .. } | Self::Mistral { .. } => None,
+            Self::Anthropic { .. }
+            | Self::OpenAi { .. }
+            | Self::Gemini { .. }
+            | Self::Mistral { .. }
+            | Self::OpenRouter { .. } => None,
         }
     }
 
@@ -247,7 +287,11 @@ impl ProviderConfig {
                 *base_url = (!url.trim().is_empty()).then(|| url.to_string());
             }
             Self::OpenAiCompatible { base_url, .. } => *base_url = url.to_string(),
-            Self::Anthropic { .. } | Self::Mistral { .. } => {}
+            Self::Anthropic { .. }
+            | Self::OpenAi { .. }
+            | Self::Gemini { .. }
+            | Self::Mistral { .. }
+            | Self::OpenRouter { .. } => {}
         }
     }
 
@@ -255,7 +299,10 @@ impl ProviderConfig {
     pub fn api_key(&self) -> Option<&str> {
         match self {
             Self::Anthropic { api_key }
+            | Self::OpenAi { api_key }
+            | Self::Gemini { api_key }
             | Self::Mistral { api_key }
+            | Self::OpenRouter { api_key }
             | Self::OpenAiCompatible { api_key, .. } => Some(api_key),
             Self::Ollama { .. } => None,
         }
@@ -265,7 +312,10 @@ impl ProviderConfig {
     pub fn set_api_key(&mut self, key: &str) {
         match self {
             Self::Anthropic { api_key }
+            | Self::OpenAi { api_key }
+            | Self::Gemini { api_key }
             | Self::Mistral { api_key }
+            | Self::OpenRouter { api_key }
             | Self::OpenAiCompatible { api_key, .. } => *api_key = key.to_string(),
             Self::Ollama { .. } => {}
         }
@@ -304,23 +354,26 @@ impl ProviderEntry {
                     base_url.as_deref().unwrap_or("localhost:11434")
                 )
             }
-            ProviderConfig::Anthropic { .. } => "Anthropic".to_string(),
-            ProviderConfig::Mistral { .. } => "Mistral".to_string(),
             ProviderConfig::OpenAiCompatible { base_url, .. } => {
-                format!("OpenAI ({base_url})")
+                format!("OpenAI-compatible ({base_url})")
             }
+            provider => provider.label().to_string(),
         }
     }
 
     pub fn validate(&self) -> Result<(), String> {
+        let label = self.provider.label();
         match &self.provider {
             ProviderConfig::Ollama { .. } => Ok(()),
-            ProviderConfig::Anthropic { api_key } => validate_api_key("Anthropic", api_key),
-            ProviderConfig::Mistral { api_key } => validate_api_key("Mistral", api_key),
+            ProviderConfig::Anthropic { api_key }
+            | ProviderConfig::OpenAi { api_key }
+            | ProviderConfig::Gemini { api_key }
+            | ProviderConfig::Mistral { api_key }
+            | ProviderConfig::OpenRouter { api_key } => validate_api_key(label, api_key),
             ProviderConfig::OpenAiCompatible { api_key, base_url } => {
-                validate_api_key("OpenAI", api_key)?;
+                validate_api_key(label, api_key)?;
                 if base_url.trim().is_empty() {
-                    return Err("OpenAI provider requires a base URL".to_string());
+                    return Err(format!("{label} provider requires a base URL"));
                 }
                 Ok(())
             }
@@ -755,8 +808,26 @@ mod tests {
             },
             ProviderEntry {
                 name: None,
+                provider: ProviderConfig::OpenAi {
+                    api_key: "openai-native".into(),
+                },
+            },
+            ProviderEntry {
+                name: Some("Google".into()),
+                provider: ProviderConfig::Gemini {
+                    api_key: "gemini-test".into(),
+                },
+            },
+            ProviderEntry {
+                name: None,
                 provider: ProviderConfig::Mistral {
                     api_key: "mist-test".into(),
+                },
+            },
+            ProviderEntry {
+                name: None,
+                provider: ProviderConfig::OpenRouter {
+                    api_key: "or-test".into(),
                 },
             },
             ProviderEntry {
@@ -771,6 +842,8 @@ mod tests {
         let yaml = serde_yml::to_string(&entries).unwrap();
         let parsed: Vec<ProviderEntry> = serde_yml::from_str(&yaml).unwrap();
         assert_eq!(parsed, entries);
+        // Every type is covered.
+        assert_eq!(entries.len(), ProviderConfig::TYPES.len());
     }
 
     #[test]
@@ -842,7 +915,126 @@ mod tests {
                 base_url: "https://api.openai.com/v1".into(),
             },
         };
-        assert_eq!(openai.display_name(), "OpenAI (https://api.openai.com/v1)");
+        assert_eq!(
+            openai.display_name(),
+            "OpenAI-compatible (https://api.openai.com/v1)"
+        );
+
+        for (kind, label) in [
+            ("openai-api", "OpenAI"),
+            ("gemini", "Gemini"),
+            ("openrouter", "OpenRouter"),
+        ] {
+            let entry = ProviderEntry {
+                name: None,
+                provider: ProviderConfig::empty(kind).unwrap(),
+            };
+            assert_eq!(entry.display_name(), label);
+        }
+    }
+
+    #[test]
+    fn the_types_are_offered_in_order_with_their_labels() {
+        let labels: Vec<&str> = ProviderConfig::TYPES
+            .iter()
+            .map(|(kind, label)| {
+                assert_eq!(ProviderConfig::empty(kind).unwrap().label(), *label);
+                *label
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            [
+                "Ollama",
+                "Anthropic",
+                "OpenAI",
+                "Gemini",
+                "Mistral",
+                "OpenRouter",
+                "OpenAI-compatible"
+            ]
+        );
+    }
+
+    #[test]
+    fn the_hosted_providers_need_only_an_api_key() {
+        for (kind, label) in [
+            ("openai-api", "OpenAI"),
+            ("gemini", "Gemini"),
+            ("openrouter", "OpenRouter"),
+        ] {
+            let mut provider = ProviderConfig::empty(kind).unwrap();
+            assert_eq!(provider.base_url(), None, "{kind}");
+            provider.set_base_url("https://ignored");
+            assert_eq!(provider.base_url(), None, "{kind}");
+            assert_eq!(provider.api_key(), Some(""), "{kind}");
+            assert!(!provider.default_model().is_empty(), "{kind}");
+
+            let mut entry = ProviderEntry {
+                name: None,
+                provider,
+            };
+            let err = entry.validate().expect_err("an empty key fails");
+            assert_eq!(err, format!("{label} provider requires an API key"));
+            entry.provider.set_api_key("  ");
+            assert!(entry.validate().is_err(), "{kind}: a blank key fails");
+            entry.provider.set_api_key("sk-test");
+            assert_eq!(entry.validate(), Ok(()), "{kind}");
+            assert_eq!(entry.provider.api_key(), Some("sk-test"));
+        }
+    }
+
+    #[test]
+    fn a_generic_openai_provider_of_the_current_version_loads_unchanged() {
+        // As this version writes it to `config.yml`.
+        let yaml = "providers:\n- name: Local LLM\n  provider: openai\n  api_key: sk-local\n  base_url: http://localhost:1234/v1\nselected_provider: 0\n";
+        let config: AgentConfig = serde_yml::from_str(yaml).unwrap();
+        assert_eq!(
+            config.providers[0].provider,
+            ProviderConfig::OpenAiCompatible {
+                api_key: "sk-local".into(),
+                base_url: "http://localhost:1234/v1".into(),
+            }
+        );
+        // Written back with the same tag and fields.
+        let written = serde_yml::to_string(&config.providers).unwrap();
+        assert_eq!(
+            written,
+            "- name: Local LLM\n  provider: openai\n  api_key: sk-local\n  base_url: \"http://localhost:1234/v1\""
+        );
+        let again: AgentConfig =
+            serde_yml::from_str(&serde_yml::to_string(&config).unwrap()).unwrap();
+        assert_eq!(again, config);
+    }
+
+    #[test]
+    fn the_new_providers_serialize_with_their_own_tags() {
+        for (provider, tag) in [
+            (
+                ProviderConfig::OpenAi {
+                    api_key: "sk".into(),
+                },
+                "openai-api",
+            ),
+            (
+                ProviderConfig::Gemini {
+                    api_key: "sk".into(),
+                },
+                "gemini",
+            ),
+            (
+                ProviderConfig::OpenRouter {
+                    api_key: "sk".into(),
+                },
+                "openrouter",
+            ),
+        ] {
+            let yaml = serde_yml::to_string(&provider).unwrap();
+            assert_eq!(yaml, format!("provider: {tag}\napi_key: sk"));
+            assert_eq!(provider.provider_type(), tag);
+            let parsed: ProviderConfig = serde_yml::from_str(&yaml).unwrap();
+            assert_eq!(parsed, provider);
+        }
     }
 
     #[test]
