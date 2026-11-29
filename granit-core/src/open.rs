@@ -127,8 +127,9 @@ pub fn build_vector_index(
         state.set_vector_index(Some(index.clone()));
         // ensure_agent snapshots the vector index when it builds the agent,
         // so an agent built before the index was ready would never see RAG.
-        // Reset so the next message rebuilds it with the index.
-        state.reset_agent();
+        // Refresh it so the next message rebuilds it with the index; the
+        // conversation (its history, the generation) stays.
+        state.refresh_agent();
 
         if let Err(e) = index.rebuild().await {
             warn!("vector index rebuild failed: {e}");

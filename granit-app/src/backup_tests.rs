@@ -635,3 +635,75 @@ fn the_no_cave_screen_offers_a_disaster_restore(cx: &mut TestAppContext) {
     app.draw(cx);
     assert_eq!(cx.update(|cx| Host::cave_path(cx)), None);
 }
+
+/// While a restore replaces the open cave, a reply that finishes writes no
+/// conversation for it (the folder may be moved aside under the write);
+/// once the restore ends without another cave, saving goes on.
+#[gpui::test]
+async fn no_conversation_is_written_while_a_restore_replaces_the_cave(cx: &mut TestAppContext) {
+    use granit_core::agent::{AgentStream, AgentStreamItem, FinishedTurn};
+    use granit_core::cave::conversation::conversation_path;
+
+    let dir = fixture_cave();
+    let options = HostOptions {
+        save_conversation: true,
+        ..HostOptions::default()
+    };
+    let app = App::start(options, StartupCave::Open(dir.path().to_path_buf()), cx);
+    cx.executor().allow_parking();
+    let backend = HangingBackend::new();
+    let url = backend.url();
+    cx.update(|cx| {
+        config_ops::update_config(cx, |config| {
+            config.backup.backend_url = url;
+            config.backup.api_key = "grnt_test".into();
+        })
+    })
+    .unwrap();
+    let chat = cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone());
+    let finish_a_reply = |text: &'static str, cx: &mut TestAppContext| {
+        let generation = cx.update(|cx| Host::core(cx).agent_generation());
+        let items = vec![
+            Ok(AgentStreamItem::Text(text.into())),
+            Ok(AgentStreamItem::Done(FinishedTurn::default())),
+        ];
+        chat.update(cx, |chat, cx| {
+            chat.run_stream(
+                async move { Ok(AgentStream::from_items(items)) },
+                "hi".into(),
+                generation,
+                cx,
+            );
+            chat.take_stream().unwrap()
+        })
+    };
+    let path = conversation_path(dir.path());
+
+    restore_in_place(&app, cx);
+    assert_eq!(
+        cx.update(|cx| BackupOps::running(cx)),
+        Some(Running::Restore(RestoreStage::Downloading))
+    );
+    assert!(cx.update(|cx| crate::chat_ops::is_suspended(dir.path(), cx)));
+    finish_a_reply("During the restore.", cx).await;
+    cx.run_until_parked();
+    cx.update(crate::chat_ops::flush);
+    assert!(
+        !path.exists(),
+        "nothing written for the cave being replaced"
+    );
+
+    // The restore fails without closing the cave: saving goes on.
+    drop(backend);
+    wait_until(cx, |cx| cx.update(|cx| BackupOps::running(cx)).is_none());
+    assert_eq!(
+        cx.update(|cx| Host::cave_path(cx)),
+        Some(dir.path().to_path_buf())
+    );
+    assert!(!cx.update(|cx| crate::chat_ops::is_suspended(dir.path(), cx)));
+    finish_a_reply("After it.", cx).await;
+    cx.run_until_parked();
+    cx.update(crate::chat_ops::flush);
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert!(saved.contains("After it."), "{saved}");
+}

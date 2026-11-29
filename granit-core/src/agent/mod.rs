@@ -234,6 +234,22 @@ impl Agent {
         self.history_len = 0;
     }
 
+    /// The history's turns, oldest first, each the messages one run
+    /// committed: what a saved conversation keeps.
+    pub fn history_turns(&self) -> Vec<Vec<Message>> {
+        self.turns.iter().cloned().collect()
+    }
+
+    /// Replace the history with `turns` (a saved conversation's), oldest
+    /// first, each recorded as [`Self::record_turn`] would, so it is
+    /// trimmed to `max_history` the same way.
+    pub fn load_history(&mut self, turns: Vec<Vec<Message>>) {
+        self.clear_history();
+        for turn in turns {
+            self.record_turn(turn);
+        }
+    }
+
     /// Clone the agent and snapshot the current history, its turns' messages
     /// in order, for use across await points.
     pub fn snapshot(&self) -> (Self, Vec<Message>) {
@@ -1584,6 +1600,24 @@ mod tests {
         // An empty turn changes nothing.
         agent.record_turn(Vec::new());
         assert_eq!(agent.history_len(), 9);
+    }
+
+    #[tokio::test]
+    async fn a_loaded_history_replaces_the_turns_and_is_trimmed_alike() {
+        let config = AgentConfig {
+            max_history: 6,
+            ..AgentConfig::default()
+        };
+        let mut agent = Agent::from_config(&config, empty_cave(), None).unwrap();
+        agent.record_turn(turn("old", 2));
+
+        agent.load_history(vec![turn("first", 3), turn("second", 2), turn("third", 2)]);
+        assert_eq!(
+            agent.history_turns(),
+            vec![turn("second", 2), turn("third", 2)],
+            "the old turn is gone, and the oldest loaded one did not fit"
+        );
+        assert_eq!(agent.history_len(), 4);
     }
 
     #[tokio::test]

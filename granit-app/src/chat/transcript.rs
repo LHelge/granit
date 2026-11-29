@@ -11,10 +11,11 @@
 //! for `TextViewState::push_str`; the document only ever grows until it is
 //! cleared.
 
+use granit_core::markdown::Markdown;
 use granit_types::ToolCallInfo;
 
 use super::thought::{self, OpenThoughts};
-use super::wiki_links::WikiLinkRewriter;
+use super::wiki_links::{WikiLinkRewriter, WIKI_SCHEME};
 
 /// The surface name of a user message.
 pub const USER_SURFACE: &str = "user";
@@ -72,8 +73,23 @@ pub struct Transcript {
 }
 
 impl Transcript {
+    /// The transcript of a finished conversation's `source` (a saved one):
+    /// its thoughts found again in the source, all closed, and its wiki-link
+    /// targets handed out by [`Self::take_targets`] to be resolved. Where
+    /// they are is granit-core's to say (`Markdown::fenced_block_starts`,
+    /// `Markdown::link_destinations`), not a parser here.
+    pub fn restored(source: String) -> Self {
+        let thoughts = Markdown::fenced_block_starts(&source, thought::THOUGHT);
+        let targets = Markdown::link_destinations(&source, WIKI_SCHEME);
+        Self {
+            source,
+            thoughts,
+            targets,
+            ..Self::default()
+        }
+    }
+
     /// The whole document.
-    #[cfg(test)]
     pub fn source(&self) -> &str {
         &self.source
     }
@@ -325,6 +341,29 @@ mod tests {
         transcript.clear();
         assert!(transcript.thoughts().is_empty());
         assert!(!transcript.is_thought_open(first));
+    }
+
+    #[test]
+    fn a_restored_transcript_finds_its_thoughts_and_links_again() {
+        let mut transcript = Transcript::default();
+        transcript.push_user("See [[a]]");
+        transcript.push_thought(4, "Because [[not a link]].");
+        transcript.push_reply("So [[b|the b]], ");
+        transcript.push_thought(1, "");
+        transcript.push_reply("and `[[code]]`.");
+        transcript.finish_reply();
+        let thoughts = transcript.thoughts().to_vec();
+
+        let mut restored = Transcript::restored(transcript.source().to_string());
+        assert_eq!(restored.source(), transcript.source());
+        assert_eq!(restored.thoughts(), thoughts, "at the offsets they had");
+        assert!(!restored.is_thought_open(thoughts[0]), "closed");
+        assert!(restored.toggle_thought(thoughts[0]));
+        assert_eq!(restored.take_targets(), ["a", "b"]);
+
+        // It goes on growing like any transcript.
+        let pushed = restored.push_user("More");
+        assert_eq!(pushed, "\n\n> [!user]\n> More\n\n");
     }
 
     #[test]

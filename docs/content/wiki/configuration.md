@@ -14,6 +14,20 @@ Most settings have sensible defaults and can be changed in the app's settings, s
 to edit `config.yml` by hand. This page documents every user-facing key for the times you do. Any
 key you omit falls back to its default, so a minimal config file is valid.
 
+# What lives in `.granit/`
+
+| Path | What it holds |
+|---|---|
+| `config.yml` | The cave's settings, described on this page. |
+| `templates/` | Note [[templates]]. |
+| `agent/` | The agent's `system.md` ([[system-prompt]]), `skills/` and `tasks/` ([[skills-and-tasks]]). |
+| `presentations/` | Slide templates kept from earlier versions. |
+| `conversation.json` | The chat's saved conversation, restored when the cave opens and deleted by **New conversation** (see [[ai-agent#saved-conversation]]). |
+| `embeddings.bin` | The cache of the RAG index, rebuilt when missing (see [[agent-tools-and-rag]]). |
+| `backup.key` | The cached backup key (see [[#backup]]). |
+
+Everything here except `embeddings.bin` and `backup.key` goes into [[backups]].
+
 # The settings
 
 The settings button at the bottom of the icon rail, or `Cmd/Ctrl+,`, shows the settings in the main area

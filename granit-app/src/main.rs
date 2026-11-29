@@ -35,6 +35,7 @@ mod assets;
 mod backup_ops;
 mod cave_ops;
 mod chat;
+mod chat_ops;
 mod clipboard;
 mod config_ops;
 mod disaster_restore;

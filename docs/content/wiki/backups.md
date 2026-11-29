@@ -16,7 +16,8 @@ until you [[#deleting-snapshots|delete them]].
 
 When you press **Back up now** (in **Settings → Backup**), Granit:
 
-1. Packs the cave — notes, attachments, and the `.granit/` configuration and templates —
+1. Packs the cave — notes, attachments, and the `.granit/` configuration, templates and
+   the chat's [[ai-agent#saved-conversation|saved conversation]] (`.granit/conversation.json`) —
    into a `tar` + `zstd` archive. Three things are excluded: the local key file
    (`.granit/backup.key`), the regenerable embeddings cache (`.granit/embeddings.bin`),
    and any `.git` directory.

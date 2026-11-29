@@ -30,10 +30,12 @@
 //! call of it reaches the new cave. Changing the provider,
 //! model or mode saves the cave's config, resets the agent and cancels a
 //! running reply, as the Tauri app does; "New conversation" clears the
-//! agent's history. History lives in the agent, per session: a finished
-//! reply is recorded as the messages of its run (`FinishedTurn`, tool calls
-//! and results included), a stopped one as the prompt and the text that
-//! arrived.
+//! agent's history. History lives in the agent: a finished reply is
+//! recorded as the messages of its run (`FinishedTurn`, tool calls and
+//! results included), a stopped one as the prompt and the text that
+//! arrived. After every turn the conversation (transcript, history, meter)
+//! is saved in the cave ([`crate::chat_ops`]) and restored when the cave
+//! opens again.
 
 mod delete_card;
 mod links;
@@ -73,6 +75,7 @@ use log::warn;
 use crate::agent_ops;
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
+use crate::chat_ops;
 use crate::config_ops::{self, ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
@@ -220,6 +223,13 @@ pub struct ChatPanel {
     /// The tokens the conversation used and how full the model's context
     /// is, for the meter in the composer's footer; reset with the chat.
     usage: ConversationUsage,
+    /// The agent generation whose history the conversation was last saved
+    /// (or restored) with; `None` while nothing is saved.
+    saved_generation: Option<u64>,
+    /// The cave the conversation belongs to (the one open at the last
+    /// `CaveEvent::Opened`): it is saved for that cave only, never for one
+    /// installed since.
+    cave: Option<std::path::PathBuf>,
     /// The prompt last handed to the agent, for tests.
     #[cfg(test)]
     last_prompt: Option<String>,
@@ -274,6 +284,12 @@ impl ChatPanel {
                 cx.subscribe(&ConfigEvents::entity(cx), |this, _, event, cx| {
                     this.on_config_event(*event, cx)
                 }),
+                // Quitting mid-reply keeps what arrived, and nothing saved
+                // waits for a background write that may not run.
+                cx.on_app_quit(|this, cx| {
+                    this.leave(cx);
+                    async {}
+                }),
             ];
         let mut this = Self {
             view,
@@ -298,6 +314,8 @@ impl ChatPanel {
             review_card: Default::default(),
             staged_revision: Host::core(cx).pending_edits().revision(),
             usage: ConversationUsage::default(),
+            saved_generation: None,
+            cave: Host::cave_path(cx),
             #[cfg(test)]
             last_prompt: None,
             running: None,
@@ -399,8 +417,60 @@ impl ChatPanel {
     /// Stop the running reply, keeping what arrived of it. The workspace
     /// calls it right before the core swaps caves: the agent's tools act on
     /// whichever cave is installed, so a reply must not outlive its cave.
+    ///
+    /// What arrived is recorded like a reply the user stopped, and the
+    /// conversation is saved for the cave it belongs to and written at
+    /// once ([`chat_ops::flush`]): an in-place restore swaps the cave's
+    /// folder next.
     pub fn stop_reply(&mut self, cx: &mut Context<Self>) {
-        self.end_reply(cx);
+        if let Some(exchange) = self.end_reply(cx) {
+            let turn = partial_turn(&exchange.message, &exchange.reply);
+            self.record(turn, None, exchange.generation, cx);
+            self.save(cx);
+            chat_ops::flush(cx);
+        }
+    }
+
+    /// The app quits or its window closes: stop a running reply (saved with
+    /// what arrived, [`Self::stop_reply`]) and write the saved conversation
+    /// now.
+    pub fn leave(&mut self, cx: &mut Context<Self>) {
+        self.stop_reply(cx);
+        chat_ops::flush(cx);
+    }
+
+    /// Save the conversation as it is now for the cave it belongs to: the
+    /// transcript, the meter's totals and the history the agent holds.
+    /// Nothing is written once another cave is installed.
+    fn save(&mut self, cx: &mut Context<Self>) {
+        let Some(cave) = self.cave.clone() else {
+            return;
+        };
+        self.saved_generation = Some(Host::core(cx).agent_generation());
+        chat_ops::save(&cave, self.transcript.source().to_string(), self.usage, cx);
+    }
+
+    /// Show the open cave's saved conversation, if it fits the selected
+    /// provider, model and mode ([`chat_ops::restore`]): the transcript as
+    /// it was, its thoughts closed, its links resolved against the cave as
+    /// it is now, scrolled to the bottom; the meter's totals, tied to this
+    /// agent generation so the next reply adds to them. The history waits
+    /// in the core for the agent to be built.
+    fn restore(&mut self, cx: &mut Context<Self>) {
+        let Some(saved) = chat_ops::restore(cx) else {
+            return;
+        };
+        let generation = Host::core(cx).agent_generation();
+        self.transcript = Transcript::restored(saved.transcript);
+        self.usage = ConversationUsage {
+            generation: Some(generation),
+            ..saved.usage
+        };
+        self.saved_generation = Some(generation);
+        let source = self.transcript.source().to_string();
+        self.view.update(cx, |view, cx| view.set_text(&source, cx));
+        self.follow_tail(cx);
+        self.push_view(String::new(), cx);
     }
 
     /// Stop the running reply (if one streams) and hand back its exchange.
@@ -482,6 +552,7 @@ impl ChatPanel {
             // the prompt and the text that arrived stand for it.
             let turn = partial_turn(&exchange.message, &exchange.reply);
             self.record(turn, None, exchange.generation, cx);
+            self.save(cx);
         }
         // Whatever the tools did before the stop, the views catch up.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
@@ -510,10 +581,9 @@ impl ChatPanel {
         {
             self.recorded = Some(messages.clone());
         }
-        let mut agent = core.lock_agent();
-        if let Some(agent) = agent.as_mut() {
-            agent.record_turn(messages);
-        }
+        // Into the agent, or the history waiting for it when the agent was
+        // refreshed (the vector index arrived) while the reply streamed.
+        core.record_turn(messages);
     }
 
     /// The turn last recorded in the agent's history, for tests.
@@ -641,7 +711,22 @@ impl ChatPanel {
             self.drop_stream();
             self.attached.clear();
             self.clear(cx);
+            // From here on the chat is this cave's: its conversation of
+            // last time, when there is one that fits.
+            self.cave = Host::cave_path(cx);
+            self.restore(cx);
         } else {
+            // A skill change resets the agent (its history goes) without
+            // clearing the chat: the saved history follows the agent's.
+            let generation = Host::core(cx).agent_generation();
+            if !self.is_streaming()
+                && !self.transcript.is_empty()
+                && self
+                    .saved_generation
+                    .is_some_and(|saved| saved != generation)
+            {
+                self.save(cx);
+            }
             // The open note's icon may have changed.
             if let Some(active) = self.active_note.take() {
                 self.set_active_note(Some(active.slug), cx);
@@ -662,7 +747,7 @@ impl ChatPanel {
     fn on_config_event(&mut self, event: ConfigEvent, cx: &mut Context<Self>) {
         if event.agent {
             self.drop_stream();
-            self.clear(cx);
+            self.forget(cx);
             if self.models_for.is_some() && agent_ops::selected_provider(cx) != self.models_for {
                 self.load_models(cx);
             }
@@ -958,6 +1043,7 @@ impl ChatPanel {
         pushed.push_str(&self.push_open_thought(running.as_mut(), cx));
         self.push_view(pushed, cx);
         self.record(turn, usage, generation, cx);
+        self.save(cx);
         // Whatever the tools did, the views catch up once more at the end.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
         cx.notify();
@@ -973,6 +1059,7 @@ impl ChatPanel {
         pushed.push_str(&self.push_stopped_calls(running.as_ref()));
         self.push_view(pushed, cx);
         self.show_error(message, cx);
+        self.save(cx);
     }
 
     fn show_error(&mut self, message: &str, cx: &mut Context<Self>) {
@@ -1003,19 +1090,27 @@ impl ChatPanel {
         self.transcript.clear();
         self.links.clear();
         self.usage = ConversationUsage::default();
+        self.saved_generation = None;
         self.view.update(cx, |view, cx| view.set_text("", cx));
         self.follow_tail(cx);
         cx.notify();
     }
 
+    /// Start over in this cave: [`Self::clear`], and delete the saved
+    /// conversation, which would otherwise come back with the cave.
+    fn forget(&mut self, cx: &mut Context<Self>) {
+        self.clear(cx);
+        if let Some(cave) = self.cave.clone() {
+            chat_ops::delete(&cave, cx);
+        }
+    }
+
     /// Start a new conversation: stop the reply, empty the view and the
-    /// agent's history.
+    /// agent's history, and delete the saved conversation.
     pub fn new_conversation(&mut self, cx: &mut Context<Self>) {
         self.drop_stream();
-        self.clear(cx);
-        if let Some(agent) = Host::core(cx).lock_agent().as_mut() {
-            agent.clear_history();
-        }
+        self.forget(cx);
+        Host::core(cx).clear_history();
     }
 
     // ── Provider, model and mode ─────────────────────────────────────
@@ -1028,7 +1123,7 @@ impl ChatPanel {
         match result {
             Ok(true) => {
                 self.drop_stream();
-                self.clear(cx);
+                self.forget(cx);
                 true
             }
             Ok(false) => false,
@@ -1890,5 +1985,7 @@ fn record_links(
     }
 }
 
+#[cfg(test)]
+mod conversation_tests;
 #[cfg(test)]
 mod tests;

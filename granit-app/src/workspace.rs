@@ -56,6 +56,7 @@ use crate::assets::{AppIcon, APP_LOGO};
 use crate::backup_ops::{self, BackupEvent, BackupOps, RestoreOutcome, Running};
 use crate::cave_ops;
 use crate::chat::{ChatEvent, ChatPanel};
+use crate::chat_ops;
 use crate::config_ops::{self, ConfigEvent, ConfigEvents};
 use crate::disaster_restore::{DisasterRestore, DisasterRestoreEvent};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
@@ -690,8 +691,11 @@ impl Workspace {
     /// Write what is pending for the open cave: settings edits waiting for a
     /// typing pause, or field edits and a system prompt that failed to save
     /// (kept in `config_ops` once the settings are closed), and the open
-    /// note's edits.
+    /// note's edits. The chat's saved conversation is written too, so
+    /// none of its writes is still on its way when the cave is switched or
+    /// restored in place.
     fn save_before_switch(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+        chat_ops::flush(cx);
         match &self.settings {
             Some((settings, _)) => settings.update(cx, |settings, cx| settings.flush(cx)),
             None => config_ops::flush_all(cx),
@@ -742,6 +746,8 @@ impl Workspace {
             self.ask_about_pending(AfterReview::CloseWindow, cx);
             return false;
         }
+        // The conversation is saved with what arrived of a running reply.
+        self.chat.update(cx, |chat, cx| chat.leave(cx));
         true
     }
 
@@ -867,6 +873,8 @@ impl Workspace {
                 this.open_error = match result {
                     Ok(()) => notice,
                     Err(err) => {
+                        // No `Opened` ends a restore's suspended writes.
+                        chat_ops::resume(cx);
                         warn!("Could not open the cave at {}: {err}", path.display());
                         Some(format!("Could not open {}: {err}", path.display()).into())
                     }
@@ -920,6 +928,12 @@ impl Workspace {
             // reply's tools must not act on it meanwhile, or on what
             // replaces it.
             self.chat.update(cx, |chat, cx| chat.stop_reply(cx));
+            // Nor may a late write of the chat's conversation land in the
+            // folder moved aside, or over the restored one, until a cave
+            // opens again.
+            if let Some(cave) = Host::cave_path(cx) {
+                chat_ops::suspend(cave, cx);
+            }
         }
         let task = backup_ops::restore(request, cx);
         cx.spawn(async move |this, cx| {
@@ -944,6 +958,9 @@ impl Workspace {
     ) {
         self.note_view.update(cx, |view, cx| view.lock(None, cx));
         let Some(path) = outcome.open else {
+            // No cave opens: the one the restore was for is still the open
+            // one, and its conversation may be saved again.
+            chat_ops::resume(cx);
             return;
         };
         if in_place {
