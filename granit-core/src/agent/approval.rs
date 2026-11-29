@@ -72,7 +72,10 @@ impl DeleteSubject {
     /// (only when it has no entries at all).
     pub fn question(&self) -> String {
         match self {
-            Self::Note { slug } => format!("Delete the note {slug}?"),
+            Self::Note { .. } => {
+                let (before, slug, after) = self.note_question().unwrap_or_default();
+                format!("{before}{slug}{after}")
+            }
             Self::Folder {
                 path,
                 notes: 0,
@@ -93,6 +96,17 @@ impl DeleteSubject {
                     .collect();
                 format!("Delete the folder {path} with {}?", listed(&parts))
             }
+        }
+    }
+
+    /// A note's [`question`](Self::question) split around the note's slug,
+    /// for a host that draws the name as a link: `("Delete the note ",
+    /// "Volvo", "?")`, which joined are the question. `None` for a folder,
+    /// whose question names no note.
+    pub fn note_question(&self) -> Option<(&'static str, &str, &'static str)> {
+        match self {
+            Self::Note { slug } => Some(("Delete the note ", slug, "?")),
+            Self::Folder { .. } => None,
         }
     }
 }
@@ -398,6 +412,10 @@ mod tests {
             slug: "Volvo".into(),
         };
         assert_eq!(note.question(), "Delete the note Volvo?");
+        assert_eq!(
+            note.note_question(),
+            Some(("Delete the note ", "Volvo", "?"))
+        );
         assert_eq!(note.tool(), "delete_note");
         let folder = |notes, files, folders| DeleteSubject::Folder {
             path: "Projects/Old".into(),
@@ -405,6 +423,7 @@ mod tests {
             files,
             folders,
         };
+        assert_eq!(folder(1, 0, 0).note_question(), None);
         let asked = [
             (
                 (3, 40, 2),

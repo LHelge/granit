@@ -129,6 +129,8 @@ With a brain folder set, the default system prompt tells the agent about it in A
 
 A delete cannot be undone, so before the agent deletes a note or a folder it asks you. The reply pauses, the status line says **Waiting for you…**, and a card above the message box says what would go: "Delete the note Volvo?", or for a folder everything in it, since deleting a folder removes all of it: "Delete the folder Projects/Old with 3 notes, 40 other files and 2 folders?" (images, attachments and hidden files and folders count too; "empty" means there is nothing in it at all). If the chat panel is hidden, it opens for the question.
 
+In a note's question the note's name is a link: click it to open the note and look at it before you answer. The question keeps waiting meanwhile.
+
 - **Delete** deletes it, and the reply goes on.
 - **Deny** leaves everything as it is. The tool call's line ends in "— denied", and the agent is told that you declined, so it carries on without it. Escape on the card denies too.
 

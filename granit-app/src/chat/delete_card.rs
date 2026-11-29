@@ -5,7 +5,9 @@
 //! composer with the question the core words ("Delete the folder
 //! Projects/Old with 3 notes, 40 other files and 2 folders?") and two
 //! buttons, Deny and Delete (in the danger colour); Escape on the card
-//! denies too. A request shows a hidden chat panel
+//! denies too. A note's name in the question is a link that opens the note
+//! (`delete-confirm-note`), the request still waiting; a folder's question
+//! has none. A request shows a hidden chat panel
 //! ([`super::ChatEvent::ShowPanel`]). Deny takes the focus only when the
 //! focus is in the chat panel or nowhere, so typing in a note never answers
 //! the card; after the answer the focus goes back where it was (the
@@ -18,8 +20,8 @@
 //! so nothing is deleted after the reply was stopped.
 
 use gpui::{
-    div, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
-    ParentElement as _, SharedString, Styled as _, Window,
+    div, AnyElement, Context, FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -27,7 +29,7 @@ use gpui_kit::component::{
 };
 use granit_core::agent::ApprovalRequest;
 
-use super::ChatPanel;
+use super::{ChatEvent, ChatPanel};
 use crate::ui;
 
 /// The key context of the chat panel's root, by which the card tells
@@ -170,7 +172,7 @@ impl ChatPanel {
                         cx.stop_propagation();
                     }
                 }))
-                .child(div().child(SharedString::from(request.subject.question())))
+                .child(self.render_delete_question(request, cx))
                 .child(
                     h_flex()
                         .gap_2()
@@ -202,6 +204,44 @@ impl ChatPanel {
                         ),
                 ),
         )
+    }
+
+    /// The card's question. A note's name is a link like the chat's that
+    /// opens the note ([`ChatEvent::OpenNote`]), so it can be looked at
+    /// before answering; opening it leaves the request waiting. A folder's
+    /// question is plain text.
+    fn render_delete_question(
+        &self,
+        request: &ApprovalRequest,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let Some((before, slug, after)) = request.subject.note_question() else {
+            return div()
+                .child(SharedString::from(request.subject.question()))
+                .into_any_element();
+        };
+        let link = cx.theme().link;
+        let target = slug.to_string();
+        h_flex()
+            .flex_wrap()
+            .child(SharedString::from(before))
+            .child(
+                div()
+                    .id("delete-confirm-note")
+                    .debug_selector(|| "delete-confirm-note".into())
+                    .cursor_pointer()
+                    .text_color(link)
+                    .hover(|style| style.underline())
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(ChatEvent::OpenNote {
+                            slug: target.clone(),
+                            anchor: None,
+                        })
+                    }))
+                    .child(SharedString::from(slug.to_string())),
+            )
+            .child(SharedString::from(after))
+            .into_any_element()
     }
 }
 
