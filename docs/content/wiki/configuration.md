@@ -292,9 +292,13 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
   per tool. See [[agent-tools-and-rag]] for the available tool names.
 - `tool_config` — per-tool settings:
   - `web_search`:
-    - `api_key` (string, optional) — Brave Search API key. Required for the `web_search` tool to
-      work.
-    - `max_results` (number, default `5`) — maximum search results returned.
+    - `api_key` (string, optional) — Brave Search API key. With it, `web_search` searches with
+      Brave (see [[agent-tools-and-rag#web-search]]).
+    - `max_results` (number, default `5`) — maximum Brave search results returned.
+    - `provider_search` (boolean, default `false`) — without a Brave key, let the selected
+      provider search the web itself (Anthropic, OpenAI), billed by the provider per search.
+      The **Use the provider's own web search** switch in the Agent settings. Written only
+      when on.
   - `web_fetch`:
     - `max_output_chars` (number, default `100000`) — maximum characters returned by a single
       `web_fetch` call. A longer page is cut and ends with a notice saying so.

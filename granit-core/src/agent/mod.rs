@@ -7,6 +7,8 @@ pub mod prompt;
 pub mod tools;
 pub mod usage;
 pub mod vectordb;
+#[cfg(test)]
+mod web_search_tests;
 
 pub use crate::state::SharedCave;
 pub use activity::{thought_label, THOUGHT_TAIL_LINES};
@@ -24,7 +26,9 @@ use granit_types::{AgentConfig, AgentMode, ProviderConfig, ReasoningEffort, Tool
 use rig_agent::tool::server::ToolServer;
 /// A conversation message, as the history and [`FinishedTurn`] hold it.
 pub use rig_core::completion::message::Message;
-use rig_core::completion::{CacheRetention, Effort, GenerationOptions, OnUnsupported, Reasoning};
+use rig_core::completion::{
+    CacheRetention, Effort, GenerationOptions, OnUnsupported, ProviderToolDefinition, Reasoning,
+};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{self, Anthropic};
 use rig_core::providers::gemini::{Gemini, GeminiConfig};
@@ -140,9 +144,11 @@ impl Agent {
         let cave_tools = tools::build_toolset(cave.clone(), config, vector_index.as_ref());
         let model = completion_model(&entry.provider, model);
         let window = context_window(&model);
+        let hosted_search = hosted_search_for(config, &entry.provider, &model);
         let inner = configure_agent(
             model,
             cave_tools,
+            hosted_search,
             &system_prompt,
             ask_context(config, vector_index),
             generation_options(config.reasoning, caches_prompts(&entry.provider)),
@@ -167,6 +173,7 @@ impl Agent {
         let inner = configure_agent(
             model,
             tools::build_toolset(cave.clone(), config, None),
+            None,
             system_prompt,
             None,
             generation_options(config.reasoning, true),
@@ -287,14 +294,18 @@ impl Agent {
             ..ItemMapper::default()
         };
         Ok(AgentStream {
-            inner: Box::pin(stream.map(move |item| {
-                item.map(|item| items.map(item)).map_err(|e| {
-                    let error = AgentError::from(e);
-                    if let AgentError::ContextOverflow(reason) = &error {
-                        log::warn!("The conversation outgrew the model's context: {reason}");
+            inner: Box::pin(stream.flat_map(move |item| {
+                let mapped = match item {
+                    Ok(item) => items.items(item).into_iter().map(Ok).collect(),
+                    Err(e) => {
+                        let error = AgentError::from(e);
+                        if let AgentError::ContextOverflow(reason) = &error {
+                            log::warn!("The conversation outgrew the model's context: {reason}");
+                        }
+                        vec![Err(error)]
                     }
-                    error
-                })
+                };
+                futures::stream::iter(mapped)
             })),
             approvals,
             requests: Some(requests),
@@ -321,9 +332,170 @@ struct ItemMapper {
     approvals: Option<std::sync::Arc<approval::Approvals>>,
     /// The model's context window, for the finished turn's usage.
     context_window: Option<u64>,
+    /// The provider-run web searches that started and have not ended, with
+    /// their provider's id, in start order ([`Self::hosted_step`]).
+    hosted: Vec<(String, ToolCallInfo)>,
 }
 
+/// The name a provider-run web search shows under, the same as Brave's tool.
+const WEB_SEARCH: &str = "web_search";
+
 impl ItemMapper {
+    /// Map one item of the run to what the stream yields for it: one
+    /// [`Self::map`] item, except for what a provider-run tool and cited
+    /// text become.
+    ///
+    /// - A provider-hosted web search arrives as opaque provider items, not
+    ///   as rig's tool calls ([`Self::hosted_step`]); it starts and ends like
+    ///   one of Granit's tools, so the chat shows it the same way.
+    /// - A text part that ends with web citations is followed by their
+    ///   links as Markdown text ([`cited_links`]).
+    /// - The run's final response first ends, as failed, every hosted search
+    ///   still open: Anthropic can end a reply (`pause_turn`, which rig reads
+    ///   as a stop) while its server tool runs, and the chat writes a call's
+    ///   line only when it ends.
+    fn items(&mut self, item: rig_agent::agent::MultiTurnStreamItem) -> Vec<AgentStreamItem> {
+        use rig_agent::agent::MultiTurnStreamItem;
+        use rig_core::message::AssistantContent;
+        use rig_core::streaming::{Item, StreamEvent};
+
+        if let MultiTurnStreamItem::FinalResponse(_) = &item {
+            let mut items: Vec<AgentStreamItem> = std::mem::take(&mut self.hosted)
+                .into_iter()
+                .map(|(id, call)| AgentStreamItem::ToolEnded {
+                    id,
+                    call,
+                    failed: true,
+                    denied: false,
+                })
+                .collect();
+            items.push(self.map(item));
+            return items;
+        }
+        let items = match &item {
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::End {
+                content: AssistantContent::Opaque(opaque),
+                ..
+            })) => self.hosted_step(&opaque.item),
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::End {
+                content: AssistantContent::Text(text),
+                ..
+            })) => cited_links(text)
+                .map(AgentStreamItem::Text)
+                .into_iter()
+                .collect(),
+            MultiTurnStreamItem::StreamAssistantItem(Item::Unknown(payload)) => {
+                self.hosted_progress(payload.value()).into_iter().collect()
+            }
+            _ => return vec![self.map(item)],
+        };
+        if items.is_empty() {
+            vec![AgentStreamItem::Other]
+        } else {
+            items
+        }
+    }
+
+    /// What a finished provider item of a hosted web search reports:
+    ///
+    /// - Anthropic's `server_tool_use` of `web_search` starts the search,
+    ///   with its `query`; the `web_search_tool_result` answering it (by
+    ///   `tool_use_id`) ends it, failed when its content is a
+    ///   `web_search_tool_result_error`.
+    /// - OpenAI's `web_search_call` ends the search, with its
+    ///   `action.query`, failed when its `status` is `failed`; it starts it
+    ///   too, unless its progress already did ([`Self::hosted_progress`]).
+    ///
+    /// Any other provider item reports nothing.
+    fn hosted_step(&mut self, item: &serde_json::Value) -> Vec<AgentStreamItem> {
+        let text = |pointer: &str| item.pointer(pointer).and_then(serde_json::Value::as_str);
+        let search = |query: Option<&str>| ToolCallInfo {
+            name: WEB_SEARCH.to_string(),
+            param: query.map(str::to_string),
+        };
+        match text("/type") {
+            Some("server_tool_use") if text("/name") == Some(WEB_SEARCH) => {
+                let Some(id) = text("/id") else {
+                    return Vec::new();
+                };
+                let call = search(text("/input/query"));
+                self.hosted.push((id.to_string(), call.clone()));
+                vec![AgentStreamItem::ToolStarted {
+                    id: id.to_string(),
+                    call,
+                }]
+            }
+            Some("web_search_tool_result") => {
+                let Some(id) = text("/tool_use_id") else {
+                    return Vec::new();
+                };
+                let failed = text("/content/type") == Some("web_search_tool_result_error");
+                let call = self.end_hosted(id).unwrap_or_else(|| search(None));
+                vec![AgentStreamItem::ToolEnded {
+                    id: id.to_string(),
+                    call,
+                    failed,
+                    denied: false,
+                }]
+            }
+            Some("web_search_call") => {
+                let Some(id) = text("/id") else {
+                    return Vec::new();
+                };
+                let call = search(text("/action/query"));
+                let ended = AgentStreamItem::ToolEnded {
+                    id: id.to_string(),
+                    call: call.clone(),
+                    failed: text("/status") == Some("failed"),
+                    denied: false,
+                };
+                if self.end_hosted(id).is_some() {
+                    vec![ended]
+                } else {
+                    vec![
+                        AgentStreamItem::ToolStarted {
+                            id: id.to_string(),
+                            call,
+                        },
+                        ended,
+                    ]
+                }
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// A provider event rig does not model, as `frame` came: OpenAI's
+    /// `response.web_search_call.in_progress` starts the search its
+    /// `item_id` names (its query comes only with the finished item, so the
+    /// status says "Searching the web…" until then). Anything else reports
+    /// nothing.
+    fn hosted_progress(&mut self, frame: &serde_json::Value) -> Option<AgentStreamItem> {
+        let text = |key: &str| frame.get(key).and_then(serde_json::Value::as_str);
+        if text("type") != Some("response.web_search_call.in_progress") {
+            return None;
+        }
+        let id = text("item_id")?;
+        if self.hosted.iter().any(|(open, _)| open == id) {
+            return None;
+        }
+        let call = ToolCallInfo {
+            name: WEB_SEARCH.to_string(),
+            param: None,
+        };
+        self.hosted.push((id.to_string(), call.clone()));
+        Some(AgentStreamItem::ToolStarted {
+            id: id.to_string(),
+            call,
+        })
+    }
+
+    /// Take the open hosted search of `id` off the open ones.
+    fn end_hosted(&mut self, id: &str) -> Option<ToolCallInfo> {
+        let at = self.hosted.iter().position(|(open, _)| open == id)?;
+        Some(self.hosted.remove(at).1)
+    }
+
     /// Map one item of the run.
     ///
     /// - A call starts with rig's live `ToolExecutionStarted`
@@ -443,6 +615,67 @@ impl ItemMapper {
     }
 }
 
+/// The web pages `text` cites (a provider's web search found them) that its
+/// text does not already link, as Markdown links to append after it:
+/// ` ([Title](<url>), …)`, each page once, titled by its title or else its
+/// URL. A text that ends a paragraph gets them as a line of their own.
+/// `None` when there is nothing to add.
+///
+/// Anthropic's answer cites its sources beside the text and links none
+/// itself; OpenAI's writes its links into the text, so its citations add
+/// nothing.
+fn cited_links(text: &rig_core::message::Text) -> Option<String> {
+    use rig_core::message::SourceLocation;
+
+    let mut seen = HashSet::new();
+    let links: Vec<String> = text
+        .citations()
+        .iter()
+        .flat_map(|citation| &citation.sources)
+        .filter_map(|source| match &source.location {
+            SourceLocation::Url { url } => Some((url.as_str(), source.title.as_deref())),
+            _ => None,
+        })
+        .filter(|(url, _)| !url.is_empty() && !text.text.contains(url) && seen.insert(*url))
+        .map(|(url, title)| {
+            let title = title.map(str::trim).filter(|title| !title.is_empty());
+            format!(
+                "[{}](<{}>)",
+                markdown_label(title.unwrap_or(url)),
+                url.replace('<', "%3C").replace('>', "%3E")
+            )
+        })
+        .collect();
+    if links.is_empty() {
+        return None;
+    }
+    let links = format!("({})", links.join(", "));
+    Some(if text.text.ends_with('\n') {
+        format!("{links}\n\n")
+    } else if text.text.is_empty() || text.text.ends_with(char::is_whitespace) {
+        links
+    } else {
+        format!(" {links}")
+    })
+}
+
+/// `label` as the text of a Markdown link: on one line, with the characters
+/// that would end or format it escaped.
+fn markdown_label(label: &str) -> String {
+    let mut escaped = String::with_capacity(label.len());
+    for c in label.chars() {
+        match c {
+            '\r' | '\n' => escaped.push(' '),
+            '\\' | '[' | ']' | '*' | '_' | '`' | '<' | '>' => {
+                escaped.push('\\');
+                escaped.push(c);
+            }
+            c => escaped.push(c),
+        }
+    }
+    escaped
+}
+
 /// The messages of a reply that was stopped before it finished, for
 /// [`Agent::record_turn`]: the prompt as sent and the reply text that
 /// arrived. Its tool calls are left out, since rig hands out no complete
@@ -494,6 +727,59 @@ fn completion_model(provider: &ProviderConfig, model: &str) -> DynModel<Completi
                 .into()
         }
     }
+}
+
+/// The provider's own web search, as rig sends it among the request's
+/// tools, for a provider whose search Granit uses when no Brave key is set
+/// and `provider_search` is on
+/// ([`tools::web_search_source`]); `None` for the others. The provider runs
+/// the search and bills each one.
+///
+/// - Anthropic: the `web_search_20250305` server tool, named `web_search`,
+///   at most [`HOSTED_SEARCHES_PER_REQUEST`] searches per request.
+/// - OpenAI (Responses API): the hosted `web_search` tool.
+/// - Gemini: none. Its Google Search grounding streams no call or result rig
+///   reports (only grounding metadata, cited after the text has streamed),
+///   and Gemini 2.x refuses it beside function declarations, which every
+///   Granit request carries.
+/// - Ollama, Mistral, OpenRouter, an OpenAI-compatible endpoint: none.
+pub(crate) fn hosted_web_search(provider: &ProviderConfig) -> Option<ProviderToolDefinition> {
+    match provider {
+        ProviderConfig::Anthropic { .. } => Some(
+            ProviderToolDefinition::new("web_search_20250305")
+                .with_config("name", serde_json::json!("web_search"))
+                .with_config("max_uses", serde_json::json!(HOSTED_SEARCHES_PER_REQUEST)),
+        ),
+        ProviderConfig::OpenAi { .. } => Some(ProviderToolDefinition::new("web_search")),
+        ProviderConfig::Gemini { .. }
+        | ProviderConfig::Ollama { .. }
+        | ProviderConfig::Mistral { .. }
+        | ProviderConfig::OpenRouter { .. }
+        | ProviderConfig::OpenAiCompatible { .. } => None,
+    }
+}
+
+/// The most searches Anthropic's web search makes for one request, to
+/// bound what one message costs.
+const HOSTED_SEARCHES_PER_REQUEST: u32 = 5;
+
+/// `provider`'s hosted web search for `model`, when `config` asks for it
+/// ([`tools::web_search_source`] is the provider's): left out for a model
+/// rig's catalog says calls no tools, which would refuse the request. A
+/// model the catalog does not list gets it, and a refusal reaches the chat
+/// as the provider's error.
+fn hosted_search_for(
+    config: &AgentConfig,
+    provider: &ProviderConfig,
+    model: &DynModel<Completion>,
+) -> Option<ProviderToolDefinition> {
+    if tools::web_search_source(config) != Some(tools::WebSearchSource::Provider) {
+        return None;
+    }
+    if model.spec().is_some_and(|spec| !spec.tools) {
+        return None;
+    }
+    hosted_web_search(provider)
 }
 
 /// OpenAI's `model` on the Responses endpoint, as `config` reaches it.
@@ -565,11 +851,13 @@ fn ask_context(
 }
 
 /// Apply the provider-independent agent configuration — preamble, toolset,
-/// Ask mode's note context ([`ask_context`]) and the generation options
-/// (see [`generation_options`]) — to a rig agent over `model`.
+/// the provider's hosted web search ([`hosted_search_for`]), Ask mode's note
+/// context ([`ask_context`]) and the generation options (see
+/// [`generation_options`]) — to a rig agent over `model`.
 fn configure_agent(
     model: DynModel<Completion>,
     cave_tools: ToolServer,
+    hosted_search: Option<ProviderToolDefinition>,
     system_prompt: &str,
     note_context: Option<context::PassageContext>,
     options: GenerationOptions,
@@ -577,6 +865,9 @@ fn configure_agent(
     let mut builder = rig_agent::AgentBuilder::new(model)
         .preamble(system_prompt)
         .options(options);
+    if let Some(search) = hosted_search {
+        builder = builder.provider_tool(search);
+    }
     if let Some(note_context) = note_context {
         builder = builder.add_hook(note_context);
     }
@@ -2255,6 +2546,7 @@ mod tests {
         let inner = configure_agent(
             model.clone().into(),
             tools::build_toolset(empty_cave(), &config, None),
+            None,
             "You are a test.",
             None,
             generation_options(config.reasoning, true),

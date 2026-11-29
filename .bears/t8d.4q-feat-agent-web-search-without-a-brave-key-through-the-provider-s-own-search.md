@@ -1,10 +1,10 @@
 ---
 id: t8d.4q
 title: "feat(agent): web search without a Brave key, through the provider's own search"
-status: open
+status: done
 priority: P3
 created: "2026-11-29T01:00:50.845956607Z"
-updated: "2026-11-29T01:00:50.845956607Z"
+updated: "2026-11-29T07:57:24.050988034Z"
 tags:
   - agent
   - backend
@@ -12,6 +12,7 @@ tags:
 depends_on:
   - t8d.cz
   - t8d.q6
+attempts: 1
 ---
 
 ## Summary

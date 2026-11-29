@@ -373,6 +373,7 @@ mod tests {
         let inner = super::super::configure_agent(
             model.clone().into(),
             crate::agent::tools::build_toolset(cave.clone(), &config, None),
+            None,
             "You are a test.",
             context,
             super::super::generation_options(config.reasoning, true),

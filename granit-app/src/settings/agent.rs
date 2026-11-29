@@ -281,11 +281,29 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
                     },
                 ),
             )
-            .description(tool.description.clone()),
+            .description(match name.as_str() {
+                "web_search" => web_search_hint(config),
+                _ => tool.description.clone(),
+            }),
         );
         match name.as_str() {
             "web_search" => {
                 group = group
+                    .item(
+                        SettingItem::new(
+                            "Use the provider's own web search",
+                            SettingField::switch(
+                                getter(|config| {
+                                    config.agent.tool_config.web_search.provider_search
+                                }),
+                                ctx.setter(|config, on: bool| {
+                                    config.agent.tool_config.web_search.provider_search = on
+                                }),
+                            ),
+                        )
+                        .description(provider_search_hint(config))
+                        .disabled(!enabled || has_brave_key(config)),
+                    )
                     .item(
                         SettingItem::new(
                             "Brave API key",
@@ -310,7 +328,10 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
                                 }),
                             ),
                         )
-                        .description("web_search is offered only with a key.")
+                        .description(
+                            "With a key, Brave searches; without one, the provider's own \
+                             search where it has one.",
+                        )
                         .disabled(!enabled),
                     )
                     .item(
@@ -356,6 +377,51 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
         }
     }
     group
+}
+
+/// What the web_search entry says: which search is in effect for the
+/// selected provider and the Brave key (`web_search_backend`), whether or
+/// not the tool is switched on.
+pub(super) fn web_search_hint(config: &AppConfig) -> String {
+    use granit_core::agent::tools::{web_search_backend, WebSearchSource};
+    let hint = match web_search_backend(&config.agent) {
+        Some(WebSearchSource::Brave) => "Searches the web with Brave.",
+        Some(WebSearchSource::Provider) => {
+            "Searches the web with the provider's own search, which the provider bills per \
+             search."
+        }
+        None if config.agent.tool_config.web_search.provider_search => {
+            "The selected provider has no search of its own: add a Brave key or pick \
+             Anthropic or OpenAI."
+        }
+        None => {
+            "Not available: add a Brave key, or turn on the provider's own search \
+             (Anthropic, OpenAI)."
+        }
+    };
+    hint.to_string()
+}
+
+/// Whether a Brave key is set, which makes the provider search switch moot.
+fn has_brave_key(config: &AppConfig) -> bool {
+    config
+        .agent
+        .tool_config
+        .web_search
+        .api_key
+        .as_deref()
+        .is_some_and(|key| !key.trim().is_empty())
+}
+
+/// What the provider search switch says: that a Brave key overrides it, or
+/// what turning it on does.
+pub(super) fn provider_search_hint(config: &AppConfig) -> &'static str {
+    if has_brave_key(config) {
+        "Has no effect while a Brave key is set: Brave searches."
+    } else {
+        "Without a Brave key, Anthropic and OpenAI search the web themselves, billed by the \
+         provider per search."
+    }
 }
 
 /// The provider list's header: what is wrong with it, and adding one.

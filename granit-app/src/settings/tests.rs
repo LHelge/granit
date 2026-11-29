@@ -1189,3 +1189,60 @@ fn the_code_font_is_the_themes_monospace_font(cx: &mut TestAppContext) {
     app.update_workspace(cx, |workspace, cx| workspace.open_cave(path, cx));
     assert_eq!(mono(cx), own);
 }
+
+#[test]
+fn the_web_search_entry_says_which_search_is_in_effect() {
+    use super::agent::{provider_search_hint, web_search_hint};
+
+    let mut config = granit_types::AppConfig::default();
+    let anthropic = vec![ProviderEntry {
+        name: None,
+        provider: ProviderConfig::Anthropic {
+            api_key: "k".into(),
+        },
+    }];
+    // Off by default, whatever the provider.
+    for providers in [config.agent.providers.clone(), anthropic.clone()] {
+        config.agent.providers = providers;
+        config.agent.selected_provider = 0;
+        assert_eq!(
+            web_search_hint(&config),
+            "Not available: add a Brave key, or turn on the provider's own search \
+             (Anthropic, OpenAI)."
+        );
+    }
+
+    // On, with a provider that searches.
+    config.agent.tool_config.web_search.provider_search = true;
+    assert_eq!(
+        web_search_hint(&config),
+        "Searches the web with the provider's own search, which the provider bills per search."
+    );
+    assert!(provider_search_hint(&config).contains("billed"));
+
+    // On, with one that does not (the default Ollama).
+    config.agent.providers = granit_types::AppConfig::default().agent.providers;
+    assert!(
+        web_search_hint(&config).starts_with("The selected provider has no search of its own"),
+        "{}",
+        web_search_hint(&config)
+    );
+
+    // A Brave key wins, and the switch says it has no effect.
+    config.agent.providers = anthropic;
+    config.agent.tool_config.web_search.api_key = Some("BSA-key".into());
+    assert_eq!(web_search_hint(&config), "Searches the web with Brave.");
+    assert!(provider_search_hint(&config).contains("no effect"));
+}
+
+#[gpui::test]
+fn the_provider_search_switch_saves_at_once_and_resets_the_agent(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let _app = App::with_cave(dir.path(), cx);
+    let generation = agent_generation(cx);
+    update(cx, |config| {
+        config.agent.tool_config.web_search.provider_search = true
+    });
+    assert!(saved_config(&dir).contains("provider_search: true"));
+    assert_eq!(agent_generation(cx), generation + 1);
+}

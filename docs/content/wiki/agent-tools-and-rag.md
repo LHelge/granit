@@ -36,9 +36,9 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `read_agent_doc` | Read one of the agent's own [[skills-and-tasks|skills or tasks]] |
 | `write_agent_doc` | Create or update one of the agent's own skills or tasks |
 | `web_fetch` | Fetch a webpage and return its content as markdown |
-| `web_search` | Search the web using Brave Search |
+| `web_search` | Search the web: with Brave Search, or with the provider's own search (see [[#web-search]]) |
 
-`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. The tags the agent gives `create_note` or `update_note` are the note's whole tag list: they are stored trimmed and lowercased, without duplicates, and an empty list removes every tag. These changes touch only their own keys in the note's frontmatter, so your own keys and comments stay as they are. `append_note` keeps the note's line endings; to add to a daily note, the agent opens it with `open_daily_note` and then appends to it. `read_note` reads a long note in parts: it returns the first 2000 lines, says how many lines the note has, and lists the note's headings with their line numbers, so the agent can read on from a line or jump to a section. Line numbers count the note's text only, not its frontmatter. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
+`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. The tags the agent gives `create_note` or `update_note` are the note's whole tag list: they are stored trimmed and lowercased, without duplicates, and an empty list removes every tag. These changes touch only their own keys in the note's frontmatter, so your own keys and comments stay as they are. `append_note` keeps the note's line endings; to add to a daily note, the agent opens it with `open_daily_note` and then appends to it. `read_note` reads a long note in parts: it returns the first 2000 lines, says how many lines the note has, and lists the note's headings with their line numbers, so the agent can read on from a line or jump to a section. Line numbers count the note's text only, not its frontmatter. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key or a provider that searches the web itself (see [[#web-search]]), and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
 When a tool call fails, the agent is told why, for example "Note not found: meeting" or "Text to replace not found in note", so it can correct the call and try again. These messages name notes and folders, never your API keys.
 
@@ -46,6 +46,19 @@ When a tool call fails, the agent is told why, for example "Note not found: meet
 > In Agent mode the agent can create, edit, move, and delete notes and folders. These actions write to your files. Review what the agent proposes, and keep your cave under version control or backed up if you let the agent make changes unattended.
 
 `delete_note` and `delete_folder` never run without your approval: before each call the chat asks you, and a call you deny reaches the agent as declined by you, not as a failed tool, with nothing deleted. A call naming a note or folder that does not exist is not asked about; the agent gets the tool's own error. A folder that cannot be read is not deleted, and the agent is told so. See [[ai-agent#approving-deletes]].
+
+# Web search {#web-search}
+
+`web_search` has two sources, and the agent sees the same tool either way:
+
+- **Brave Search**, when a Brave Search API key is set in the **Tools** group of the **Agent** settings page. Granit runs the search and returns up to **Max search results** results (5 by default). The key wins whichever provider you chat with.
+- **The provider's own search**, when no key is set, **Use the provider's own web search** is on (it is off by default) and the selected provider is Anthropic or OpenAI. The provider runs the search itself and answers with the pages it found. Anthropic searches at most 5 times per request; OpenAI decides how many searches to run. Each search is billed by the provider, on top of the tokens.
+
+With neither, the agent has no web search. Gemini, Mistral, OpenRouter, Ollama and OpenAI-compatible endpoints search only through Brave. The **web_search** entry in the settings says which source is in effect.
+
+A search shows in the chat like any other tool call: "Searching the web for “…”…" while it runs, then its line in the conversation. The pages the answer cites become links after the sentences that cite them, and open in your browser.
+
+Web search changes nothing in your cave, so it is available in Ask mode too. A model or account of Anthropic or OpenAI that cannot use the provider's search fails the request with the provider's error in the chat; turn **Use the provider's own web search** off, or switch `web_search` off (see [[#disabling-tools]]), to chat with it.
 
 # Reviewed edits {#reviewed-edits}
 
@@ -61,7 +74,7 @@ With `review_edits` off, these tools write the note at once.
 
 # Disabling tools {#disabling-tools}
 
-You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
+You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key, the provider search switch and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
 
 Note that switching to Ask mode already removes every cave-modifying tool, so `disabled_tools` is mainly for restricting Agent mode further.
 
