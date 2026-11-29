@@ -80,7 +80,8 @@ impl Tool for ListNotesTool {
 
     fn description(&self) -> String {
         format!(
-            "List the notes of the cave with their slug, path, last-modified date and tags. \
+            "List the notes of the cave with their slug, path, last-modified date and tags \
+             (frontmatter tags and #tags in the text, lowercase). \
              Without arguments it lists every note by name; narrow it with query (part of the \
              note's name), folder (that folder and its subfolders) and tag, which combine. \
              sort \"modified\" lists the most recently changed notes first (e.g. what was worked \
@@ -104,7 +105,7 @@ impl Tool for ListNotesTool {
                 },
                 "tag": {
                     "type": "string",
-                    "description": "Only notes carrying this frontmatter tag"
+                    "description": "Only notes carrying this tag, in their frontmatter or as a #tag in their text"
                 },
                 "sort": {
                     "type": "string",
@@ -328,7 +329,7 @@ impl Tool for ListTagsTool {
     }
 
     fn description(&self) -> String {
-        "List all frontmatter tags used in the cave, with the number of notes carrying each tag (tags are compared and listed in lowercase). Use this to reuse existing tags instead of inventing new ones; list a tag's notes with list_notes and its tag argument."
+        "List all tags used in the cave, frontmatter tags and #tags written in note text alike, with the number of notes carrying each tag (tags are compared and listed in lowercase; a note with a tag in both places counts once). Use this to reuse existing tags instead of inventing new ones; list a tag's notes with list_notes and its tag argument."
             .to_string()
     }
 
@@ -528,9 +529,10 @@ mod tests {
     async fn list_tags_tool_counts_the_notes_of_each_tag() {
         let (_dir, cave) = cave_with(&[
             ("a.md", "---\ntags: [projekt, viktigt]\n---\nA"),
-            ("b.md", "---\ntags: [projekt]\n---\nB"),
+            ("b.md", "---\ntags: [projekt]\n---\nB #projekt"),
+            ("c.md", "Only in the text: #Viktigt"),
         ]);
-        let tool = ListTagsTool { cave };
+        let tool = ListTagsTool { cave: cave.clone() };
 
         let output = tool
             .call(&mut ToolContext::default(), ListTagsArgs {})
@@ -538,8 +540,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             serde_json::to_value(output).unwrap(),
-            json!({ "tags": { "projekt": 2, "viktigt": 1 } })
+            json!({ "tags": { "projekt": 2, "viktigt": 2 } })
         );
+        let output = list(&cave, json!({ "tag": "viktigt" })).await;
+        assert_eq!(slugs(&output), ["a", "c"]);
+        assert_eq!(output["notes"][1]["tags"], json!(["viktigt"]));
     }
 
     #[tokio::test]

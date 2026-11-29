@@ -1,9 +1,11 @@
-//! Where a body's wiki-links, code and heading anchors are, as byte ranges,
-//! for an editor that marks, follows and completes links in the raw text.
+//! Where a body's wiki-links, code, heading anchors and inline `#tags` are,
+//! as byte ranges, for an editor that marks, follows and completes links in
+//! the raw text.
 //!
 //! One pulldown-cmark pass with the renderer's options, so the editor, the
 //! backlink index ([`Markdown::wiki_link_targets`]), the anchor index
-//! ([`Markdown::anchor_ids`]) and link renaming see the same links.
+//! ([`Markdown::anchor_ids`]), the tag index ([`Markdown::all_tags`]) and
+//! link renaming see the same links and tags.
 
 use std::ops::Range;
 
@@ -25,6 +27,87 @@ pub struct LinkSpans {
     pub code: Vec<Range<usize>>,
     /// Headings that declare a `{#id}` attribute, ATX and setext.
     pub anchors: Vec<AnchorHeading>,
+    /// Inline `#tags` in the body's text (see [`TagSpan`] for the rule).
+    pub tags: Vec<TagSpan>,
+}
+
+/// One inline `#tag`: a `#` not preceded by a word character (ASCII
+/// alphanumeric or `_`), followed by one or more tag characters (ASCII
+/// alphanumeric, `_`, `-`, `/`), the rule zorite-editor colours `#tags` by.
+/// Only plain text counts: never code, raw HTML, a link (wiki-link,
+/// Markdown link, autolink, image) or a bare `http(s)://` URL, and a
+/// heading's `{#id}` attribute is no tag.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagSpan {
+    /// The `#` and the name.
+    pub range: Range<usize>,
+    /// The name as written, without the `#` (not normalized).
+    pub name: String,
+}
+
+/// A byte that may stand inside a `#tag` name (`zorite_markdown::syntax::is_tag_char`).
+fn is_tag_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'/')
+}
+
+/// A word byte: a `#` right after one is no tag
+/// (`zorite_markdown::syntax::is_word_char`).
+fn is_word_byte(c: u8) -> bool {
+    c.is_ascii_alphanumeric() || c == b'_'
+}
+
+/// Where a bare URL starting at `start` ends, at most at `end`: up to
+/// whitespace or a wrapping delimiter, less trailing punctuation
+/// (`zorite_markdown::syntax::url_end`).
+fn url_end(bytes: &[u8], start: usize, end: usize) -> usize {
+    let mut j = start;
+    while j < end
+        && !bytes[j].is_ascii_whitespace()
+        && !matches!(bytes[j], b'<' | b'>' | b'"' | b'`')
+    {
+        j += 1;
+    }
+    while j > start
+        && matches!(
+            bytes[j - 1],
+            b'.' | b',' | b';' | b':' | b'!' | b'?' | b')' | b']'
+        )
+    {
+        j -= 1;
+    }
+    j
+}
+
+/// The `#tags` of `run`, a stretch of `text` that is plain text as written.
+fn push_tags(text: &str, run: Range<usize>, tags: &mut Vec<TagSpan>) {
+    let bytes = text.as_bytes();
+    let mut i = run.start;
+    while i < run.end {
+        let boundary = i == 0 || !is_word_byte(bytes[i - 1]);
+        if boundary && bytes[i] == b'#' {
+            let mut j = i + 1;
+            while j < run.end && is_tag_byte(bytes[j]) {
+                j += 1;
+            }
+            if j > i + 1 {
+                tags.push(TagSpan {
+                    range: i..j,
+                    name: text[i + 1..j].to_string(),
+                });
+                i = j;
+                continue;
+            }
+        }
+        let rest = &bytes[i..run.end];
+        if boundary && (rest.starts_with(b"http://") || rest.starts_with(b"https://")) {
+            let j = url_end(bytes, i, run.end);
+            if j > i + 8 {
+                i = j;
+                continue;
+            }
+        }
+        i += 1;
+    }
 }
 
 /// One wiki-link.
@@ -67,6 +150,12 @@ impl LinkSpans {
             .filter(|link| link.range.contains(&offset))
     }
 
+    /// The inline `#tag` covering byte `offset`, if any.
+    pub fn tag_at(&self, offset: usize) -> Option<&TagSpan> {
+        let ix = self.tags.partition_point(|tag| tag.range.end <= offset);
+        self.tags.get(ix).filter(|tag| tag.range.contains(&offset))
+    }
+
     /// Whether byte `offset` lies in code or raw HTML (see [`Self::code`]).
     pub fn in_code(&self, offset: usize) -> bool {
         let ix = self.code.partition_point(|range| range.end <= offset);
@@ -94,17 +183,36 @@ pub(super) fn link_options() -> Options {
 }
 
 impl Markdown<'_> {
-    /// Find the wiki-links, code and heading anchors of `text` (a note body,
-    /// or a whole file: frontmatter holds none of them). Offsets are into
-    /// `text`.
+    /// Find the wiki-links, code, heading anchors and inline `#tags` of
+    /// `text`, a note body (a whole file also works for links and anchors,
+    /// which frontmatter holds none of, but its YAML may read as tags).
+    /// Offsets are into `text`.
     pub fn link_spans(text: &str) -> LinkSpans {
         let mut spans = LinkSpans::default();
         // A code block or HTML block covers everything up to its end, so
         // events inside it are skipped.
         let mut covered_until = 0;
+        // Inside a link or image (its text and destination hold no tags).
+        let mut link_depth = 0usize;
+        // The plain text outside links, as runs of adjacent text events
+        // whose source is their text (an entity or escape is not).
+        let mut runs: Vec<Range<usize>> = Vec::new();
         for (event, range) in Parser::new_ext(text, link_options()).into_offset_iter() {
             if range.start < covered_until {
                 continue;
+            }
+            match &event {
+                Event::Start(Tag::Link { .. } | Tag::Image { .. }) => link_depth += 1,
+                Event::End(TagEnd::Link | TagEnd::Image) => {
+                    link_depth = link_depth.saturating_sub(1)
+                }
+                Event::Text(part) if link_depth == 0 && text[range.clone()] == **part => {
+                    match runs.last_mut() {
+                        Some(run) if run.end == range.start => run.end = range.end,
+                        _ => runs.push(range.clone()),
+                    }
+                }
+                _ => {}
             }
             match event {
                 Event::Start(Tag::Link {
@@ -136,6 +244,9 @@ impl Markdown<'_> {
                 Event::Code(_) => spans.code.push(range),
                 _ => {}
             }
+        }
+        for run in runs {
+            push_tags(text, run, &mut spans.tags);
         }
         spans
     }
@@ -401,6 +512,81 @@ mod tests {
             ]
         );
         assert!(Markdown::headings("").is_empty());
+    }
+
+    fn tag_names(text: &str) -> Vec<String> {
+        Markdown::link_spans(text)
+            .tags
+            .into_iter()
+            .map(|tag| tag.name)
+            .collect()
+    }
+
+    #[test]
+    fn tags_carry_their_name_and_range() {
+        let text = "Ett #Arbete och #a/b-c_d.\n#start of a line\n";
+        let spans = Markdown::link_spans(text);
+        let found: Vec<(&str, &str)> = spans
+            .tags
+            .iter()
+            .map(|tag| (&text[tag.range.clone()], tag.name.as_str()))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("#Arbete", "Arbete"),
+                ("#a/b-c_d", "a/b-c_d"),
+                ("#start", "start")
+            ]
+        );
+        let at = text.find("#a/b").unwrap();
+        assert_eq!(spans.tag_at(at + 3).unwrap().name, "a/b-c_d");
+        assert_eq!(spans.tag_at(at - 1), None);
+        assert_eq!(spans.tag_at(text.find(".\n").unwrap()), None);
+    }
+
+    #[test]
+    fn a_tag_follows_the_editors_rule() {
+        // Glued to a word, no name, a non-ASCII start: no tag. A non-ASCII
+        // character ends the name, a digit-only name is one (as coloured).
+        assert!(tag_names("a#b x_#y # z #").is_empty());
+        assert!(tag_names("#åker").is_empty());
+        assert_eq!(
+            tag_names("#kaffeö (#123) å#x *#em* #a.b"),
+            ["kaffe", "123", "x", "em", "a"]
+        );
+        // A heading's `#` is followed by a space; its text may hold tags.
+        assert_eq!(tag_names("# Heading\n\n## Two #in-it ##\n"), ["in-it"]);
+        assert!(tag_names("## Volvo {#volvo}\n").is_empty());
+        assert_eq!(
+            tag_names("> #quoted\n\n- [ ] #task\n\n| #cell |\n|---|\n"),
+            ["quoted", "task", "cell"]
+        );
+    }
+
+    #[test]
+    fn no_tag_in_code_html_links_or_urls() {
+        let text = "`#code` and\n\n```\n#fenced\n```\n\n    #indented\n\n<div>\n#html\n</div>\n\n\
+                    <span style=\"color: #e03e3e\">#inline</span>\n\n\
+                    [[a#b]] [[x|#y]] [text #t](https://x.se/#dest) <https://x.se/#auto>\n\
+                    ![#alt](i.png) https://x.se/#frag http://y.se/p#q, then #after\n";
+        assert_eq!(tag_names(text), ["inline", "after"]);
+        assert_eq!(tag_names("see (https://x.se). #next"), ["next"]);
+    }
+
+    #[test]
+    fn all_tags_are_frontmatter_then_inline_normalized_once() {
+        let md = Markdown::new("---\ntags: [Work, plan]\n---\n#plan and #Home, #work, #home\n");
+        assert_eq!(md.all_tags(), ["work", "plan", "home"]);
+        assert_eq!(md.tags(), ["Work", "plan"], "tags() stays the frontmatter");
+        assert_eq!(
+            Markdown::new("No tags here.").all_tags(),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            Markdown::merge_tags(&["B".to_string()], "#a #b"),
+            ["b", "a"]
+        );
     }
 
     #[test]

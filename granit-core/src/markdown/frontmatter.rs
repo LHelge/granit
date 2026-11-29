@@ -1,6 +1,7 @@
 use granit_types::Frontmatter;
 
 use super::Markdown;
+use crate::cave::normalize_tags;
 
 impl<'a> Markdown<'a> {
     /// Parsed YAML frontmatter, if present and well-formed.
@@ -28,11 +29,37 @@ impl<'a> Markdown<'a> {
         self.frontmatter().and_then(|fm| fm.presentation.clone())
     }
 
-    /// Shorthand: extract the `tags` field from frontmatter.
+    /// Shorthand: extract the `tags` field from frontmatter, as written.
+    /// Only this list is edited (the note header, the agent's `tags`
+    /// argument); [`Self::all_tags`] is what a note is tagged with.
     pub fn tags(&self) -> Vec<String> {
         self.frontmatter()
             .map(|fm| fm.tags.clone())
             .unwrap_or_default()
+    }
+
+    /// Every tag of the document: the frontmatter `tags`, then the inline
+    /// `#tags` of the body ([`crate::markdown::LinkSpans::tags`]), each
+    /// normalized by [`crate::cave::normalize_tag`] ([`normalize_tags`]),
+    /// without duplicates, in first-seen order. What listing and filtering by tag go by.
+    pub fn all_tags(&self) -> Vec<String> {
+        Markdown::merge_tags(&self.tags(), self.body())
+    }
+
+    /// The tags of a note whose frontmatter lists `frontmatter` and whose
+    /// body is `body`, as [`Self::all_tags`] gives them.
+    pub fn merge_tags(frontmatter: &[String], body: &str) -> Vec<String> {
+        let raw: Vec<String> = frontmatter
+            .iter()
+            .cloned()
+            .chain(
+                Markdown::link_spans(body)
+                    .tags
+                    .into_iter()
+                    .map(|tag| tag.name),
+            )
+            .collect();
+        normalize_tags(&raw)
     }
 }
 

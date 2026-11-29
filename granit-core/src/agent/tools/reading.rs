@@ -30,7 +30,9 @@ pub struct ReadNoteArgs {
 pub struct ReadNoteOutput {
     slug: String,
     relative_path: String,
-    /// Frontmatter tags, in file order.
+    /// Every tag of the note: the frontmatter tags, then the inline `#tags`
+    /// of the whole body `content` is a window of, the staged one when
+    /// staged (normalized, no duplicates).
     tags: Vec<String>,
     favorite: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -183,7 +185,8 @@ impl Tool for ReadNoteTool {
 
     fn description(&self) -> String {
         format!(
-            "Read a note: its body (markdown without frontmatter), its tags, favorite flag, icon, \
+            "Read a note: its body (markdown without frontmatter), its tags (the frontmatter \
+             tags and the #tags written in its text), favorite flag, icon, \
              created and modified dates, the slugs of notes linking to it, and its headings with \
              their line numbers. Pass a slug (filename without .md), or omit it to read the note \
              open in the editor. The body is returned up to {READ_NOTE_LIMIT} lines; total_lines \
@@ -261,7 +264,7 @@ impl Tool for ReadNoteTool {
             Ok(ReadNoteOutput {
                 slug: note.meta.slug,
                 relative_path: note.meta.relative_path,
-                tags: header.tags,
+                tags: Markdown::merge_tags(&header.tags, &body),
                 favorite: header.favorite,
                 icon: header.icon,
                 created: header.stats.created_display,
@@ -526,6 +529,16 @@ mod tests {
         assert!(output.get("icon").is_none());
         assert!(output.get("created").is_none());
         assert!(output.get("modified").is_none());
+    }
+
+    #[tokio::test]
+    async fn read_note_tags_include_the_inline_ones() {
+        let (_dir, cave) = cave_with(&[(
+            "mixed.md",
+            "---\ntags: [Car]\n---\nA #car and a #Trip, not `#code`.\n",
+        )]);
+        let output = read(&cave, json!({ "slug": "mixed", "limit": 0 })).await;
+        assert_eq!(output["tags"], json!(["car", "trip"]));
     }
 
     #[tokio::test]

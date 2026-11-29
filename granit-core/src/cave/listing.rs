@@ -28,8 +28,8 @@ pub struct NoteFilter<'a> {
     /// any folder below it. Leading and trailing `/` are ignored; an empty
     /// folder is the whole cave.
     pub folder: Option<&'a str>,
-    /// Only notes carrying this frontmatter tag (case-insensitive, a
-    /// leading `#` ignored).
+    /// Only notes carrying this tag, in frontmatter or as an inline `#tag`
+    /// (case-insensitive, a leading `#` ignored).
     pub tag: Option<&'a str>,
 }
 
@@ -41,7 +41,8 @@ pub struct NoteListEntry {
     pub relative_path: String,
     /// The frontmatter's `modified_at`, else the file's modification time.
     pub modified: Option<DateTime<Utc>>,
-    /// The frontmatter tags, as written.
+    /// Every tag of the note, frontmatter then inline
+    /// ([`crate::markdown::Markdown::all_tags`]: normalized, no duplicates).
     pub tags: Vec<String>,
 }
 
@@ -113,12 +114,9 @@ impl Cave {
             }
             let raw = std::fs::read_to_string(abs_path).unwrap_or_default();
             let md = crate::markdown::Markdown::new(&raw);
-            let tags = md.tags();
+            let tags = md.all_tags();
             if let Some(tag) = &tag {
-                if !tags
-                    .iter()
-                    .any(|t| normalize_tag(t).as_deref() == Some(tag.as_str()))
-                {
+                if !tags.contains(tag) {
                     continue;
                 }
             }
@@ -259,7 +257,7 @@ mod tests {
         };
         let listing = find(&cave, filter("#work"));
         assert_eq!(slugs(&listing), ["a", "b"]);
-        assert_eq!(listing.notes[0].tags, ["Work", "home"]);
+        assert_eq!(listing.notes[0].tags, ["work", "home"]);
         assert_eq!(slugs(&find(&cave, filter("HOME"))), ["a", "c"]);
         assert!(find(&cave, filter("none")).notes.is_empty());
     }
