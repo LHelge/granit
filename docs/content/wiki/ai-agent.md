@@ -56,6 +56,10 @@ The agent supports seven kinds of providers. You configure one or more of them o
 
 Once the chat panel is shown, Granit asks the active provider for the models it offers and lists them in the model picker. The choices are therefore dynamic: with Ollama you see the models you have pulled locally, and with a hosted provider you see the models that account can access. If the provider cannot be reached, the picker says the models are unavailable, with the reason on hover. If no model is selected, the agent falls back to a provider-specific default.
 
+Click the model picker to open the list above it, with the cursor in a **Search models** field. Typing narrows the list to the models whose name or id contains what you typed, ignoring case; a search that finds nothing says **No models match**. Up and Down move through the list, Enter or a click picks the highlighted model, and Escape or a click outside closes the list without a change. The model in use has a check mark and is highlighted and scrolled into view when the list opens. Where a model's name differs from its id, the id is shown muted at the right of its row.
+
+Models that cannot chat are left out of the list: embedding, speech (text-to-speech, transcription, Whisper), image and video generation, moderation, and similar models that some providers list beside their chat models (OpenAI and Gemini especially, and the embedding models you may have pulled into Ollama). Granit recognizes them by words in their ids, such as `embed`, `tts`, `whisper`, `dall-e`, `image` or `moderation`. OpenRouter's list is not narrowed this way: it lists only models that answer in text, including some that can also make images. The model in use always stays in the list, even if it is one of these.
+
 # Ask mode and Agent mode
 
 The agent operates in one of two modes, switched with the mode picker in the chat panel.

@@ -1,15 +1,16 @@
 ---
 id: t8d.66
 title: "feat(chat): search the model list, and leave out models that cannot chat"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T02:24:53.012927272Z"
-updated: "2026-11-29T02:24:53.012927272Z"
+updated: "2026-11-29T07:32:14.614077704Z"
 tags:
   - agent
   - frontend
 depends_on:
   - t8d.pp
+attempts: 1
 ---
 
 ## Summary

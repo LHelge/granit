@@ -2,6 +2,7 @@ pub mod activity;
 pub mod approval;
 pub mod context;
 mod error;
+pub mod models;
 pub mod prompt;
 pub mod tools;
 pub mod usage;
@@ -12,6 +13,7 @@ pub use activity::{thought_label, THOUGHT_TAIL_LINES};
 pub use activity::{tool_phrase, ReplyActivity};
 pub use approval::{ApprovalRequest, Approver, DeleteSubject};
 pub use error::AgentError;
+pub use models::model_matches;
 pub use usage::{ConversationUsage, TokenCounts, TurnUsage};
 
 use granit_types::AttachedNote;
@@ -629,12 +631,16 @@ fn caches_prompts(provider: &ProviderConfig) -> bool {
     )
 }
 
-/// Query the selected provider's API for available models: deduplicated by
-/// id, in the provider's order, except OpenRouter's (hundreds of models from
-/// many vendors), which are sorted by name so each vendor's models stand
+/// Query the selected provider's API for the models the agent can chat
+/// with: models that cannot chat (embedding, speech, image models, …) are
+/// left out ([`models::chats`]), except `selected`, the model in use, which
+/// stays listed whenever the provider lists it. Deduplicated by id, in the
+/// provider's order, except OpenRouter's (hundreds of models from many
+/// vendors), which are sorted by name so each vendor's models stand
 /// together ([`sort_by_name`]).
 pub async fn list_models(
     provider: &ProviderConfig,
+    selected: Option<&str>,
 ) -> Result<Vec<granit_types::ModelInfo>, AgentError> {
     let models = match provider {
         ProviderConfig::Ollama { base_url } => {
@@ -656,15 +662,28 @@ pub async fn list_models(
         }
     };
 
-    let mut models = dedup_model_infos(models.into_iter().map(|m| granit_types::ModelInfo {
-        id: m.id,
-        name: m.name,
-    }));
+    Ok(chat_models(provider, models, selected))
+}
+
+/// The models of a provider's listing that the chat offers (see
+/// [`list_models`]).
+fn chat_models(
+    provider: &ProviderConfig,
+    listed: impl IntoIterator<Item = rig_core::model::ModelInfo>,
+    selected: Option<&str>,
+) -> Vec<granit_types::ModelInfo> {
+    let chat = listed
+        .into_iter()
+        .filter(|model| Some(model.id.as_str()) == selected || models::chats(provider, model))
+        .map(|model| granit_types::ModelInfo {
+            id: model.id,
+            name: model.name,
+        });
+    let mut models = dedup_model_infos(chat);
     if matches!(provider, ProviderConfig::OpenRouter { .. }) {
         sort_by_name(&mut models);
     }
-
-    Ok(models)
+    models
 }
 
 /// Sort `models` by their shown name, ignoring case, then by id.
@@ -2269,6 +2288,59 @@ mod tests {
                     name: Some("Beta".to_string()),
                 },
             ]
+        );
+    }
+
+    /// The chat's list leaves out what cannot chat, but never the model in
+    /// use, and is still deduplicated (and sorted for OpenRouter).
+    #[test]
+    fn chat_models_drop_non_chat_models_but_keep_the_selected_one() {
+        let listed = || {
+            [
+                "gpt-6.2-sol",
+                "text-embedding-3-small",
+                "whisper-1",
+                "gpt-6.2-sol",
+            ]
+            .map(rig_core::model::ModelInfo::from_id)
+        };
+        let openai = ProviderConfig::OpenAi {
+            api_key: "key".into(),
+        };
+        let ids = |models: Vec<ModelInfo>| -> Vec<String> {
+            models.into_iter().map(|model| model.id).collect()
+        };
+        assert_eq!(ids(chat_models(&openai, listed(), None)), ["gpt-6.2-sol"]);
+        assert_eq!(
+            ids(chat_models(&openai, listed(), Some("whisper-1"))),
+            ["gpt-6.2-sol", "whisper-1"],
+            "the selected model stays, in the provider's order"
+        );
+        assert_eq!(
+            ids(chat_models(&openai, listed(), Some("gone"))),
+            ["gpt-6.2-sol"],
+            "a selected model the provider does not list is not made up"
+        );
+
+        let openrouter = ProviderConfig::OpenRouter {
+            api_key: "key".into(),
+        };
+        let listed = [
+            rig_core::model::ModelInfo::new("openai/gpt-6.2-sol", "OpenAI: GPT-6.2 Sol"),
+            rig_core::model::ModelInfo::new("openai/gpt-5-image", "OpenAI: GPT-5 Image"),
+            rig_core::model::ModelInfo::new(
+                "anthropic/claude-sonnet-5.5",
+                "Anthropic: Claude Sonnet 5.5",
+            ),
+        ];
+        assert_eq!(
+            ids(chat_models(&openrouter, listed, None)),
+            [
+                "anthropic/claude-sonnet-5.5",
+                "openai/gpt-5-image",
+                "openai/gpt-6.2-sol"
+            ],
+            "OpenRouter's models are sorted by name, and none is filtered by its id"
         );
     }
 
