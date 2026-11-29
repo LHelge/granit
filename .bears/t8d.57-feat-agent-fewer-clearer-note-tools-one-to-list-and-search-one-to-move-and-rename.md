@@ -4,12 +4,13 @@ title: "feat(agent): fewer, clearer note tools: one to list and search, one to m
 status: open
 priority: P2
 created: "2026-11-29T00:58:29.759427133Z"
-updated: "2026-11-29T00:58:29.759427133Z"
+updated: "2026-11-29T01:20:05.978922095Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.tz
+  - t8d.ch
 ---
 
 ## Summary
