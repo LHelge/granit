@@ -1,15 +1,16 @@
 ---
 id: t8d.8w
 title: "feat(chat): show what the agent is doing while it works"
-status: open
+status: done
 priority: P1
 created: "2026-11-29T00:58:29.739133905Z"
-updated: "2026-11-29T00:58:29.739133905Z"
+updated: "2026-11-29T01:37:44.692713438Z"
 tags:
   - agent
   - frontend
 depends_on:
   - t8d.bh
+attempts: 1
 ---
 
 ## Summary

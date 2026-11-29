@@ -12,8 +12,13 @@
 //!
 //! A message goes to the core's agent (`Agent::stream_with_history`) on the
 //! tokio runtime; every stream item is brought to the panel with an entity
-//! update. Tool results announce `CaveEvent::NotesChanged`, so the explorer
-//! and the open note follow what agent tools change. A cave switch stops the
+//! update. A tool call's line is appended when the call ends (" — failed"
+//! after a failed one; a call still running when the reply is stopped or
+//! fails gets " — stopped"), and every end announces `CaveEvent::NotesChanged`,
+//! so the explorer and the open note follow what agent tools change. While
+//! the reply runs and none of its text streams, a status row above the
+//! composer says what it is doing (the core's `ReplyActivity`: "Thinking…",
+//! or a running tool's phrase). A cave switch stops the
 //! reply before the core swaps caves ([`ChatPanel::stop_reply`]), so no tool
 //! call of it reaches the new cave. Changing the provider,
 //! model or mode saves the cave's config, resets the agent and cancels a
@@ -45,12 +50,12 @@ use gpui_kit::component::{
     text::{MarkdownExtensions, TextView, TextViewState},
     v_flex, ActiveTheme, Disableable, Icon, IconName, Sizable,
 };
+use gpui_kit::component::{shimmer::ShimmerText, spinner::Spinner};
 use granit_core::agent::{
     build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Message,
+    ReplyActivity,
 };
-use granit_types::{
-    AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig, ToolCallInfo,
-};
+use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig};
 use log::warn;
 
 use crate::agent_ops;
@@ -65,7 +70,7 @@ use crate::runtime;
 use crate::ui;
 use links::{classify, LinkTarget, LinkTargets};
 use tasks::{matching_tasks, parse_task_invocation};
-use transcript::{Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
+use transcript::{ToolOutcome, Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
 
 /// What the chat asks of the workspace.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,6 +114,8 @@ struct Exchange {
     reply: String,
     /// The agent generation the message was sent to.
     generation: u64,
+    /// What the reply is doing, for the status row above the composer.
+    activity: ReplyActivity,
 }
 
 /// What runs before a message is sent, and may refuse it.
@@ -312,26 +319,46 @@ impl ChatPanel {
     /// calls it right before the core swaps caves: the agent's tools act on
     /// whichever cave is installed, so a reply must not outlive its cave.
     pub fn stop_reply(&mut self, cx: &mut Context<Self>) {
-        if self.stream.take().is_none() {
-            return;
-        }
+        self.end_reply(cx);
+    }
+
+    /// Stop the running reply (if one streams) and hand back its exchange.
+    /// The tool calls still running get their lines, marked stopped.
+    fn end_reply(&mut self, cx: &mut Context<Self>) -> Option<Exchange> {
+        // Dropping the task cancels the stream.
+        drop(self.stream.take()?);
         // A tool that staged an edit before the stop delivered no result.
         self.announce_staged(cx);
-        self.running = None;
+        let running = self.running.take();
         #[cfg(test)]
         {
             self.stopped_in = Some(Host::cave_path(cx));
         }
-        let pushed = self.transcript.finish_reply();
+        let mut pushed = self.transcript.finish_reply();
+        pushed.push_str(&self.push_stopped_calls(running.as_ref()));
         self.push_view(pushed, cx);
+        running
+    }
+
+    /// Append a line, marked stopped, for every tool call of `running` that
+    /// started and did not end, in start order: a tool that writes may
+    /// already have acted, so the call must show.
+    fn push_stopped_calls(&mut self, running: Option<&Exchange>) -> String {
+        let mut pushed = String::new();
+        for call in running
+            .into_iter()
+            .flat_map(|exchange| exchange.activity.running())
+        {
+            pushed.push_str(&self.transcript.push_tool_call(call, ToolOutcome::Stopped));
+        }
+        pushed
     }
 
     /// The stop button: end the running reply and keep what arrived of it,
     /// in the chat and in the agent's history, so the conversation can go
     /// on from there.
     pub fn stop_by_user(&mut self, cx: &mut Context<Self>) {
-        let running = self.running.take();
-        self.stop_reply(cx);
+        let running = self.end_reply(cx).or_else(|| self.running.take());
         if let Some(exchange) = running {
             // rig hands out no message list for a run that did not finish:
             // the prompt and the text that arrived stand for it.
@@ -611,6 +638,7 @@ impl ChatPanel {
             message: message.clone(),
             reply: String::new(),
             generation,
+            activity: ReplyActivity::default(),
         });
         let task = cx.spawn(async move |this, cx| {
             let mut stream = match runtime::spawn_abortable(open).await {
@@ -646,21 +674,16 @@ impl ChatPanel {
                     }
                 };
                 let alive = match item {
-                    Some(Ok(AgentStreamItem::Text(text))) => {
-                        reply.push_str(&text);
-                        this.update(cx, |this, cx| this.on_reply_text(&text, cx))
-                    }
-                    Some(Ok(AgentStreamItem::ToolCall(info))) => {
-                        this.update(cx, |this, cx| this.on_tool_call(&info, cx))
-                    }
-                    Some(Ok(AgentStreamItem::ToolResult)) => this.update(cx, |this, cx| {
-                        CaveEvents::emit(CaveEvent::NotesChanged, cx);
-                        this.announce_staged(cx);
-                    }),
                     Some(Ok(AgentStreamItem::Other)) => Ok(()),
                     Some(Ok(AgentStreamItem::Done(turn))) => {
                         finished = Some(turn.messages);
                         break;
+                    }
+                    Some(Ok(item)) => {
+                        if let AgentStreamItem::Text(text) = &item {
+                            reply.push_str(text);
+                        }
+                        this.update(cx, |this, cx| this.on_item(item, cx))
                     }
                     None => break,
                     Some(Err(err)) => {
@@ -681,17 +704,46 @@ impl ChatPanel {
         cx.notify();
     }
 
+    /// One item of the running reply: text streams into the transcript, a
+    /// tool call's line is appended when it ends (and the views refresh,
+    /// since the tool may have changed the cave), and the status row
+    /// follows what the reply is doing.
+    pub(crate) fn on_item(&mut self, item: AgentStreamItem, cx: &mut Context<Self>) {
+        match item {
+            AgentStreamItem::Text(text) => self.on_reply_text(&text, cx),
+            item => {
+                if let Some(running) = &mut self.running {
+                    running.activity.update(&item);
+                }
+                if let AgentStreamItem::ToolEnded { call, failed, .. } = &item {
+                    let pushed = self
+                        .transcript
+                        .push_tool_call(call, ToolOutcome::ended(*failed));
+                    self.push_view(pushed, cx);
+                    CaveEvents::emit(CaveEvent::NotesChanged, cx);
+                    self.announce_staged(cx);
+                }
+                cx.notify();
+            }
+        }
+    }
+
     fn on_reply_text(&mut self, text: &str, cx: &mut Context<Self>) {
         if let Some(running) = &mut self.running {
             running.reply.push_str(text);
+            running.activity.text_arrived();
         }
         let pushed = self.transcript.push_reply(text);
         self.push_view(pushed, cx);
     }
 
-    fn on_tool_call(&mut self, info: &ToolCallInfo, cx: &mut Context<Self>) {
-        let pushed = self.transcript.push_tool_call(info);
-        self.push_view(pushed, cx);
+    /// What the status row says: what the running reply is doing, `None`
+    /// while no reply runs or its text streams.
+    pub(crate) fn status(&self) -> Option<String> {
+        if !self.is_streaming() {
+            return None;
+        }
+        self.running.as_ref()?.activity.label()
     }
 
     /// The reply is complete; `turn` is what the agent remembers of it.
@@ -711,8 +763,10 @@ impl ChatPanel {
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
         warn!("The agent reply failed: {message}");
         self.stream = None;
-        self.running = None;
+        let running = self.running.take();
         self.announce_staged(cx);
+        let pushed = self.push_stopped_calls(running.as_ref());
+        self.push_view(pushed, cx);
         self.show_error(message, cx);
     }
 
@@ -969,6 +1023,41 @@ impl ChatPanel {
             .py_3()
             .child(view.size_full())
             .into_any_element()
+    }
+
+    /// The status row between the transcript and the review card or the
+    /// composer, while a reply runs and none of its text streams: a spinner
+    /// and what the agent is doing, with a shimmer over it. Both animate
+    /// only while the row is drawn, so the window stops repainting for them
+    /// as soon as it is gone.
+    fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let label = self.status()?;
+        let theme = cx.theme();
+        Some(
+            h_flex()
+                .id("chat-status")
+                .debug_selector(|| "chat-status".into())
+                .flex_none()
+                .h(ui::ROW_HEIGHT)
+                .px(px(14.))
+                .gap_2()
+                .font_family(theme.font_family.clone())
+                .text_size(ui::TEXT_META)
+                .text_color(theme.muted_foreground)
+                .child(
+                    Spinner::new()
+                        .with_size(px(14.))
+                        .color(theme.muted_foreground),
+                )
+                .child(
+                    // One id for every label, so the sweep runs on when the
+                    // label changes.
+                    ShimmerText::new(label)
+                        .id("chat-status-label")
+                        .flex_1()
+                        .truncate(),
+                ),
+        )
     }
 
     /// The panel's title, the Ask/Agent mode and "New conversation".
@@ -1367,6 +1456,7 @@ impl Render for ChatPanel {
             )
             .child(self.render_header(cx))
             .child(self.render_conversation(cx))
+            .children(self.render_status(cx))
             .children(self.render_review_card(cx))
             .children(task_list)
             .child(self.render_input(cx))

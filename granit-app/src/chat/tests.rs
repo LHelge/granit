@@ -45,6 +45,33 @@ fn text(chunk: &str) -> Result<AgentStreamItem, AgentError> {
     Ok(AgentStreamItem::Text(chunk.to_string()))
 }
 
+fn call(name: &str, param: &str) -> ToolCallInfo {
+    ToolCallInfo {
+        name: name.into(),
+        param: Some(param.into()),
+    }
+}
+
+fn tool_started(id: &str, name: &str, param: &str) -> Result<AgentStreamItem, AgentError> {
+    Ok(AgentStreamItem::ToolStarted {
+        id: id.into(),
+        call: call(name, param),
+    })
+}
+
+fn tool_ended(
+    id: &str,
+    name: &str,
+    param: &str,
+    failed: bool,
+) -> Result<AgentStreamItem, AgentError> {
+    Ok(AgentStreamItem::ToolEnded {
+        id: id.into(),
+        call: call(name, param),
+        failed,
+    })
+}
+
 /// The config saved in the cave at `dir`.
 fn saved_config(dir: &tempfile::TempDir) -> AppConfig {
     Cave::open(dir.path().to_path_buf())
@@ -68,11 +95,8 @@ async fn a_streamed_reply_renders_with_links_tools_and_code(cx: &mut TestAppCont
         text("Here is [["),
         text("a]] and [[Volvo|the car]] and [[ghost]].\n\n```\nlet x = \"[["),
         text("code]]\";\n```\n\n- [ ] a task\n"),
-        Ok(AgentStreamItem::ToolCall(ToolCallInfo {
-            name: "read_note".into(),
-            param: Some("a".into()),
-        })),
-        Ok(AgentStreamItem::ToolResult),
+        tool_started("1", "read_note", "a"),
+        tool_ended("1", "read_note", "a", false),
         text("Done, see `[[b]]`."),
         Ok(AgentStreamItem::Done(FinishedTurn::default())),
     ];
@@ -267,11 +291,8 @@ async fn a_finished_reply_records_the_messages_of_its_run(cx: &mut TestAppContex
         Message::assistant("Hello."),
     ];
     let items = vec![
-        Ok(AgentStreamItem::ToolCall(ToolCallInfo {
-            name: "read_note".into(),
-            param: Some("a".into()),
-        })),
-        Ok(AgentStreamItem::ToolResult),
+        tool_started("1", "read_note", "a"),
+        tool_ended("1", "read_note", "a", false),
         text("Hello."),
         Ok(AgentStreamItem::Done(FinishedTurn {
             messages: messages.clone(),
@@ -681,7 +702,7 @@ async fn an_edit_staged_by_a_tool_is_announced_with_its_result(cx: &mut TestAppC
     stream(
         &app,
         &chat,
-        vec![Ok(AgentStreamItem::ToolResult), text("Done.")],
+        vec![tool_ended("1", "edit_note", "b", false), text("Done.")],
         cx,
     )
     .await;
@@ -737,7 +758,13 @@ async fn stage_through_a_tool(
                 .unwrap();
         }
     });
-    stream(app, chat, vec![Ok(AgentStreamItem::ToolResult)], cx).await;
+    stream(
+        app,
+        chat,
+        vec![tool_ended("1", "edit_note", "b", false)],
+        cx,
+    )
+    .await;
 }
 
 fn card(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Vec<(String, Option<String>)> {
@@ -845,6 +872,177 @@ async fn a_note_that_cannot_be_kept_stays_on_the_card_with_its_error(cx: &mut Te
         std::fs::read_to_string(dir.path().join("sub/b.md")).unwrap(),
         "# B\n\nMine.\n"
     );
+}
+
+fn status(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Option<String> {
+    cx.read_entity(chat, |chat, _| chat.status())
+}
+
+/// Hand `item` to the running reply, as its stream would.
+fn feed(
+    chat: &Entity<ChatPanel>,
+    item: Result<AgentStreamItem, AgentError>,
+    cx: &mut TestAppContext,
+) {
+    chat.update(cx, |chat, cx| chat.on_item(item.unwrap(), cx));
+}
+
+#[gpui::test]
+fn the_status_row_says_what_the_reply_is_doing(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    assert!(!drawn(&app, "chat-status", cx), "no reply runs");
+
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    assert_eq!(status(&chat, cx).as_deref(), Some("Thinking…"));
+    assert!(drawn(&app, "chat-status", cx));
+
+    feed(&chat, tool_started("1", "read_note", "Volvo"), cx);
+    assert_eq!(status(&chat, cx).as_deref(), Some("Reading Volvo…"));
+    assert!(drawn(&app, "chat-status", cx));
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        !source.contains("read_note"),
+        "a running call has no line yet"
+    );
+
+    feed(&chat, tool_ended("1", "read_note", "Volvo", false), cx);
+    assert_eq!(status(&chat, cx).as_deref(), Some("Thinking…"));
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.ends_with("> [!tool]\n> `read_note(Volvo)`\n\n"),
+        "{source}"
+    );
+
+    feed(&chat, text("It is fast."), cx);
+    assert_eq!(status(&chat, cx), None, "text streams");
+    assert!(!drawn(&app, "chat-status", cx));
+
+    // The model writing a tool call after the text is thinking again.
+    feed(&chat, Ok(AgentStreamItem::ToolCallOpened), cx);
+    assert_eq!(status(&chat, cx).as_deref(), Some("Thinking…"));
+    assert!(drawn(&app, "chat-status", cx));
+
+    // A tool after the text brings the row back.
+    feed(
+        &chat,
+        tool_started("2", "web_fetch", "https://www.example.com/x"),
+        cx,
+    );
+    assert_eq!(status(&chat, cx).as_deref(), Some("Fetching example.com…"));
+
+    chat.update(cx, |chat, cx| chat.stop_reply(cx));
+    assert_eq!(status(&chat, cx), None, "a stopped reply has no status");
+    assert!(!drawn(&app, "chat-status", cx));
+}
+
+#[gpui::test]
+async fn a_failed_tool_call_says_so_and_the_row_goes_when_the_reply_ends(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let events = Rc::new(Cell::new(0));
+    let _counting = cx.update(|cx| {
+        let events = events.clone();
+        cx.subscribe(&CaveEvents::entity(cx), move |_, _, _| {
+            events.set(events.get() + 1)
+        })
+    });
+    let items = vec![
+        tool_started("1", "read_note", "a"),
+        tool_started("2", "read_note", "ghost"),
+        tool_ended("1", "read_note", "a", false),
+        tool_ended("2", "read_note", "ghost", true),
+        text("Only a exists."),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
+    ];
+    stream(&app, &chat, items, cx).await;
+
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with(concat!(
+            "> [!tool]\n> `read_note(a)`\n\n",
+            "> [!tool]\n> `read_note(ghost)` — failed\n\n",
+            "Only a exists.",
+        )),
+        "{source}"
+    );
+    let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
+    assert!(
+        rendered.contains("read_note(ghost) — failed"),
+        "{rendered:?}"
+    );
+    // Each tool end and the end of the reply refresh the views.
+    assert_eq!(events.get(), 3);
+    assert_eq!(status(&chat, cx), None);
+    assert!(!drawn(&app, "chat-status", cx));
+}
+
+#[gpui::test]
+fn calls_still_running_when_the_reply_is_stopped_show_as_stopped(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    feed(&chat, tool_started("1", "edit_note", "a"), cx);
+    feed(&chat, tool_started("2", "read_note", "b"), cx);
+    feed(&chat, tool_started("3", "web_fetch", "https://x.y"), cx);
+    feed(&chat, tool_ended("2", "read_note", "b", false), cx);
+
+    click(&app, "chat-send", cx);
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert_eq!(
+        source,
+        concat!(
+            "> [!tool]\n> `read_note(b)`\n\n",
+            "> [!tool]\n> `edit_note(a)` — stopped\n\n",
+            "> [!tool]\n> `web_fetch(https://x.y)` — stopped\n\n",
+        ),
+        "the ended call first, then the running ones in start order"
+    );
+}
+
+#[gpui::test]
+async fn a_call_still_running_when_the_reply_fails_shows_as_stopped(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let items = vec![
+        tool_started("1", "edit_note", "a"),
+        Err(AgentError::Stream("connection lost".into())),
+    ];
+    stream(&app, &chat, items, cx).await;
+
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with("> [!tool]\n> `edit_note(a)` — stopped\n\n> [!error]\n"),
+        "{source}"
+    );
+    assert_eq!(status(&chat, cx), None);
+}
+
+#[gpui::test]
+fn the_status_row_stops_repainting_once_the_reply_ends(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let next_frame = |cx: &mut TestAppContext| {
+        cx.update_window(app.window, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap()
+    };
+    // Whatever else asked for a frame before the reply.
+    app.draw(cx);
+    next_frame(cx);
+    app.draw(cx);
+    let idle = next_frame(cx);
+
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    app.draw(cx);
+    assert!(next_frame(cx) > idle, "the row animates");
+
+    chat.update(cx, |chat, cx| chat.stop_by_user(cx));
+    app.draw(cx);
+    next_frame(cx);
+    app.draw(cx);
+    assert_eq!(next_frame(cx), idle, "and asks for no frame once gone");
 }
 
 #[gpui::test]
