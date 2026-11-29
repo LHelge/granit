@@ -28,7 +28,7 @@ Below the bar, the note is laid out as a page: a centred column, at most 680 pix
 
 - **Icon** — click it to pick one from a searchable grid, or choose **Remove icon**.
 - **Title** — click it to rename the note. Enter or clicking away applies the new name, Escape cancels. A rename also rewrites every wiki-link pointing at the note (see [[cave-rules]]).
-- **Tags** — each tag is a pill; hover it for its remove button. Click **Add tag**, type, and press Enter or a comma to add one; clicking elsewhere adds what you typed too. Tags are trimmed and lowercased, and a leading `#` is dropped, so typing `#work` adds `work`. The pills are the frontmatter `tags` list only; a `#tag` written in the text is not shown as a pill (see [[#tags]]).
+- **Tags** — each tag is a pill; click it to show the tag in the Tags tab, hover it for its remove button. Click **Add tag**, type, and press Enter or a comma to add one; clicking elsewhere adds what you typed too. Tags are trimmed and lowercased, and a leading `#` is dropped, so typing `#work` adds `work`. The pills are the frontmatter `tags` list only; a `#tag` written in the text is not shown as a pill (see [[#tags]]).
 - **Dates and length** — one line with the created and modified dates, word count, and reading time.
 - **Backlinks** — the same line ends with the number of notes that link to this one; click it to list them, and click one to open it.
 
@@ -95,6 +95,8 @@ A block at the top of a note counts as frontmatter when it opens with a `---` li
 A note's tags are the frontmatter `tags` list together with every `#tag` written in its text, as in Obsidian. Both count the same: the Tags tab of the [[explorer]] and the agent's tag tools list a note under `work` whether it says `tags: [work]`, `#work` in a paragraph, or both (then once). Tags are compared in lowercase and without a leading `#`, so `#Work` in the text, `work` and `"#work"` in the frontmatter are one tag.
 
 In the text, a tag is a `#` followed by letters `a`–`z`, digits, `_`, `-` or `/` (`#area/sub-topic` is one tag), and the `#` must not be glued to a word (`C#` is no tag). A letter outside that set, such as `å`, ends the name. These are the `#tags` the editor colours. A heading's `# ` is followed by a space and is never a tag, and nothing counts inside inline code or code blocks, raw HTML, links (`[[note#anchor]]`, `[text](https://x.se/#a)`) or a bare web address such as `https://x.se/#section`.
+
+Click a `#tag` in the text, or a tag pill in the note header, to open the Tags tab of the [[explorer]] on that tag, with its notes listed (a hidden sidebar is shown). This works in templates and the agent's skills and tasks too. The note is saved first, so a tag you have just typed is listed.
 
 # Local images
 

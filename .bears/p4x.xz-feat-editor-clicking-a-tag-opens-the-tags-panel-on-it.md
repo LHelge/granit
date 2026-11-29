@@ -1,16 +1,17 @@
 ---
 id: p4x.xz
 title: "feat(editor): clicking a #tag opens the Tags panel on it"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T10:12:22.133436874Z"
-updated: "2026-11-29T10:12:22.133436874Z"
+updated: "2026-11-29T10:40:24.665755193Z"
 tags:
   - editor
   - frontend
   - docs
 depends_on:
   - p4x.nc
+attempts: 1
 ---
 
 ## Summary
