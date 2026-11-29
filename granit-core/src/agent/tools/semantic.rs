@@ -44,7 +44,7 @@ impl Tool for SemanticSearchTool {
     }
 
     fn description(&self) -> String {
-        "Find notes semantically related to a query using vector embeddings, ranked by similarity. Use this to locate notes by meaning when keyword search (search_notes/search_content) is too literal; read promising results with read_note. Results may be incomplete while the cave is still being indexed."
+        "Find notes semantically related to a query using vector embeddings, ranked by similarity. Use this to locate notes by meaning when keyword search (list_notes/search_content) is too literal; read promising results with read_note. Results may be incomplete while the cave is still being indexed."
             .to_string()
     }
 

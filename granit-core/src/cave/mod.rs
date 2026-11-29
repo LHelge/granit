@@ -3,6 +3,7 @@ mod error;
 mod folders;
 mod header;
 mod helpers;
+mod listing;
 mod notes;
 pub mod pending;
 mod presentations;
@@ -17,11 +18,12 @@ pub use header::{normalize_tag, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
 pub use helpers::{Document, DocumentMeta, RenderedDocument};
+pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
 pub use pending::{
     Change, PendingEdits, PendingError, PendingSummary, SharedPendingEdits, WordRanges,
 };
 pub use presentations::PRESENTATIONS_DIR;
-pub use search::{LineMatch, NoteMatches};
+pub use search::{ContentSearch, LineMatch, NoteMatches};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

@@ -162,14 +162,11 @@ fn every_tool_hands_its_error_message_to_the_model() {
         ),
         feedback(&DeleteNoteTool { cave: c() }, error()),
         feedback(&MoveNoteTool { cave: c() }, error()),
-        feedback(&RenameNoteTool { cave: c() }, error()),
         feedback(&CreateFolderTool { cave: c() }, error()),
-        feedback(&RenameFolderTool { cave: c() }, error()),
         feedback(&MoveFolderTool { cave: c() }, error()),
         feedback(&DeleteFolderTool { cave: c() }, error()),
         feedback(&OpenDailyNoteTool { cave: c() }, error()),
         feedback(&ListFoldersTool { cave: c() }, error()),
-        feedback(&SearchNotesTool { cave: c() }, error()),
         feedback(&SearchContentTool { cave: c() }, error()),
         feedback(&ListTemplatesTool { cave: c() }, error()),
         feedback(&ListTagsTool { cave: c() }, error()),
@@ -199,6 +196,46 @@ fn every_tool_hands_its_error_message_to_the_model() {
     for meta in TOOL_CATALOGUE {
         assert!(names.contains(&meta.name), "{} is not checked", meta.name);
     }
+}
+
+#[test]
+fn the_merged_tools_are_gone_from_the_catalogue() {
+    let names: Vec<String> = tool_info_list().into_iter().map(|t| t.name).collect();
+    assert_eq!(names.len(), 23, "{names:?}");
+    for removed in ["search_notes", "rename_note", "rename_folder"] {
+        assert!(!names.iter().any(|n| n == removed), "{removed} is listed");
+        assert!(!MUTATING_TOOLS.contains(&removed), "{removed} is mutating");
+    }
+    for kept in ["list_notes", "move_note", "move_folder", "list_tags"] {
+        assert!(names.iter().any(|n| n == kept), "{kept} is missing");
+    }
+}
+
+#[test]
+fn a_removed_tool_name_in_disabled_tools_disables_nothing() {
+    let all = enabled_tool_names(&AgentConfig::default(), true);
+    let config = AgentConfig {
+        disabled_tools: vec![
+            "search_notes".to_string(),
+            "rename_note".to_string(),
+            "rename_folder".to_string(),
+        ],
+        ..AgentConfig::default()
+    };
+    assert_eq!(enabled_tool_names(&config, true), all);
+    for name in ["list_notes", "move_note", "move_folder"] {
+        assert!(all.iter().any(|n| n == name), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn move_note_without_a_change_tells_the_model_what_to_pass() {
+    let (_dir, cave) = cave_with(&[("note.md", "Text.\n")]);
+    let (streamed, sent) = run_call(cave, "move_note", json!({ "slug": "note" })).await;
+    let message = text_of(&sent);
+    assert!(message.contains("new_name"), "{message}");
+    assert!(message.contains("folder"), "{message}");
+    assert_model_told(&streamed, &sent, &message);
 }
 
 #[tokio::test]

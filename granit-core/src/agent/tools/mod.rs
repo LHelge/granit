@@ -14,11 +14,9 @@ use crate::state::{with_shared_cave, SharedCave};
 use granit_types::{AgentConfig, AgentMode};
 pub use navigation::{
     ListFoldersTool, ListNotesTool, ListTagsTool, ListTemplatesTool, SearchContentTool,
-    SearchNotesTool,
 };
 pub use organization::{
     CreateFolderTool, DeleteFolderTool, DeleteNoteTool, MoveFolderTool, MoveNoteTool,
-    RenameFolderTool, RenameNoteTool,
 };
 pub use reading::ReadNoteTool;
 use rig_agent::tool::server::ToolServer;
@@ -68,7 +66,7 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     },
     ToolMeta {
         name: "list_notes",
-        description: "List all notes in the cave with their slugs",
+        description: "List or find notes by name, folder or tag, by name or most recently modified",
     },
     ToolMeta {
         name: "create_note",
@@ -88,23 +86,15 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     },
     ToolMeta {
         name: "move_note",
-        description: "Move a note to a different folder",
-    },
-    ToolMeta {
-        name: "rename_note",
-        description: "Rename a note in-place",
+        description: "Rename a note, move it to another folder, or both",
     },
     ToolMeta {
         name: "create_folder",
         description: "Create a new folder in the cave",
     },
     ToolMeta {
-        name: "rename_folder",
-        description: "Rename a folder in-place",
-    },
-    ToolMeta {
         name: "move_folder",
-        description: "Move a folder under a new parent",
+        description: "Rename a folder, move it under another parent, or both",
     },
     ToolMeta {
         name: "delete_folder",
@@ -119,12 +109,8 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
         description: "List all folders in the cave",
     },
     ToolMeta {
-        name: "search_notes",
-        description: "Search notes by slug (case-insensitive)",
-    },
-    ToolMeta {
         name: "search_content",
-        description: "Search inside note bodies (full-text)",
+        description: "Search inside note bodies (full-text), at most 50 notes by default",
     },
     ToolMeta {
         name: "semantic_search",
@@ -136,7 +122,7 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     },
     ToolMeta {
         name: "list_tags",
-        description: "List all note tags with the notes carrying each tag",
+        description: "List all note tags with the number of notes carrying each tag",
     },
     ToolMeta {
         name: "list_todos",
@@ -186,9 +172,7 @@ const MUTATING_TOOLS: &[&str] = &[
     "edit_note",
     "delete_note",
     "move_note",
-    "rename_note",
     "create_folder",
-    "rename_folder",
     "move_folder",
     "delete_folder",
     "open_daily_note",
@@ -253,16 +237,13 @@ pub fn build_toolset(
         ("create_note", |s, c| s.tool(CreateNoteTool { cave: c })),
         ("delete_note", |s, c| s.tool(DeleteNoteTool { cave: c })),
         ("move_note", |s, c| s.tool(MoveNoteTool { cave: c })),
-        ("rename_note", |s, c| s.tool(RenameNoteTool { cave: c })),
         ("create_folder", |s, c| s.tool(CreateFolderTool { cave: c })),
-        ("rename_folder", |s, c| s.tool(RenameFolderTool { cave: c })),
         ("move_folder", |s, c| s.tool(MoveFolderTool { cave: c })),
         ("delete_folder", |s, c| s.tool(DeleteFolderTool { cave: c })),
         ("open_daily_note", |s, c| {
             s.tool(OpenDailyNoteTool { cave: c })
         }),
         ("list_folders", |s, c| s.tool(ListFoldersTool { cave: c })),
-        ("search_notes", |s, c| s.tool(SearchNotesTool { cave: c })),
         ("search_content", |s, c| {
             s.tool(SearchContentTool { cave: c })
         }),

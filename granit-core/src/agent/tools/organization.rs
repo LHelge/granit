@@ -1,24 +1,37 @@
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::path::Path;
 
 use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
-// ── move_note ──────────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-pub struct MoveNoteArgs {
-    /// The slug of the note to move.
-    slug: String,
-    /// Destination folder (relative path from cave root). Empty string or omitted means cave root.
-    destination: Option<String>,
+/// A folder argument as a cave path: `None` when it was not given, an empty
+/// path (the cave root) for `""` or `/`, else the path without surrounding
+/// `/`.
+fn folder_arg(folder: Option<&str>) -> Option<&Path> {
+    folder.map(|f| Path::new(f.trim().trim_matches('/')))
 }
 
-#[derive(Serialize)]
-pub struct MoveNoteOutput {
+// ── move_note ──────────────────────────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+pub struct MoveNoteArgs {
+    /// The slug of the note to move or rename.
     slug: String,
-    new_path: String,
+    /// The note's new name (becomes its slug).
+    #[serde(default)]
+    new_name: Option<String>,
+    /// The folder it goes to; `""` is the cave root.
+    #[serde(default)]
+    folder: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MoveNoteOutput {
+    old_slug: String,
+    slug: String,
+    relative_path: String,
 }
 
 pub struct MoveNoteTool {
@@ -36,7 +49,10 @@ impl Tool for MoveNoteTool {
     }
 
     fn description(&self) -> String {
-        "Move a note to a different folder within the cave".to_string()
+        "Rename a note, move it to another folder, or both in one call. Pass new_name to rename \
+         it (links to it are updated), folder to move it (\"\" for the cave root), or both. \
+         Omitted arguments keep the note's name or folder."
+            .to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -45,11 +61,15 @@ impl Tool for MoveNoteTool {
             "properties": {
                 "slug": {
                     "type": "string",
-                    "description": "The slug (filename without .md) of the note to move"
+                    "description": "The slug (filename without .md) of the note"
                 },
-                "destination": {
+                "new_name": {
                     "type": "string",
-                    "description": "Target folder path relative to cave root (empty or omitted for cave root)"
+                    "description": "The note's new name (becomes its slug); omit to keep the name"
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "Target folder path relative to the cave root (\"\" for the cave root); omit to keep the folder"
                 }
             },
             "required": ["slug"]
@@ -61,86 +81,26 @@ impl Tool for MoveNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        let new_name = args
+            .new_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let folder = folder_arg(args.folder.as_deref());
+        if new_name.is_none() && folder.is_none() {
+            return Err(CaveError::InvalidArguments(
+                "move_note needs new_name (to rename the note), folder (to move it; \"\" is \
+                 the cave root) or both"
+                    .to_string(),
+            ));
+        }
         with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
-            let dest = args
-                .destination
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(std::path::Path::new);
-            let meta = cave.move_note(&slug, dest)?;
+            let meta = cave.relocate_note(&slug, new_name, folder)?;
             Ok(MoveNoteOutput {
-                slug: meta.slug,
-                new_path: meta.relative_path,
-            })
-        })
-    }
-}
-
-// ── rename_note ────────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-pub struct RenameNoteArgs {
-    /// The current slug of the note to rename.
-    slug: String,
-    /// The new name for the note (becomes the new slug).
-    new_name: String,
-}
-
-#[derive(Serialize)]
-pub struct RenameNoteOutput {
-    old_slug: String,
-    new_slug: String,
-    new_path: String,
-}
-
-pub struct RenameNoteTool {
-    pub cave: SharedCave,
-}
-
-impl Tool for RenameNoteTool {
-    const NAME: &'static str = "rename_note";
-    type Error = CaveError;
-    type Args = RenameNoteArgs;
-    type Output = RenameNoteOutput;
-
-    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
-        model_error(error)
-    }
-
-    fn description(&self) -> String {
-        "Rename a note in-place (same folder, new filename/slug)".to_string()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "slug": {
-                    "type": "string",
-                    "description": "The current slug (filename without .md) of the note"
-                },
-                "new_name": {
-                    "type": "string",
-                    "description": "The new name for the note (becomes the new slug)"
-                }
-            },
-            "required": ["slug", "new_name"]
-        })
-    }
-
-    async fn call(
-        &self,
-        _context: &mut ToolContext,
-        args: Self::Args,
-    ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
-            let slug = cave.resolve_slug(&args.slug)?;
-            let meta = cave.rename_note(&slug, &args.new_name)?;
-            Ok(RenameNoteOutput {
                 old_slug: slug,
-                new_slug: meta.slug,
-                new_path: meta.relative_path,
+                slug: meta.slug,
+                relative_path: meta.relative_path,
             })
         })
     }
@@ -261,86 +221,24 @@ impl Tool for CreateFolderTool {
     }
 }
 
-// ── rename_folder ──────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-pub struct RenameFolderArgs {
-    /// Relative path of the folder to rename.
-    path: String,
-    /// New name for the folder (just the final component, not a full path).
-    new_name: String,
-}
-
-#[derive(Serialize)]
-pub struct RenameFolderOutput {
-    old_path: String,
-    new_name: String,
-}
-
-pub struct RenameFolderTool {
-    pub cave: SharedCave,
-}
-
-impl Tool for RenameFolderTool {
-    const NAME: &'static str = "rename_folder";
-    type Error = CaveError;
-    type Args = RenameFolderArgs;
-    type Output = RenameFolderOutput;
-
-    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
-        model_error(error)
-    }
-
-    fn description(&self) -> String {
-        "Rename a folder in-place (same parent, new name)".to_string()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "path": {
-                    "type": "string",
-                    "description": "Relative path of the folder to rename"
-                },
-                "new_name": {
-                    "type": "string",
-                    "description": "New name for the folder (just the name, not a path)"
-                }
-            },
-            "required": ["path", "new_name"]
-        })
-    }
-
-    async fn call(
-        &self,
-        _context: &mut ToolContext,
-        args: Self::Args,
-    ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
-            cave.rename_folder(std::path::Path::new(&args.path), &args.new_name)?;
-            Ok(RenameFolderOutput {
-                old_path: args.path.clone(),
-                new_name: args.new_name.clone(),
-            })
-        })
-    }
-}
-
 // ── move_folder ────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 pub struct MoveFolderArgs {
-    /// Relative path of the folder to move.
+    /// Relative path of the folder to move or rename.
     path: String,
-    /// Destination parent folder (relative path). Empty or omitted means cave root.
-    destination: Option<String>,
+    /// The folder's new name (just the name, not a path).
+    #[serde(default)]
+    new_name: Option<String>,
+    /// The folder it goes into; `""` is the cave root.
+    #[serde(default)]
+    parent: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct MoveFolderOutput {
-    moved: String,
-    destination: String,
+    old_path: String,
+    new_path: String,
 }
 
 pub struct MoveFolderTool {
@@ -358,7 +256,10 @@ impl Tool for MoveFolderTool {
     }
 
     fn description(&self) -> String {
-        "Move a folder under a new parent directory within the cave".to_string()
+        "Rename a folder, move it under another parent folder, or both in one call. Pass \
+         new_name to rename it, parent to move it (\"\" for the cave root), or both. The notes \
+         inside move with it."
+            .to_string()
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -367,11 +268,15 @@ impl Tool for MoveFolderTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Relative path of the folder to move"
+                    "description": "Relative path of the folder"
                 },
-                "destination": {
+                "new_name": {
                     "type": "string",
-                    "description": "Destination parent folder (relative path, empty or omitted for cave root)"
+                    "description": "The folder's new name (just the name, not a path); omit to keep the name"
+                },
+                "parent": {
+                    "type": "string",
+                    "description": "The parent folder to move it into (relative path, \"\" for the cave root); omit to keep the parent"
                 }
             },
             "required": ["path"]
@@ -383,16 +288,25 @@ impl Tool for MoveFolderTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        let new_name = args
+            .new_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|n| !n.is_empty());
+        let parent = folder_arg(args.parent.as_deref());
+        if new_name.is_none() && parent.is_none() {
+            return Err(CaveError::InvalidArguments(
+                "move_folder needs new_name (to rename the folder), parent (to move it; \"\" \
+                 is the cave root) or both"
+                    .to_string(),
+            ));
+        }
+        let old_path = args.path.trim().trim_matches('/').to_string();
         with_shared_cave(&self.cave, |cave| {
-            let dest = args
-                .destination
-                .as_deref()
-                .filter(|s| !s.is_empty())
-                .map(std::path::Path::new);
-            cave.move_folder(std::path::Path::new(&args.path), dest)?;
+            let new_path = cave.relocate_folder(Path::new(&old_path), new_name, parent)?;
             Ok(MoveFolderOutput {
-                moved: args.path.clone(),
-                destination: args.destination.unwrap_or_default(),
+                old_path: old_path.clone(),
+                new_path,
             })
         })
     }
@@ -453,5 +367,144 @@ impl Tool for DeleteFolderTool {
                 deleted: args.path.clone(),
             })
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::Mutex;
+    use std::sync::Arc;
+
+    fn cave_with(files: &[(&str, &str)], folders: &[&str]) -> (tempfile::TempDir, SharedCave) {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in folders {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
+        (dir, Arc::new(Mutex::new(Some(cave))))
+    }
+
+    async fn move_note(
+        cave: &SharedCave,
+        args: serde_json::Value,
+    ) -> Result<MoveNoteOutput, CaveError> {
+        let tool = MoveNoteTool { cave: cave.clone() };
+        let args = serde_json::from_value(args).unwrap();
+        tool.call(&mut ToolContext::default(), args).await
+    }
+
+    async fn move_folder(
+        cave: &SharedCave,
+        args: serde_json::Value,
+    ) -> Result<MoveFolderOutput, CaveError> {
+        let tool = MoveFolderTool { cave: cave.clone() };
+        let args = serde_json::from_value(args).unwrap();
+        tool.call(&mut ToolContext::default(), args).await
+    }
+
+    #[tokio::test]
+    async fn move_note_renames_and_rewrites_links() {
+        let (dir, cave) = cave_with(&[("old.md", "x"), ("links.md", "See [[old]].\n")], &[]);
+        let output = move_note(&cave, json!({ "slug": "OLD", "new_name": "new" }))
+            .await
+            .unwrap();
+        assert_eq!(output.old_slug, "old");
+        assert_eq!(output.slug, "new");
+        assert_eq!(output.relative_path, "new.md");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("links.md")).unwrap(),
+            "See [[new]].\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn move_note_moves_to_a_folder_and_back_to_the_root() {
+        let (dir, cave) = cave_with(&[("note.md", "x")], &["projects"]);
+        let output = move_note(&cave, json!({ "slug": "note", "folder": "projects" }))
+            .await
+            .unwrap();
+        assert_eq!(output.relative_path, "projects/note.md");
+        let output = move_note(&cave, json!({ "slug": "note", "folder": "" }))
+            .await
+            .unwrap();
+        assert_eq!(output.relative_path, "note.md");
+        assert!(dir.path().join("note.md").exists());
+    }
+
+    #[tokio::test]
+    async fn move_note_renames_and_moves_at_once_keeping_staged_edits() {
+        let (dir, cave) = cave_with(&[("draft.md", "Body\n")], &["done"]);
+        with_shared_cave(&cave, |cave| cave.stage_note_body("draft", "Body\nMore\n")).unwrap();
+        let output = move_note(
+            &cave,
+            json!({ "slug": "draft", "new_name": "final", "folder": "done" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.relative_path, "done/final.md");
+        assert!(dir.path().join("done/final.md").exists());
+        let staged = with_shared_cave(&cave, |cave| cave.staged_or_disk_body("final")).unwrap();
+        assert_eq!(staged, "Body\nMore\n");
+    }
+
+    #[tokio::test]
+    async fn move_note_without_a_change_says_what_to_pass() {
+        let (_dir, cave) = cave_with(&[("note.md", "x")], &[]);
+        let error = move_note(&cave, json!({ "slug": "note" }))
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(matches!(error, CaveError::InvalidArguments(_)));
+        assert!(
+            message.contains("new_name") && message.contains("folder"),
+            "{message}"
+        );
+        let error = move_note(&cave, json!({ "slug": "note", "new_name": " " }))
+            .await
+            .unwrap_err();
+        assert!(matches!(error, CaveError::InvalidArguments(_)));
+    }
+
+    #[tokio::test]
+    async fn move_folder_renames_moves_or_both() {
+        let (dir, cave) = cave_with(&[("a/inner/note.md", "x")], &["b"]);
+        let output = move_folder(&cave, json!({ "path": "a/inner", "new_name": "renamed" }))
+            .await
+            .unwrap();
+        assert_eq!(output.old_path, "a/inner");
+        assert_eq!(output.new_path, "a/renamed");
+        let output = move_folder(&cave, json!({ "path": "a/renamed", "parent": "b" }))
+            .await
+            .unwrap();
+        assert_eq!(output.new_path, "b/renamed");
+        let output = move_folder(
+            &cave,
+            json!({ "path": "b/renamed", "new_name": "top", "parent": "" }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(output.new_path, "top");
+        assert!(dir.path().join("top/note.md").exists());
+        let note_dir = with_shared_cave(&cave, |cave| cave.note_dir("note")).unwrap();
+        assert_eq!(note_dir, "top");
+    }
+
+    #[tokio::test]
+    async fn move_folder_without_a_change_says_what_to_pass() {
+        let (_dir, cave) = cave_with(&[], &["a"]);
+        let error = move_folder(&cave, json!({ "path": "a" }))
+            .await
+            .unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.contains("new_name") && message.contains("parent"),
+            "{message}"
+        );
     }
 }
