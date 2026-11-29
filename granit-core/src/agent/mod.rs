@@ -12,11 +12,14 @@ use granit_types::AttachedNote;
 use std::collections::{HashSet, VecDeque};
 
 use granit_types::{AgentConfig, AgentMode, ProviderConfig, ToolCallInfo};
-use rig_agent::client::{AgentClientExt, AgentModelExt};
 use rig_agent::tool::server::ToolServer;
-use rig_core::client::Nothing;
 use rig_core::completion::message::Message;
-use rig_core::providers::{anthropic, mistral, ollama, openai};
+use rig_core::operation::Completion;
+use rig_core::providers::anthropic::{self, Anthropic};
+use rig_core::providers::mistral;
+use rig_core::providers::ollama::{Ollama, OllamaConfig};
+use rig_core::providers::openai::{self, OpenAI, OpenAIConfig};
+use rig_core::DynModel;
 
 use self::vectordb::CaveVectorIndex;
 
@@ -29,8 +32,9 @@ const ANTHROPIC_FALLBACK_MAX_TOKENS: u64 = 64_000;
 
 /// An agent backed by a configurable LLM provider, with session conversation history.
 ///
-/// Since rig 0.41 the agent runtime erases the provider's model type at
-/// construction, so a single `rig_agent::Agent` covers every provider.
+/// The rig agent runtime takes the provider's model erased
+/// (`DynModel<Completion>`), so a single `rig_agent::Agent` covers every
+/// provider; [`completion_model`] builds that model per provider.
 #[derive(Clone)]
 pub struct Agent {
     inner: rig_agent::Agent,
@@ -115,57 +119,13 @@ impl Agent {
             AgentMode::Ask => vector_index,
             AgentMode::Agent => None,
         };
-        // Each arm only constructs the provider-specific client; the shared
-        // builder chain lives in `configure_agent`.
-        let inner = match &entry.provider {
-            ProviderConfig::Ollama { base_url } => {
-                let base_url = base_url.as_deref().unwrap_or(DEFAULT_OLLAMA_BASE_URL);
-                let client = ollama::Client::builder()
-                    .api_key(Nothing)
-                    .base_url(base_url)
-                    .build()?;
-                configure_agent(
-                    client.agent(model),
-                    cave_tools,
-                    &system_prompt,
-                    vector_index,
-                    rag_top_n,
-                )
-            }
-            ProviderConfig::Anthropic { api_key } => {
-                let client = anthropic::Client::builder().api_key(api_key).build()?;
-                configure_agent(
-                    anthropic_completion_model(client, model).into_agent_builder(),
-                    cave_tools,
-                    &system_prompt,
-                    vector_index,
-                    rag_top_n,
-                )
-            }
-            ProviderConfig::Mistral { api_key } => {
-                let client = mistral::Client::builder().api_key(api_key).build()?;
-                configure_agent(
-                    client.agent(model),
-                    cave_tools,
-                    &system_prompt,
-                    vector_index,
-                    rag_top_n,
-                )
-            }
-            ProviderConfig::OpenAiCompatible { api_key, base_url } => {
-                let client = openai::CompletionsClient::builder()
-                    .api_key(api_key)
-                    .base_url(base_url)
-                    .build()?;
-                configure_agent(
-                    client.agent(model),
-                    cave_tools,
-                    &system_prompt,
-                    vector_index,
-                    rag_top_n,
-                )
-            }
-        };
+        let inner = configure_agent(
+            completion_model(&entry.provider, model),
+            cave_tools,
+            &system_prompt,
+            vector_index,
+            rag_top_n,
+        );
 
         Ok(Self {
             inner,
@@ -212,33 +172,13 @@ impl Agent {
         history: Vec<Message>,
     ) -> Result<AgentStream, AgentError> {
         use futures::StreamExt;
-        use rig_agent::streaming::StreamingChat;
-
-        fn map_item(item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
-            use rig_agent::agent::MultiTurnStreamItem;
-            use rig_core::streaming::{StreamedAssistantContent, StreamedUserContent};
-
-            match item {
-                MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::Text(t)) => {
-                    AgentStreamItem::Text(t.text)
-                }
-                MultiTurnStreamItem::StreamAssistantItem(StreamedAssistantContent::ToolCall {
-                    tool_call,
-                    ..
-                }) => AgentStreamItem::ToolCall(build_tool_call_info(tool_call)),
-                MultiTurnStreamItem::StreamUserItem(StreamedUserContent::ToolResult { .. }) => {
-                    AgentStreamItem::ToolResult
-                }
-                MultiTurnStreamItem::FinalResponse(_) => AgentStreamItem::Done,
-                _ => AgentStreamItem::Other,
-            }
-        }
 
         let stream = self
             .inner
-            .stream_chat(prompt, history)
+            .prompt(prompt)
+            .history(history)
             .max_turns(self.max_turns)
-            .await;
+            .stream();
         Ok(AgentStream {
             inner: Box::pin(stream.map(|item| {
                 item.map(map_item)
@@ -248,33 +188,102 @@ impl Agent {
     }
 }
 
+/// Map one item of rig's streamed run onto the provider-independent
+/// [`AgentStreamItem`].
+///
+/// A tool call is reported once it is committed to the run's history
+/// (`ToolCall`, before it runs), and its result once the batch settles
+/// (`ToolResult`); the provider's own tool-call events
+/// (`StreamEvent::{Start, Arguments, End}`), reasoning, the live
+/// `ToolExecutionStarted` / `ToolResultItem` progress, `CompletionCall` usage
+/// and the rest are `Other`.
+fn map_item(item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
+    use rig_agent::agent::MultiTurnStreamItem;
+    use rig_core::streaming::{Item, StreamEvent};
+
+    match item {
+        MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Text {
+            text, ..
+        })) => AgentStreamItem::Text(text),
+        MultiTurnStreamItem::ToolCall { tool_call } => {
+            AgentStreamItem::ToolCall(build_tool_call_info(tool_call))
+        }
+        MultiTurnStreamItem::ToolResult { .. } => AgentStreamItem::ToolResult,
+        MultiTurnStreamItem::FinalResponse(_) => AgentStreamItem::Done,
+        _ => AgentStreamItem::Other,
+    }
+}
+
+/// The erased completion model of `provider` for `model`, on rig's shared
+/// reqwest transport. Building it touches no network.
+///
+/// - Ollama: the daemon's native `/api/chat` (`native_completion`), not its
+///   OpenAI-compatible `/v1`, which rig's `completion` would pick.
+/// - Anthropic: the Messages API, with `max_tokens` filled in when rig's
+///   catalog does not know the model ([`anthropic_completion_model`]).
+/// - Mistral: the OpenAI client in its Mistral dialect, on Chat Completions.
+/// - OpenAI-compatible: the OpenAI dialect at the configured base URL, always
+///   on Chat Completions (`chat`), never the Responses API that rig's OpenAI
+///   dialect defaults to.
+fn completion_model(provider: &ProviderConfig, model: &str) -> DynModel<Completion> {
+    match provider {
+        ProviderConfig::Ollama { base_url } => ollama_client(base_url.as_deref())
+            .native_completion(model)
+            .into(),
+        ProviderConfig::Anthropic { api_key } => {
+            anthropic_completion_model(&Anthropic::new(api_key.as_str()), model).into()
+        }
+        ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).chat(model).into(),
+        ProviderConfig::OpenAiCompatible { api_key, base_url } => {
+            openai_compatible_client(api_key, base_url)
+                .chat(model)
+                .into()
+        }
+    }
+}
+
+/// The Ollama daemon at `base_url`, or the local one.
+fn ollama_client(base_url: Option<&str>) -> Ollama {
+    OllamaConfig::new()
+        .with_base_url(base_url.unwrap_or(DEFAULT_OLLAMA_BASE_URL))
+        .client()
+}
+
+/// An OpenAI-shaped server at `base_url`: the OpenAI dialect with its base URL
+/// replaced.
+fn openai_compatible_client(api_key: &str, base_url: &str) -> OpenAI {
+    OpenAIConfig::with_key(&openai::wire::OPENAI, api_key)
+        .with_base_url(base_url)
+        .client()
+}
+
 /// Build the Anthropic completion model, ensuring `max_tokens` will be set.
 ///
 /// Anthropic requires `max_tokens` on every request. rig only knows per-model
-/// defaults for a fixed list of model ids and otherwise leaves it unset, which
-/// fails at request time — so fill in a fallback for model ids rig doesn't
-/// recognize.
+/// defaults for the model ids in its catalog and otherwise leaves it unset,
+/// which fails at request time — so fill in a fallback for model ids rig
+/// doesn't recognize.
 fn anthropic_completion_model(
-    client: anthropic::Client,
+    client: &Anthropic,
     model: &str,
-) -> anthropic::completion::CompletionModel {
-    let mut completion_model = anthropic::completion::CompletionModel::new(client, model);
-    if completion_model.default_max_tokens.is_none() {
-        completion_model.default_max_tokens = Some(ANTHROPIC_FALLBACK_MAX_TOKENS);
+) -> rig_core::Model<anthropic::Messages> {
+    let mut completion_model = client.completion(model);
+    if completion_model.wire.default_max_tokens.is_none() {
+        completion_model.wire.default_max_tokens = Some(ANTHROPIC_FALLBACK_MAX_TOKENS);
     }
     completion_model
 }
 
 /// Apply the provider-independent agent configuration — preamble, toolset,
-/// and optional RAG dynamic context — to a rig agent builder.
+/// and optional RAG dynamic context — to a rig agent over `model`.
 fn configure_agent(
-    builder: rig_agent::AgentBuilder,
+    model: DynModel<Completion>,
     cave_tools: ToolServer,
     system_prompt: &str,
     vector_index: Option<CaveVectorIndex>,
     rag_top_n: usize,
 ) -> rig_agent::Agent {
-    let mut builder = builder.preamble(system_prompt);
+    let mut builder = rig_agent::AgentBuilder::new(model).preamble(system_prompt);
     if let Some(index) = vector_index {
         builder = builder.dynamic_context(rag_top_n, index);
     }
@@ -285,31 +294,18 @@ fn configure_agent(
 pub async fn list_models(
     provider: &ProviderConfig,
 ) -> Result<Vec<granit_types::ModelInfo>, AgentError> {
-    use rig_core::client::ModelListingClient;
-
     let models = match provider {
         ProviderConfig::Ollama { base_url } => {
-            let base_url = base_url.as_deref().unwrap_or(DEFAULT_OLLAMA_BASE_URL);
-            let client = ollama::Client::builder()
-                .api_key(Nothing)
-                .base_url(base_url)
-                .build()?;
-            client.list_models().await?
+            ollama_client(base_url.as_deref()).list_models().await?
         }
         ProviderConfig::Anthropic { api_key } => {
-            let client = anthropic::Client::builder().api_key(api_key).build()?;
-            client.list_models().await?
+            Anthropic::new(api_key.as_str()).list_models().await?
         }
-        ProviderConfig::Mistral { api_key } => {
-            let client = mistral::Client::builder().api_key(api_key).build()?;
-            client.list_models().await?
-        }
+        ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).list_models().await?,
         ProviderConfig::OpenAiCompatible { api_key, base_url } => {
-            let client = openai::Client::builder()
-                .api_key(api_key)
-                .base_url(base_url)
-                .build()?;
-            client.list_models().await?
+            openai_compatible_client(api_key, base_url)
+                .list_models()
+                .await?
         }
     };
 
@@ -334,7 +330,7 @@ fn dedup_model_infos(
 }
 
 fn build_tool_call_info(call: ToolCall) -> ToolCallInfo {
-    let name = call.function.name.clone();
+    let name = call.function.name.as_str().to_string();
     let args = &call.function.arguments;
 
     let key = match name.as_str() {
@@ -625,25 +621,168 @@ mod tests {
 
     #[test]
     fn anthropic_model_gets_fallback_max_tokens_for_unknown_ids() {
-        let client = || {
-            anthropic::Client::builder()
-                .api_key("test-key")
-                .build()
-                .expect("client should build")
-        };
+        let client = Anthropic::new("test-key");
 
-        // A model id rig's table doesn't know must get the fallback,
+        // A model id rig's catalog doesn't know must get the fallback,
         // otherwise every request fails with "`max_tokens` must be set".
-        let unknown = anthropic_completion_model(client(), "claude-fable-5");
+        let unknown = anthropic_completion_model(&client, "claude-unknown-9");
         assert_eq!(
-            unknown.default_max_tokens,
+            unknown.wire.default_max_tokens,
             Some(ANTHROPIC_FALLBACK_MAX_TOKENS)
         );
 
         // A model id rig knows keeps rig's own default (128k for opus-4-8),
         // not the fallback.
-        let known = anthropic_completion_model(client(), "claude-opus-4-8");
-        assert!(unknown.default_max_tokens < known.default_max_tokens);
+        let known = anthropic_completion_model(&client, "claude-opus-4-8");
+        assert!(unknown.wire.default_max_tokens < known.wire.default_max_tokens);
+    }
+
+    /// Send one completion through `model` to a loopback server and return
+    /// the request line it received (`POST /api/chat HTTP/1.1`). The server
+    /// answers 400, so the call fails without a retry; nothing leaves the
+    /// machine.
+    fn request_line_of(model: impl FnOnce(&str) -> DynModel<Completion>) -> String {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                let n = socket.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                head.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{}",
+                )
+                .unwrap();
+            let head = String::from_utf8_lossy(&head).into_owned();
+            head.lines().next().unwrap_or_default().to_string()
+        });
+
+        let model = model(&base_url);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(10),
+                model.call(rig_core::completion::CompletionRequest::new("hi")),
+            )
+            .await
+        });
+        assert!(matches!(result, Ok(Err(_))), "the 400 fails the call");
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn ollama_sends_to_the_native_chat_route() {
+        let line = request_line_of(|base_url| {
+            completion_model(
+                &ProviderConfig::Ollama {
+                    base_url: Some(base_url.to_string()),
+                },
+                "llama3.2",
+            )
+        });
+        assert_eq!(line, "POST /api/chat HTTP/1.1");
+    }
+
+    #[test]
+    fn openai_compatible_sends_to_chat_completions() {
+        let line = request_line_of(|base_url| {
+            completion_model(
+                &ProviderConfig::OpenAiCompatible {
+                    api_key: "test-key".to_string(),
+                    base_url: format!("{base_url}/v1"),
+                },
+                // A model the OpenAI dialect would send to the Responses API.
+                "gpt-5.2",
+            )
+        });
+        assert_eq!(line, "POST /v1/chat/completions HTTP/1.1");
+    }
+
+    #[test]
+    fn map_item_keeps_text_committed_tool_calls_and_results() {
+        use rig_agent::agent::MultiTurnStreamItem;
+        use rig_core::message::{ToolCall, ToolFunction, ToolName};
+        use rig_core::streaming::{Item, Part, StreamEvent};
+
+        let text = map_item(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
+            StreamEvent::Text {
+                part: Part::new(0),
+                text: "Hello".to_string(),
+            },
+        )));
+        assert!(matches!(text, AgentStreamItem::Text(t) if t == "Hello"));
+
+        let reasoning = map_item(MultiTurnStreamItem::StreamAssistantItem(Item::Event(
+            StreamEvent::Reasoning {
+                part: Part::new(1),
+                text: "Hmm".to_string(),
+            },
+        )));
+        assert!(matches!(reasoning, AgentStreamItem::Other));
+
+        let call = ToolCall::from_wire(
+            "call-1",
+            ToolFunction::new(
+                ToolName::new("read_note").unwrap(),
+                serde_json::json!({ "slug": "inbox" }),
+            ),
+        );
+        let started = map_item(MultiTurnStreamItem::ToolExecutionStarted {
+            tool_call: call.clone(),
+        });
+        assert!(matches!(started, AgentStreamItem::Other));
+
+        let committed = map_item(MultiTurnStreamItem::ToolCall {
+            tool_call: call.clone(),
+        });
+        assert!(matches!(
+            committed,
+            AgentStreamItem::ToolCall(ToolCallInfo { ref name, ref param })
+                if name == "read_note" && param.as_deref() == Some("inbox")
+        ));
+
+        let result = map_item(MultiTurnStreamItem::ToolResult {
+            tool_result: call.result(Vec::new()),
+        });
+        assert!(matches!(result, AgentStreamItem::ToolResult));
+    }
+
+    #[test]
+    fn every_provider_builds_its_completion_model() {
+        let providers = [
+            ProviderConfig::Ollama { base_url: None },
+            ProviderConfig::Anthropic {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::Mistral {
+                api_key: "test-key".to_string(),
+            },
+            ProviderConfig::OpenAiCompatible {
+                api_key: "test-key".to_string(),
+                base_url: "http://localhost:1234/v1".to_string(),
+            },
+        ];
+        let names: Vec<String> = providers
+            .iter()
+            .map(|provider| {
+                let model = completion_model(provider, provider.default_model());
+                assert_eq!(model.id(), Some(provider.default_model()));
+                model.name().to_string()
+            })
+            .collect();
+        assert_eq!(names, ["ollama", "anthropic", "mistral", "openai"]);
     }
 
     #[tokio::test]

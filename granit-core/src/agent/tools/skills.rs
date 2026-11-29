@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -23,7 +23,7 @@ pub struct UseSkillTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for UseSkillTool {
+impl Tool for UseSkillTool {
     const NAME: &'static str = "use_skill";
     type Error = CaveError;
     type Args = UseSkillArgs;
@@ -47,7 +47,11 @@ impl PortableTool for UseSkillTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let instructions = cave.skill_body(&args.name)?;
             Ok(UseSkillOutput {
@@ -92,7 +96,7 @@ pub struct ReadAgentDocTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ReadAgentDocTool {
+impl Tool for ReadAgentDocTool {
     const NAME: &'static str = "read_agent_doc";
     type Error = CaveError;
     type Args = ReadAgentDocArgs;
@@ -121,7 +125,11 @@ impl PortableTool for ReadAgentDocTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let doc = match args.kind {
                 AgentDocKind::Skill => cave.read_skill(&args.name)?,
@@ -152,7 +160,7 @@ pub struct WriteAgentDocTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for WriteAgentDocTool {
+impl Tool for WriteAgentDocTool {
     const NAME: &'static str = "write_agent_doc";
     type Error = CaveError;
     type Args = WriteAgentDocArgs;
@@ -189,7 +197,11 @@ impl PortableTool for WriteAgentDocTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             // Upsert: read the existing document, creating it when absent.
             let existing = match args.kind {
@@ -258,9 +270,12 @@ mod tests {
         };
 
         let output = tool
-            .call(UseSkillArgs {
-                name: "my-skill".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                UseSkillArgs {
+                    name: "my-skill".to_string(),
+                },
+            )
             .await
             .unwrap();
 
@@ -277,20 +292,26 @@ mod tests {
 
         // Create a new task with body + description.
         write
-            .call(WriteAgentDocArgs {
-                kind: AgentDocKind::Task,
-                name: "summarize".to_string(),
-                body: Some("Summarize: {{ input }}\n".to_string()),
-                description: Some("Summarize something.".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                WriteAgentDocArgs {
+                    kind: AgentDocKind::Task,
+                    name: "summarize".to_string(),
+                    body: Some("Summarize: {{ input }}\n".to_string()),
+                    description: Some("Summarize something.".to_string()),
+                },
+            )
             .await
             .unwrap();
 
         let doc = read
-            .call(ReadAgentDocArgs {
-                kind: AgentDocKind::Task,
-                name: "summarize".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                ReadAgentDocArgs {
+                    kind: AgentDocKind::Task,
+                    name: "summarize".to_string(),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(doc.description, "Summarize something.");
@@ -298,19 +319,25 @@ mod tests {
 
         // Partial update: a new description keeps the existing body.
         write
-            .call(WriteAgentDocArgs {
-                kind: AgentDocKind::Task,
-                name: "summarize".to_string(),
-                body: None,
-                description: Some("Better description.".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                WriteAgentDocArgs {
+                    kind: AgentDocKind::Task,
+                    name: "summarize".to_string(),
+                    body: None,
+                    description: Some("Better description.".to_string()),
+                },
+            )
             .await
             .unwrap();
         let doc = read
-            .call(ReadAgentDocArgs {
-                kind: AgentDocKind::Task,
-                name: "summarize".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                ReadAgentDocArgs {
+                    kind: AgentDocKind::Task,
+                    name: "summarize".to_string(),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(doc.description, "Better description.");
@@ -324,12 +351,15 @@ mod tests {
         let write = WriteAgentDocTool { cave: cave.clone() };
 
         write
-            .call(WriteAgentDocArgs {
-                kind: AgentDocKind::Skill,
-                name: "code-review".to_string(),
-                body: Some("Review carefully.\n".to_string()),
-                description: Some("How to review code.".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                WriteAgentDocArgs {
+                    kind: AgentDocKind::Skill,
+                    name: "code-review".to_string(),
+                    body: Some("Review carefully.\n".to_string()),
+                    description: Some("How to review code.".to_string()),
+                },
+            )
             .await
             .unwrap();
         assert!(dir
@@ -338,12 +368,15 @@ mod tests {
             .exists());
 
         let err = write
-            .call(WriteAgentDocArgs {
-                kind: AgentDocKind::Skill,
-                name: "Bad Name".to_string(),
-                body: None,
-                description: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                WriteAgentDocArgs {
+                    kind: AgentDocKind::Skill,
+                    name: "Bad Name".to_string(),
+                    body: None,
+                    description: None,
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, CaveError::InvalidSkillName(_)), "{err:?}");
@@ -358,9 +391,12 @@ mod tests {
         };
 
         let err = tool
-            .call(UseSkillArgs {
-                name: "missing".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                UseSkillArgs {
+                    name: "missing".to_string(),
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, CaveError::SkillNotFound(_)));

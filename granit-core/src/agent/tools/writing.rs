@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,7 +32,7 @@ pub struct CreateNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for CreateNoteTool {
+impl Tool for CreateNoteTool {
     const NAME: &'static str = "create_note";
     type Error = CaveError;
     type Args = CreateNoteArgs;
@@ -71,7 +71,11 @@ impl PortableTool for CreateNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let meta = cave.create_note(
                 &args.name,
@@ -126,7 +130,7 @@ pub struct UpdateNoteTool {
 /// What the edit tools' descriptions add while edits are reviewed.
 const STAGED_NOTE: &str = " The body change is staged for the user's review (the output says \"staged\": true) and written to the note only once the user keeps it; read_note already shows it.";
 
-impl PortableTool for UpdateNoteTool {
+impl Tool for UpdateNoteTool {
     const NAME: &'static str = "update_note";
     type Error = CaveError;
     type Args = UpdateNoteArgs;
@@ -166,7 +170,11 @@ impl PortableTool for UpdateNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             if let Some(presentation) = args.presentation.as_deref().filter(|p| !p.is_empty()) {
@@ -241,7 +249,7 @@ pub struct EditNoteTool {
     pub review_edits: bool,
 }
 
-impl PortableTool for EditNoteTool {
+impl Tool for EditNoteTool {
     const NAME: &'static str = "edit_note";
     type Error = CaveError;
     type Args = EditNoteArgs;
@@ -277,7 +285,11 @@ impl PortableTool for EditNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = match &args.slug {
                 Some(s) => cave.resolve_slug(s)?.to_string(),
@@ -332,7 +344,7 @@ pub struct OpenDailyNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for OpenDailyNoteTool {
+impl Tool for OpenDailyNoteTool {
     const NAME: &'static str = "open_daily_note";
     type Error = CaveError;
     type Args = OpenDailyNoteArgs;
@@ -356,7 +368,11 @@ impl PortableTool for OpenDailyNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let config = cave.load_config()?;
             let note = match args.date.as_deref() {
@@ -404,13 +420,16 @@ mod tests {
         };
 
         let output = tool
-            .call(CreateNoteArgs {
-                name: "weekly-sync".to_string(),
-                folder: None,
-                icon: None,
-                template: Some("meeting".to_string()),
-                presentation: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                CreateNoteArgs {
+                    name: "weekly-sync".to_string(),
+                    folder: None,
+                    icon: None,
+                    template: Some("meeting".to_string()),
+                    presentation: None,
+                },
+            )
             .await
             .unwrap();
         assert_eq!(output.slug, "weekly-sync");
@@ -419,13 +438,16 @@ mod tests {
 
         // A missing template errors instead of silently creating an empty note.
         let err = tool
-            .call(CreateNoteArgs {
-                name: "other".to_string(),
-                folder: None,
-                icon: None,
-                template: Some("missing".to_string()),
-                presentation: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                CreateNoteArgs {
+                    name: "other".to_string(),
+                    folder: None,
+                    icon: None,
+                    template: Some("missing".to_string()),
+                    presentation: None,
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, CaveError::TemplateNotFound(_)), "{err:?}");
@@ -440,13 +462,16 @@ mod tests {
 
         let create = CreateNoteTool { cave: cave.clone() };
         let output = create
-            .call(CreateNoteArgs {
-                name: "talk".to_string(),
-                folder: None,
-                icon: None,
-                template: None,
-                presentation: Some("default-dark".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                CreateNoteArgs {
+                    name: "talk".to_string(),
+                    folder: None,
+                    icon: None,
+                    template: None,
+                    presentation: Some("default-dark".to_string()),
+                },
+            )
             .await
             .unwrap();
         let raw = std::fs::read_to_string(dir.path().join("talk.md")).unwrap();
@@ -455,13 +480,16 @@ mod tests {
 
         // An unknown template is refused up front, before anything is written.
         let err = create
-            .call(CreateNoteArgs {
-                name: "other".to_string(),
-                folder: None,
-                icon: None,
-                template: None,
-                presentation: Some("corporate".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                CreateNoteArgs {
+                    name: "other".to_string(),
+                    folder: None,
+                    icon: None,
+                    template: None,
+                    presentation: Some("corporate".to_string()),
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, CaveError::PresentationNotFound(_)), "{err:?}");
@@ -472,35 +500,44 @@ mod tests {
             review_edits: false,
         };
         update
-            .call(UpdateNoteArgs {
-                slug: "talk".to_string(),
-                content: "# Talk\n".to_string(),
-                icon: None,
-                presentation: Some("default-light".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                UpdateNoteArgs {
+                    slug: "talk".to_string(),
+                    content: "# Talk\n".to_string(),
+                    icon: None,
+                    presentation: Some("default-light".to_string()),
+                },
+            )
             .await
             .unwrap();
         let raw = std::fs::read_to_string(dir.path().join("talk.md")).unwrap();
         assert!(raw.contains("presentation: default-light"), "got: {raw}");
 
         let err = update
-            .call(UpdateNoteArgs {
-                slug: "talk".to_string(),
-                content: "# Talk\n".to_string(),
-                icon: None,
-                presentation: Some("corporate".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                UpdateNoteArgs {
+                    slug: "talk".to_string(),
+                    content: "# Talk\n".to_string(),
+                    icon: None,
+                    presentation: Some("corporate".to_string()),
+                },
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, CaveError::PresentationNotFound(_)), "{err:?}");
 
         update
-            .call(UpdateNoteArgs {
-                slug: "talk".to_string(),
-                content: "# Talk\n".to_string(),
-                icon: None,
-                presentation: Some(String::new()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                UpdateNoteArgs {
+                    slug: "talk".to_string(),
+                    content: "# Talk\n".to_string(),
+                    icon: None,
+                    presentation: Some(String::new()),
+                },
+            )
             .await
             .unwrap();
         let raw = std::fs::read_to_string(dir.path().join("talk.md")).unwrap();
@@ -523,11 +560,14 @@ mod tests {
         };
 
         let output = tool
-            .call(EditNoteArgs {
-                slug: Some("NOTE".to_string()),
-                old_text: "two".to_string(),
-                new_text: "2".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                EditNoteArgs {
+                    slug: Some("NOTE".to_string()),
+                    old_text: "two".to_string(),
+                    new_text: "2".to_string(),
+                },
+            )
             .await
             .unwrap();
         assert!(output.staged);
@@ -541,11 +581,14 @@ mod tests {
         );
 
         // The second edit finds text only the first one wrote.
-        tool.call(EditNoteArgs {
-            slug: Some("note".to_string()),
-            old_text: "One 2.".to_string(),
-            new_text: "One 2!".to_string(),
-        })
+        tool.call(
+            &mut ToolContext::default(),
+            EditNoteArgs {
+                slug: Some("note".to_string()),
+                old_text: "One 2.".to_string(),
+                new_text: "One 2!".to_string(),
+            },
+        )
         .await
         .unwrap();
         let pending = pending_of(&cave);
@@ -559,11 +602,14 @@ mod tests {
         );
 
         let err = tool
-            .call(EditNoteArgs {
-                slug: Some("note".to_string()),
-                old_text: "One two.".to_string(),
-                new_text: "x".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                EditNoteArgs {
+                    slug: Some("note".to_string()),
+                    old_text: "One two.".to_string(),
+                    new_text: "x".to_string(),
+                },
+            )
             .await
             .err()
             .unwrap();
@@ -580,11 +626,14 @@ mod tests {
             review_edits: false,
         };
         let output = tool
-            .call(EditNoteArgs {
-                slug: Some("note".to_string()),
-                old_text: "old".to_string(),
-                new_text: "new".to_string(),
-            })
+            .call(
+                &mut ToolContext::default(),
+                EditNoteArgs {
+                    slug: Some("note".to_string()),
+                    old_text: "old".to_string(),
+                    new_text: "new".to_string(),
+                },
+            )
             .await
             .unwrap();
         assert!(!output.staged);
@@ -605,12 +654,15 @@ mod tests {
             review_edits: true,
         };
         let output = tool
-            .call(UpdateNoteArgs {
-                slug: "note".to_string(),
-                content: "Body\nMore".to_string(),
-                icon: Some("Star".to_string()),
-                presentation: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                UpdateNoteArgs {
+                    slug: "note".to_string(),
+                    content: "Body\nMore".to_string(),
+                    icon: Some("Star".to_string()),
+                    presentation: None,
+                },
+            )
             .await
             .unwrap();
         assert!(output.staged);
@@ -630,13 +682,16 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let create = CreateNoteTool { cave: cave.clone() };
         create
-            .call(CreateNoteArgs {
-                name: "fresh".to_string(),
-                folder: None,
-                icon: None,
-                template: None,
-                presentation: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                CreateNoteArgs {
+                    name: "fresh".to_string(),
+                    folder: None,
+                    icon: None,
+                    template: None,
+                    presentation: None,
+                },
+            )
             .await
             .unwrap();
         assert!(
@@ -648,12 +703,15 @@ mod tests {
             review_edits: true,
         };
         update
-            .call(UpdateNoteArgs {
-                slug: "fresh".to_string(),
-                content: "# Fresh\n".to_string(),
-                icon: None,
-                presentation: None,
-            })
+            .call(
+                &mut ToolContext::default(),
+                UpdateNoteArgs {
+                    slug: "fresh".to_string(),
+                    content: "# Fresh\n".to_string(),
+                    icon: None,
+                    presentation: None,
+                },
+            )
             .await
             .unwrap();
         let created = cave
@@ -681,9 +739,12 @@ mod tests {
         };
 
         let output = tool
-            .call(OpenDailyNoteArgs {
-                date: Some("2026-08-21".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                OpenDailyNoteArgs {
+                    date: Some("2026-08-21".to_string()),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(output.slug, "2026-08-21");
@@ -691,7 +752,13 @@ mod tests {
 
         // Omitting the date still opens today's note.
         let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let output = tool.call(OpenDailyNoteArgs { date: None }).await.unwrap();
+        let output = tool
+            .call(
+                &mut ToolContext::default(),
+                OpenDailyNoteArgs { date: None },
+            )
+            .await
+            .unwrap();
         assert_eq!(output.slug, today);
     }
 
@@ -706,9 +773,12 @@ mod tests {
 
         for bad in ["not-a-date", "2026-13-99", "../escape"] {
             let err = tool
-                .call(OpenDailyNoteArgs {
-                    date: Some(bad.to_string()),
-                })
+                .call(
+                    &mut ToolContext::default(),
+                    OpenDailyNoteArgs {
+                        date: Some(bad.to_string()),
+                    },
+                )
                 .await
                 .unwrap_err();
             assert!(matches!(err, CaveError::InvalidName(_)), "{bad}: {err:?}");

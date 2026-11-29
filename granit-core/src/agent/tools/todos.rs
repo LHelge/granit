@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,7 +32,7 @@ pub struct ListTodosTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ListTodosTool {
+impl Tool for ListTodosTool {
     const NAME: &'static str = "list_todos";
     type Error = CaveError;
     type Args = ListTodosArgs;
@@ -55,7 +55,11 @@ impl PortableTool for ListTodosTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let list = cave.list_todos()?;
             let to_entry = |t: granit_types::TodoItem| TodoEntry {
@@ -103,7 +107,7 @@ pub struct ToggleTodoTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ToggleTodoTool {
+impl Tool for ToggleTodoTool {
     const NAME: &'static str = "toggle_todo";
     type Error = CaveError;
     type Args = ToggleTodoArgs;
@@ -130,7 +134,11 @@ impl PortableTool for ToggleTodoTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             // Writing the note would move it off the base of its staged
             // edits (which could then not be kept), and the line comes from
@@ -166,10 +174,13 @@ mod tests {
         };
 
         let err = tool
-            .call(ToggleTodoArgs {
-                slug: "Staged".to_string(),
-                line: 1,
-            })
+            .call(
+                &mut ToolContext::default(),
+                ToggleTodoArgs {
+                    slug: "Staged".to_string(),
+                    line: 1,
+                },
+            )
             .await
             .err()
             .unwrap();
@@ -181,10 +192,13 @@ mod tests {
             "nothing is written"
         );
 
-        tool.call(ToggleTodoArgs {
-            slug: "plain".to_string(),
-            line: 1,
-        })
+        tool.call(
+            &mut ToolContext::default(),
+            ToggleTodoArgs {
+                slug: "plain".to_string(),
+                line: 1,
+            },
+        )
         .await
         .unwrap();
         let plain = std::fs::read_to_string(dir.path().join("plain.md")).unwrap();

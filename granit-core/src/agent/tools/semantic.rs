@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -32,7 +32,7 @@ pub struct SemanticSearchTool {
     pub default_top_n: usize,
 }
 
-impl PortableTool for SemanticSearchTool {
+impl Tool for SemanticSearchTool {
     const NAME: &'static str = "semantic_search";
     type Error = AgentError;
     type Args = SemanticSearchArgs;
@@ -60,7 +60,11 @@ impl PortableTool for SemanticSearchTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let n = args.max_results.unwrap_or(self.default_top_n).max(1);
         let results = self
             .index

@@ -1,6 +1,6 @@
 use granit_types::{WebFetchConfig, WebSearchConfig};
 use html_to_markdown_rs::{convert, ConversionOptions, PreprocessingPreset};
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
@@ -45,7 +45,7 @@ pub enum WebFetchError {
     Other(String),
 }
 
-impl PortableTool for WebFetchTool {
+impl Tool for WebFetchTool {
     const NAME: &'static str = "web_fetch";
     type Error = WebFetchError;
     type Args = WebFetchArgs;
@@ -70,7 +70,11 @@ impl PortableTool for WebFetchTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let response = self.client.get(&args.url).send().await?;
 
         if !response.status().is_success() {
@@ -183,7 +187,7 @@ pub enum WebSearchError {
     Other(String),
 }
 
-impl PortableTool for WebSearchTool {
+impl Tool for WebSearchTool {
     const NAME: &'static str = "web_search";
     type Error = WebSearchError;
     type Args = WebSearchArgs;
@@ -208,7 +212,11 @@ impl PortableTool for WebSearchTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         let response = self
             .client
             .get("https://api.search.brave.com/res/v1/web/search")
