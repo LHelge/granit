@@ -577,7 +577,8 @@ pub struct AgentConfig {
     /// Oldest messages are dropped when the limit is exceeded.
     #[serde(default = "default_max_history")]
     pub max_history: usize,
-    /// Maximum multi-turn tool-call rounds per prompt.
+    /// Maximum multi-turn tool-call rounds per prompt (default 100); a
+    /// reply that reaches it fails.
     #[serde(default = "default_max_turns")]
     pub max_turns: usize,
     /// Legacy user-defined system prompt override. Migrated to
@@ -620,7 +621,7 @@ fn default_max_history() -> usize {
 }
 
 fn default_max_turns() -> usize {
-    10
+    100
 }
 
 impl AgentConfig {
@@ -1269,6 +1270,18 @@ mod tests {
         assert_eq!(read(-0.5, 10), (0.0, 500));
         assert_eq!(read(1.5, 1_000_000), (1.0, 50_000));
         assert_eq!(read(f64::NAN, 500).0, 0.30);
+    }
+
+    #[test]
+    fn max_turns_defaults_to_100_and_a_stored_value_is_kept() {
+        assert_eq!(default_max_turns(), 100);
+        assert_eq!(AgentConfig::default().max_turns, 100);
+        // A config without the field gets the default.
+        let parsed: AgentConfig = serde_yml::from_str("max_history: 50\n").unwrap();
+        assert_eq!(parsed.max_turns, 100);
+        // One that has it keeps it, the old default included.
+        let parsed: AgentConfig = serde_yml::from_str("max_turns: 10\n").unwrap();
+        assert_eq!(parsed.max_turns, 10);
     }
 
     #[test]

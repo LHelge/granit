@@ -97,7 +97,7 @@ agent:
   selected_model: "claude-sonnet-4-6"
   mode: agent
   max_history: 100
-  max_turns: 10
+  max_turns: 100
   reasoning: auto
   review_edits: true
   brain_folder: Brain
@@ -269,8 +269,11 @@ when the list is not valid.
   the limit is exceeded, the oldest exchanges are dropped whole (a message together with
   everything the agent did to answer it); the latest exchange is always kept, even when it
   alone is longer. Must be greater than 0. See [[ai-agent#conversation-memory]].
-- `max_turns` (number, default `10`) — maximum number of multi-turn tool-call rounds per prompt.
-  Must be greater than 0.
+- `max_turns` (number, default `100`) — maximum number of tool-call rounds per prompt; one round
+  may hold several tool calls. A reply that reaches the limit fails and is not kept in the
+  conversation. A cave whose `config.yml` already has a value keeps it (older caves were written
+  with the earlier default, `10`); change it under **Settings → Agent → Max turns**. Must
+  be greater than 0.
 - `reasoning` (`auto` | `off` | `low` | `medium` | `high`, default `auto`) — how hard a reasoning
   model thinks before it answers. `auto` sends no reasoning option, so the provider's default
   applies; a model that cannot follow the choice ignores it. Any other value reads as `auto`. It

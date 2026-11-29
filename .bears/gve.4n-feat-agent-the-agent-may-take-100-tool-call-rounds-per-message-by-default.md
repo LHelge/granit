@@ -1,13 +1,14 @@
 ---
 id: gve.4n
 title: "feat(agent): the agent may take 100 tool-call rounds per message by default"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T13:31:29.551335211Z"
-updated: "2026-11-29T13:31:29.551335211Z"
+updated: "2026-11-29T15:12:28.270156634Z"
 tags:
   - agent
   - backend
+attempts: 1
 ---
 
 ## Summary
