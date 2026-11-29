@@ -69,6 +69,7 @@ fn tool_ended(
         id: id.into(),
         call: call(name, param),
         failed,
+        denied: false,
     })
 }
 

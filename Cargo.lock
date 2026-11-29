@@ -4328,6 +4328,7 @@ dependencies = [
  "icondata_core",
  "icondata_lu",
  "log",
+ "rig-agent",
  "serde",
  "serde_json",
  "tempfile",

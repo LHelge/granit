@@ -260,6 +260,11 @@ impl Workspace {
                         this.open_note_at(slug.clone(), reveal, cx)
                     }
                     ChatEvent::AttachActiveNote => this.attach_active_note(window, cx),
+                    ChatEvent::ShowPanel => {
+                        if !this.chat_visible {
+                            this.toggle_chat(cx);
+                        }
+                    }
                 },
             ),
             cx.subscribe_in(

@@ -1,16 +1,17 @@
 ---
 id: t8d.q6
 title: "feat(agent): the agent asks before it deletes a note or a folder"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T01:00:10.693881639Z"
-updated: "2026-11-29T01:00:10.693881639Z"
+updated: "2026-11-29T02:45:08.561399515Z"
 tags:
   - agent
   - frontend
   - backend
 depends_on:
   - t8d.e4
+attempts: 1
 ---
 
 ## Summary

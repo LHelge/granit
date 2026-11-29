@@ -13,6 +13,7 @@ mod templates;
 mod todos;
 
 pub use error::CaveError;
+pub use folders::FolderContents;
 use granit_types::AppConfig;
 pub use header::{normalize_tag, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;

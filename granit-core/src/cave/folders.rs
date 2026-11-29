@@ -2,6 +2,40 @@ use super::helpers::{validate_folder_path, validate_name};
 use super::{Cave, CaveError};
 use std::path::Path;
 
+/// What a folder holds, counted at any depth ([`Cave::folder_contents`]).
+/// All three zero: the folder has no entries at all.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FolderContents {
+    /// The notes below it.
+    pub notes: usize,
+    /// Every other file below it (images, attachments, hidden files).
+    pub files: usize,
+    /// Its subfolders, hidden ones included.
+    pub folders: usize,
+}
+
+/// Add every entry below `dir` to `contents`: a directory as a folder (and
+/// its entries), a path in `notes` as a note, anything else as a file.
+fn count_entries(
+    dir: &Path,
+    notes: &std::collections::HashSet<&Path>,
+    contents: &mut FolderContents,
+) -> Result<(), CaveError> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_type()?.is_dir() {
+            contents.folders += 1;
+            count_entries(&path, notes, contents)?;
+        } else if notes.contains(path.as_path()) {
+            contents.notes += 1;
+        } else {
+            contents.files += 1;
+        }
+    }
+    Ok(())
+}
+
 impl Cave {
     /// Create a subdirectory within the cave.
     ///
@@ -42,6 +76,32 @@ impl Cave {
         });
         self.rebuild_link_indexes();
         Ok(())
+    }
+
+    /// What deleting the folder `path` would remove, which is everything
+    /// below it ([`Cave::delete_folder`] removes the whole tree): its notes,
+    /// every other file and every subfolder at any depth, hidden ones
+    /// included (a `.md` file in a hidden folder is no note, so it counts as
+    /// another file). Symbolic links count as files and are not followed.
+    /// The same checks as [`Cave::delete_folder`]: `NotFound` when there is
+    /// no such folder, `InvalidName` for a path it refuses; a folder that
+    /// cannot be read is an `Io` error.
+    pub fn folder_contents(&self, path: &Path) -> Result<FolderContents, CaveError> {
+        validate_folder_path(path)?;
+        let abs = self.path.join(path);
+        if !abs.is_dir() {
+            return Err(CaveError::NotFound(path.to_string_lossy().into_owned()));
+        }
+        self.check_containment(&abs)?;
+        let notes: std::collections::HashSet<&Path> = self
+            .notes
+            .values()
+            .filter(|note| note.starts_with(&abs))
+            .map(|note| note.as_path())
+            .collect();
+        let mut contents = FolderContents::default();
+        count_entries(&abs, &notes, &mut contents)?;
+        Ok(contents)
     }
 
     /// List all subdirectory relative paths in this cave (recursively), sorted.
