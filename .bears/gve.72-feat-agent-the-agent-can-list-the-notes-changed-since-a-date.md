@@ -1,15 +1,16 @@
 ---
 id: gve.72
 title: "feat(agent): the agent can list the notes changed since a date"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T13:24:22.504363144Z"
-updated: "2026-11-29T13:24:42.603438934Z"
+updated: "2026-11-29T15:17:11.881379012Z"
 tags:
   - agent
   - backend
 depends_on:
   - gve.fu
+attempts: 1
 ---
 
 ## Summary

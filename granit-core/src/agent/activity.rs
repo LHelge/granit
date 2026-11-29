@@ -22,8 +22,10 @@ pub const WAITING: &str = "Waiting for you…";
 /// Most tools show one argument as it was given. Three kinds of tool show
 /// what the call asks for, which [`tool_phrase`] reads back:
 ///
-/// - `list_notes`: its `query`, else `#tag`, else `folder/`; nothing
-///   without a filter.
+/// - `list_notes`: its `query`, else `#tag`, else `folder/`, then
+///   ` · since <modified_since>` and ` · not <exclude_folder>/` when given
+///   (`#work · since 2026-11-20 · not brain/`, or `· since 2026-11-20`
+///   without a main filter); nothing without a filter.
 /// - `update_note`: the slug; without `content`, then ` · ` and the
 ///   fields it sets (`Volvo · tags, favorite`).
 /// - `move_note` / `move_folder`: the note or folder, then ` → ` and the
@@ -69,17 +71,46 @@ fn arg<'a>(args: &'a Args, key: &str) -> Option<&'a str> {
 
 /// What a `list_notes` call filters by (see [`tool_call_info`]).
 fn list_notes_param(args: &Args) -> Option<String> {
-    if let Some(query) = arg(args, "query") {
-        return Some(query.to_string());
+    let folder = |key| {
+        arg(args, key)
+            .map(|folder| folder.trim_matches('/'))
+            .filter(|folder| !folder.is_empty())
+    };
+    let main = arg(args, "query")
+        .map(String::from)
+        .or_else(|| arg(args, "tag").map(|tag| format!("#{}", tag.trim_start_matches('#'))))
+        .or_else(|| folder("folder").map(|folder| format!("{folder}/")));
+    let qualifiers: Vec<String> = arg(args, "modified_since")
+        .map(|since| format!("{LIST_NOTES_SINCE}{since}"))
+        .into_iter()
+        .chain(folder("exclude_folder").map(|folder| format!("{LIST_NOTES_NOT}{folder}/")))
+        .collect();
+    match main {
+        Some(main) => Some(
+            std::iter::once(main)
+                .chain(qualifiers)
+                .collect::<Vec<_>>()
+                .join(LIST_NOTES_SEPARATOR),
+        ),
+        None if qualifiers.is_empty() => None,
+        None => Some(format!(
+            "{LIST_NOTES_NO_MAIN}{}",
+            qualifiers.join(LIST_NOTES_SEPARATOR)
+        )),
     }
-    if let Some(tag) = arg(args, "tag") {
-        return Some(format!("#{}", tag.trim_start_matches('#')));
-    }
-    arg(args, "folder")
-        .map(|folder| folder.trim_matches('/'))
-        .filter(|folder| !folder.is_empty())
-        .map(|folder| format!("{folder}/"))
 }
+
+/// Between the parts of a `list_notes` call's main argument. A qualifier
+/// (`since …`, `not …`) is only ever read after it, so a query such as
+/// `not done` stays a query.
+const LIST_NOTES_SEPARATOR: &str = " · ";
+/// Where a `list_notes` call without a main filter starts its qualifiers:
+/// the separator after an empty main filter, as the argument is trimmed.
+const LIST_NOTES_NO_MAIN: &str = "· ";
+/// Before a `list_notes` call's `modified_since`.
+const LIST_NOTES_SINCE: &str = "since ";
+/// Before a `list_notes` call's `exclude_folder`.
+const LIST_NOTES_NOT: &str = "not ";
 
 /// The fields an `update_note` call without `content` sets, in the order
 /// [`update_param`] lists them.
@@ -160,6 +191,37 @@ fn move_phrase(param: Option<&str>, what: &str, without: &str) -> String {
 /// The phrase of a `list_notes` call whose argument [`list_notes_param`]
 /// made.
 fn list_notes_phrase(param: Option<&str>) -> String {
+    /// The part of `param` after its last separator when it starts with
+    /// `prefix`, without it; `param` is then what comes before.
+    fn take_last<'a>(param: &mut &'a str, prefix: &str) -> Option<&'a str> {
+        let (rest, last) = param.rsplit_once(LIST_NOTES_SEPARATOR)?;
+        let value = last.strip_prefix(prefix)?;
+        *param = rest;
+        Some(value)
+    }
+    let param = param.unwrap_or_default();
+    // Without a main filter the qualifiers follow an empty one.
+    let padded = match param.strip_prefix(LIST_NOTES_NO_MAIN) {
+        Some(_) => format!(" {param}"),
+        None => param.to_string(),
+    };
+    // The qualifiers trail the main filter, `since` before `not`.
+    let mut main = padded.as_str();
+    let not = take_last(&mut main, LIST_NOTES_NOT).map(|f| f.trim_end_matches('/'));
+    let since = take_last(&mut main, LIST_NOTES_SINCE);
+    let mut phrase = list_notes_main_phrase(Some(main).filter(|m| !m.is_empty()));
+    if let Some(folder) = not {
+        phrase.push_str(&format!(" outside {folder}"));
+    }
+    if let Some(date) = since {
+        phrase.push_str(&format!(" changed since {date}"));
+    }
+    phrase
+}
+
+/// The phrase of a `list_notes` call's main filter: its query, `#tag` or
+/// `folder/`.
+fn list_notes_main_phrase(param: Option<&str>) -> String {
     match param {
         None => "Listing notes".to_string(),
         Some(p) if p.starts_with('#') && p.len() > 1 => format!("Listing notes tagged {}", &p[1..]),
@@ -548,6 +610,86 @@ mod tests {
             )
         );
         assert_eq!(phrase_of("list_notes", json!({ "folder": "/" })).0, None);
+    }
+
+    #[test]
+    fn list_notes_shows_its_date_and_excluded_folder() {
+        use serde_json::json;
+        assert_eq!(
+            phrase_of("list_notes", json!({ "modified_since": "2026-11-20" })),
+            (
+                Some("· since 2026-11-20".to_string()),
+                "Listing notes changed since 2026-11-20…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of("list_notes", json!({ "exclude_folder": "/brain/" })),
+            (
+                Some("· not brain/".to_string()),
+                "Listing notes outside brain…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({ "modified_since": "2026-11-20", "exclude_folder": "brain" })
+            ),
+            (
+                Some("· since 2026-11-20 · not brain/".to_string()),
+                "Listing notes outside brain changed since 2026-11-20…".to_string()
+            )
+        );
+        // A query that reads like a qualifier stays a query.
+        assert_eq!(
+            phrase_of("list_notes", json!({ "query": "not done" })),
+            (
+                Some("not done".to_string()),
+                "Searching note names for “not done”…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of("list_notes", json!({ "query": "since 2020" })).1,
+            "Searching note names for “since 2020”…"
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({ "query": "not done", "exclude_folder": "brain" })
+            )
+            .1,
+            "Searching note names for “not done” outside brain…"
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({
+                    "tag": "work",
+                    "modified_since": "2026-11-20 08:00:00",
+                    "exclude_folder": "brain",
+                })
+            ),
+            (
+                Some("#work · since 2026-11-20 08:00:00 · not brain/".to_string()),
+                "Listing notes tagged work outside brain changed since 2026-11-20 08:00:00…"
+                    .to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({ "folder": "work", "modified_since": "2026-11-20" })
+            )
+            .1,
+            "Listing the notes in work changed since 2026-11-20…"
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({ "modified_since": " ", "exclude_folder": "/" })
+            )
+            .0,
+            None
+        );
     }
 
     #[test]

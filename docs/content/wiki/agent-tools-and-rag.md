@@ -13,7 +13,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | Tool | What it does |
 |------|--------------|
 | `read_note` | Read a note by slug, or the currently active note: its text (up to 2000 lines at a time), tags, favorite flag, icon, created and modified dates, headings and backlinks |
-| `list_notes` | List notes with their path, last-modified date and tags; narrowed by part of the name, a folder (with its subfolders) or a tag, sorted by name or most recently modified first; at most 200 notes unless the agent asks for more |
+| `list_notes` | List notes with their path, last-modified date and tags; narrowed by part of the name, a folder (with its subfolders), a folder to leave out (with its subfolders), a tag or the notes changed since a date (`YYYY-MM-DD`, from the start of that day, or `YYYY-MM-DD HH:MM:SS`, in local time), sorted by name or most recently modified first; at most 200 notes unless the agent asks for more |
 | `create_note` | Create a new markdown note in the cave, optionally with tags, as a favorite, with an icon or a presentation template |
 | `update_note` | Replace the entire body of a note, or set its tags, favorite flag, icon or presentation template without touching the body |
 | `edit_note` | Find and replace text within a note's body |

@@ -3,7 +3,7 @@
 
 use super::header::normalize_tag;
 use super::helpers::validate_folder_path;
-use super::{Cave, CaveError};
+use super::{path_in_folder, Cave, CaveError};
 use chrono::{DateTime, Utc};
 use std::path::Path;
 
@@ -25,12 +25,22 @@ pub struct NoteFilter<'a> {
     /// A case-insensitive substring of the slug.
     pub query: Option<&'a str>,
     /// Only notes in this folder (a relative path from the cave root) or
-    /// any folder below it. Leading and trailing `/` are ignored; an empty
+    /// any folder below it, by whole path components, ignoring case
+    /// ([`path_in_folder`]). Leading and trailing `/` are ignored; an empty
     /// folder is the whole cave.
     pub folder: Option<&'a str>,
     /// Only notes carrying this tag, in frontmatter or as an inline `#tag`
     /// (case-insensitive, a leading `#` ignored).
     pub tag: Option<&'a str>,
+    /// Only notes whose [`NoteListEntry::modified`] is at or after this
+    /// instant; a note with no known time is left out.
+    pub modified_since: Option<DateTime<Utc>>,
+    /// Leave out the notes `folder` with the same value would keep: the
+    /// ones in this folder or any folder below it, matched the same way
+    /// ([`path_in_folder`]). A folder that does not exist leaves out
+    /// nothing; an invalid one (`..`, hidden) is
+    /// [`CaveError::InvalidName`], as for `folder`. Blank excludes nothing.
+    pub exclude_folder: Option<&'a str>,
 }
 
 /// One note of a [`NoteListing`].
@@ -66,11 +76,12 @@ fn set(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|t| !t.is_empty())
 }
 
-/// `relative_path` (with `/` separators) lies in `folder` or below it.
-fn in_folder(relative_path: &str, folder: &str) -> bool {
-    relative_path
-        .strip_prefix(folder)
-        .is_some_and(|rest| rest.starts_with('/'))
+/// A folder argument without surrounding blanks and `/`, `None` when that
+/// leaves nothing (the whole cave).
+fn folder_arg(folder: Option<&str>) -> Option<&str> {
+    set(folder)
+        .map(|folder| folder.trim_matches('/'))
+        .filter(|folder| !folder.is_empty())
 }
 
 impl Cave {
@@ -88,10 +99,11 @@ impl Cave {
         limit: usize,
     ) -> Result<NoteListing, CaveError> {
         let query = set(filter.query).map(str::to_lowercase);
-        let folder = set(filter.folder)
-            .map(|folder| folder.trim_matches('/'))
-            .filter(|folder| !folder.is_empty())
+        let folder = folder_arg(filter.folder)
             .map(|folder| self.folder_prefix(folder))
+            .transpose()?;
+        let exclude = folder_arg(filter.exclude_folder)
+            .map(|folder| validate_folder_path(Path::new(folder)).map(|()| folder))
             .transpose()?;
         let tag = set(filter.tag)
             .map(|tag| tag.trim_start_matches('#'))
@@ -108,9 +120,12 @@ impl Cave {
                 super::helpers::note_meta_from_relative_path(&self.relative_path(abs_path))
                     .relative_path;
             if let Some(folder) = &folder {
-                if !in_folder(&relative_path, folder) {
+                if !path_in_folder(&relative_path, folder) {
                     continue;
                 }
+            }
+            if exclude.is_some_and(|folder| path_in_folder(&relative_path, folder)) {
+                continue;
             }
             let raw = std::fs::read_to_string(abs_path).unwrap_or_default();
             let md = crate::markdown::Markdown::new(&raw);
@@ -126,6 +141,11 @@ impl Cave {
                     .ok()
                     .map(DateTime::<Utc>::from)
             });
+            if let Some(since) = filter.modified_since {
+                if modified.is_none_or(|at| at < since) {
+                    continue;
+                }
+            }
             notes.push(NoteListEntry {
                 slug: slug.clone(),
                 relative_path,
@@ -273,8 +293,143 @@ mod tests {
             query: Some("plan"),
             folder: Some("work"),
             tag: Some("x"),
+            ..Default::default()
         };
         assert_eq!(slugs(&find(&cave, filter)), ["plan-a"]);
+    }
+
+    #[test]
+    fn modified_since_keeps_the_notes_changed_at_or_after_it() {
+        let (_dir, cave) = cave_with(&[
+            ("before.md", "---\nmodified_at: 2026-11-19T23:59:59Z\n---\n"),
+            ("at.md", "---\nmodified_at: 2026-11-20T00:00:00Z\n---\n"),
+            ("after.md", "---\nmodified_at: 2026-11-28T10:00:00Z\n---\n"),
+        ]);
+        let since = |at: &str| NoteFilter {
+            modified_since: Some(at.parse().unwrap()),
+            ..Default::default()
+        };
+        let listing = find(&cave, since("2026-11-20T00:00:00Z"));
+        assert_eq!(slugs(&listing), ["after", "at"]);
+        assert_eq!(listing.total, 2);
+        assert_eq!(
+            slugs(&find(&cave, since("2026-11-20T00:00:01Z"))),
+            ["after"]
+        );
+        // A future date lists nothing, and is no error.
+        assert_eq!(find(&cave, since("2999-01-01T00:00:00Z")).total, 0);
+    }
+
+    #[test]
+    fn modified_since_falls_back_to_the_file_time_and_needs_a_time() {
+        let (dir, cave) = cave_with(&[("plain.md", "No frontmatter.")]);
+        let filter = |at: DateTime<Utc>| NoteFilter {
+            modified_since: Some(at),
+            ..Default::default()
+        };
+        let an_hour = chrono::Duration::hours(1);
+        assert_eq!(slugs(&find(&cave, filter(Utc::now() - an_hour))), ["plain"]);
+        assert!(find(&cave, filter(Utc::now() + an_hour)).notes.is_empty());
+
+        // A note that cannot be read has no known time and is left out.
+        std::fs::remove_file(dir.path().join("plain.md")).unwrap();
+        assert!(find(&cave, filter(DateTime::<Utc>::MIN_UTC))
+            .notes
+            .is_empty());
+        assert_eq!(find(&cave, NoteFilter::default()).total, 1);
+    }
+
+    #[test]
+    fn exclude_folder_leaves_out_what_folder_would_keep() {
+        let (_dir, cave) = cave_with(&[
+            ("root.md", ""),
+            ("brain/a.md", ""),
+            ("brain/deep/b.md", ""),
+            ("brainstorm/c.md", ""),
+            ("work/brain/d.md", ""),
+        ]);
+        let exclude = |folder| NoteFilter {
+            exclude_folder: Some(folder),
+            ..Default::default()
+        };
+        assert_eq!(
+            slugs(&find(&cave, exclude("brain"))),
+            ["c", "d", "root"],
+            "the nested folder goes, brainstorm and work/brain stay"
+        );
+        assert_eq!(slugs(&find(&cave, exclude("/Brain/"))), ["c", "d", "root"]);
+        assert_eq!(
+            slugs(&find(&cave, exclude("brain/deep"))),
+            ["a", "c", "d", "root"]
+        );
+        assert_eq!(find(&cave, exclude("  ")).total, 5);
+        assert_eq!(find(&cave, exclude("/")).total, 5);
+        assert_eq!(find(&cave, exclude("missing")).total, 5);
+        assert!(matches!(
+            cave.find_notes(exclude("../x"), NoteSort::Name, 10),
+            Err(CaveError::InvalidName(_))
+        ));
+
+        // The exact inverse of folder with the same value.
+        for value in ["brain", "brain/deep", "brainstorm", "work"] {
+            let kept = find(
+                &cave,
+                NoteFilter {
+                    folder: Some(value),
+                    ..Default::default()
+                },
+            );
+            let left = find(&cave, exclude(value));
+            assert_eq!(kept.total + left.total, 5, "{value}");
+            assert!(
+                kept.notes.iter().all(|n| !left.notes.contains(n)),
+                "{value}"
+            );
+        }
+
+        let both = NoteFilter {
+            folder: Some("brain"),
+            exclude_folder: Some("brain/deep"),
+            ..Default::default()
+        };
+        assert_eq!(slugs(&find(&cave, both)), ["a"]);
+    }
+
+    #[test]
+    fn the_new_filters_combine_with_the_others_and_count_after_filtering() {
+        let (_dir, cave) = cave_with(&[
+            (
+                "brain/plan-a.md",
+                "---\ntags: [x]\nmodified_at: 2026-11-25T10:00:00Z\n---\n",
+            ),
+            (
+                "plan-b.md",
+                "---\ntags: [x]\nmodified_at: 2026-11-25T10:00:00Z\n---\n",
+            ),
+            (
+                "plan-c.md",
+                "---\ntags: [x]\nmodified_at: 2026-11-26T10:00:00Z\n---\n",
+            ),
+            (
+                "plan-d.md",
+                "---\ntags: [x]\nmodified_at: 2026-01-01T10:00:00Z\n---\n",
+            ),
+            (
+                "other.md",
+                "---\ntags: [x]\nmodified_at: 2026-11-27T10:00:00Z\n---\n",
+            ),
+        ]);
+        let filter = NoteFilter {
+            query: Some("plan"),
+            tag: Some("x"),
+            modified_since: Some("2026-11-20T00:00:00Z".parse().unwrap()),
+            exclude_folder: Some("brain"),
+            ..Default::default()
+        };
+        let listing = cave.find_notes(filter, NoteSort::Modified, 1).unwrap();
+        assert_eq!(slugs(&listing), ["plan-c"]);
+        assert_eq!(listing.total, 2);
+        assert!(listing.truncated());
     }
 
     #[test]
