@@ -1,10 +1,10 @@
 ---
 id: p4x.yh
 title: "feat(editor): typing # offers the cave's tags"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T10:12:22.153130142Z"
-updated: "2026-11-29T10:12:29.162462898Z"
+updated: "2026-11-29T10:48:45.445547842Z"
 tags:
   - editor
   - frontend
@@ -12,6 +12,7 @@ tags:
 depends_on:
   - p4x.nc
   - p4x.xz
+attempts: 1
 ---
 
 ## Summary

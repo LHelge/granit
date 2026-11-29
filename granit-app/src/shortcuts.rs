@@ -48,7 +48,11 @@ pub const EDITOR_ACTIONS: &[(&str, &str)] = &[
 ];
 
 /// Typed triggers, listed under "Completion".
-const TYPED: &[(&str, &str)] = &[("[[", "Wiki-link completion"), ("> [!", "Alert completion")];
+const TYPED: &[(&str, &str)] = &[
+    ("[[", "Wiki-link completion"),
+    ("> [!", "Alert completion"),
+    ("#", "Tag completion"),
+];
 
 /// A group of shortcuts shown as one section.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -364,6 +368,7 @@ mod tests {
             find("Completion", "Alert completion").as_deref(),
             Some("> [!")
         );
+        assert_eq!(find("Completion", "Tag completion").as_deref(), Some("#"));
 
         // The editor extras: `-d` is select next (it shadows zorite's
         // Duplicate, which is not listed), duplicate lines stays on

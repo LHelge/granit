@@ -1111,6 +1111,135 @@ fn typing_an_alert_marker_offers_the_alert_types(cx: &mut TestAppContext) {
     assert_eq!(text(&app, cx), "# B\n\n> [!WARNING]\n> Careful");
 }
 
+/// The fixture cave with tags in frontmatter and text: `work` on two
+/// notes, `workshop`, `plan` and `home` on one each, and frontmatter tags
+/// no inline `#tag` can spell (`möte`, `work log`).
+fn completion_tag_cave() -> tempfile::TempDir {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("tagged.md"),
+        "---\ntags: [Work]\n---\n#workshop and #plan\n",
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("other.md"), "#work at #home\n").unwrap();
+    // Tags that cannot be written as an inline `#tag`, never offered.
+    std::fs::write(
+        dir.path().join("möten.md"),
+        "---\ntags: [möte, work log, mötesplats]\n---\nAgenda\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[gpui::test]
+fn typing_a_hash_offers_the_caves_tags(cx: &mut TestAppContext) {
+    let dir = completion_tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    focus_at_end(&app, cx);
+    keys(&app, "enter", cx);
+    type_text(&app, "#", cx);
+    // A bare `#` (an empty heading to the parser) lists the most used.
+    assert_eq!(
+        completion_labels(&app, cx).expect("popup open"),
+        ["work", "home", "plan", "workshop"]
+    );
+    let view = view(&app, cx);
+    cx.update_window(app.window, |_, _, cx| {
+        view.update(cx, |view, cx| assert!(view.render_completion(cx).is_some()))
+    })
+    .unwrap();
+    type_text(&app, "m", cx);
+    assert!(completion_labels(&app, cx).is_none(), "no möte to offer");
+    keys(&app, "backspace", cx);
+    type_text(&app, "wo", cx);
+    assert_eq!(completion_labels(&app, cx).unwrap(), ["work", "workshop"]);
+    keys(&app, "down up enter", cx);
+    assert!(completion_labels(&app, cx).is_none(), "closed after accept");
+    type_text(&app, " done", cx);
+    assert_eq!(text(&app, cx), "# B\n\n#work done");
+
+    // Escape dismisses it for that `#`; a space closes it.
+    type_text(&app, " #p", cx);
+    assert_eq!(completion_labels(&app, cx).unwrap(), ["plan"]);
+    keys(&app, "escape", cx);
+    type_text(&app, "l", cx);
+    assert!(completion_labels(&app, cx).is_none(), "dismissed");
+    type_text(&app, " #h", cx);
+    assert!(completion_labels(&app, cx).is_some());
+    type_text(&app, " ", cx);
+    assert!(completion_labels(&app, cx).is_none(), "a space closes it");
+}
+
+#[gpui::test]
+fn tags_are_counted_again_in_the_background_after_a_cave_change(cx: &mut TestAppContext) {
+    let dir = completion_tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    focus_at_end(&app, cx);
+    keys(&app, "enter", cx);
+    type_text(&app, "#", cx);
+    assert!(completion_labels(&app, cx).is_some());
+    keys(&app, "escape", cx);
+    type_text(&app, " ", cx);
+
+    // Another note gains a tag; the next `#` lists it once the counts,
+    // made on the background executor, arrive.
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.save_note("other", "#work at #home #fresh\n"))
+            .unwrap();
+        CaveEvents::emit(CaveEvent::NotesChanged, cx);
+    });
+    cx.run_until_parked();
+    type_text(&app, "#fr", cx);
+    assert_eq!(completion_labels(&app, cx).unwrap(), ["fresh"]);
+}
+
+#[gpui::test]
+fn no_tag_completion_in_code_after_a_word_or_for_a_heading(cx: &mut TestAppContext) {
+    let dir = completion_tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    focus_at_end(&app, cx);
+    keys(&app, "enter", cx);
+    type_text(&app, "word#wo", cx);
+    assert!(completion_labels(&app, cx).is_none(), "glued to a word");
+    // Inside a closed code span.
+    type_text(&app, " `#w`", cx);
+    let inside = text(&app, cx).len() - 1;
+    focus_at(&app, inside, cx);
+    type_text(&app, "o", cx);
+    assert!(text(&app, cx).ends_with(" `#wo`"), "{:?}", text(&app, cx));
+    assert!(completion_labels(&app, cx).is_none(), "in a code span");
+    // A heading's `# ` closes the popup the `#` opened.
+    focus_at_end(&app, cx);
+    keys(&app, "enter", cx);
+    type_text(&app, "#", cx);
+    assert!(completion_labels(&app, cx).is_some());
+    type_text(&app, " ", cx);
+    assert!(completion_labels(&app, cx).is_none(), "a heading");
+    type_text(&app, "Title", cx);
+    assert!(completion_labels(&app, cx).is_none());
+}
+
+#[gpui::test]
+fn tags_are_offered_in_templates_too(cx: &mut TestAppContext) {
+    let dir = completion_tag_cave();
+    std::fs::create_dir_all(dir.path().join(".granit/templates")).unwrap();
+    std::fs::write(dir.path().join(".granit/templates/day.md"), "Day\n").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_template("day".into(), cx)
+    });
+    app.draw(cx);
+    focus_at_end(&app, cx);
+    type_text(&app, "#pl", cx);
+    assert_eq!(completion_labels(&app, cx).unwrap(), ["plan"]);
+    keys(&app, "tab", cx);
+    assert_eq!(text(&app, cx), "Day\n#plan");
+}
+
 #[gpui::test]
 fn copy_note_puts_rendered_html_and_the_body_on_the_clipboard(cx: &mut TestAppContext) {
     let copied = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));

@@ -2,10 +2,10 @@
 id: p4x
 title: "Epic: Inline #tags are real tags"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-11-29T10:11:52.904506168Z"
-updated: "2026-11-29T10:11:52.904506168Z"
+updated: "2026-11-29T10:48:45.446857193Z"
 tags:
   - backend
   - agent

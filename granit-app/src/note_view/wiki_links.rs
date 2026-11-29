@@ -136,6 +136,11 @@ pub enum CandidateKind {
     Alert {
         detail: &'static str,
     },
+    /// Not a link: one of the cave's tags (see `super::tags`), with the
+    /// number of notes carrying it.
+    Tag {
+        count: usize,
+    },
 }
 
 /// One entry of the `[[` completion list (or of the alert list).
@@ -248,7 +253,10 @@ fn match_score(label: &str, query: &str) -> Option<u8> {
 
 fn kind_rank(kind: &CandidateKind) -> u8 {
     match kind {
-        CandidateKind::Note | CandidateKind::Anchor { .. } | CandidateKind::Alert { .. } => 0,
+        CandidateKind::Note
+        | CandidateKind::Anchor { .. }
+        | CandidateKind::Alert { .. }
+        | CandidateKind::Tag { .. } => 0,
         CandidateKind::Broken => 1,
         CandidateKind::Create => 2,
     }
