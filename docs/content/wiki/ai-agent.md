@@ -90,7 +90,7 @@ The agent's behavior is customizable through files in your cave:
 - [[skills-and-tasks|Skills]] teach the agent reusable workflows it loads on demand.
 - [[skills-and-tasks#tasks|Tasks]] are reusable prompts you invoke with `/task-name` in the chat.
 
-Skills and tasks are managed from the **Agent files** tab of the [[explorer]] sidebar. The **Agent** settings page also holds the conversation limits (**Max history**, **Max turns**), retrieval, and the tool switches.
+Skills and tasks are managed from the **Agent files** tab of the [[explorer]] sidebar. The **Agent** settings page also holds the conversation limits (**Max history**, **Max turns**), the [[#reasoning|Reasoning]] effort, retrieval, and the tool switches.
 
 # Streaming responses {#streaming-responses}
 
@@ -99,3 +99,9 @@ The agent streams its output, and the chat formats it as it arrives: headings, l
 While the agent works and no text is arriving, a line with a spinner above the message box says what it is doing: **Thinking…** while the model works, or what a running tool does, such as "Reading Volvo…", "Searching notes for “brakes”…" or "Fetching example.com…" ("Running 3 tools…" when several run at once). It goes away while reply text arrives, comes back when the agent moves on to a tool, and goes when the reply ends. A tool call's line appears in the chat once the call has finished; a call that failed ends in "— failed", and the agent is told it failed, so it can try something else. A call that was still running when you stopped the reply, or when the reply failed, ends in "— stopped": it may already have changed a note.
 
 Wiki-links in a reply are clickable: a plain click opens the note, or the heading for an anchor target, while a link to a note that does not exist shows as plain text. Web links open in your browser. Task checkboxes in replies are display only.
+
+# Reasoning {#reasoning}
+
+Reasoning models think before they answer, and Granit shows that thinking. While the model thinks, the last lines of its thought appear in a muted block under **Thinking…**, at most four lines, the newest at the bottom. When the model moves on to its answer or a tool, the thought becomes one muted line in the chat, "Thought for 12 s" ("Thought for 1 min 5 s" from a minute), above what follows. Click the line to read the whole thought under it, and click it again to fold it away. A model that thinks between tool calls gets one line per thought, in order. Some providers send only a summary of the thinking, or none at all: then the line has nothing to open. A stopped or failed reply keeps the thoughts that arrived; a new conversation clears them with the rest of the chat. The thinking never becomes part of the reply text.
+
+How hard the model thinks is the **Reasoning** setting on the **Agent** page of the settings: **Auto** (the default) leaves it to the model and provider, **Off** asks the model not to think, and **Low**, **Medium** and **High** ask for more or less effort. A model that does not reason, or cannot stop reasoning, ignores the choice and answers as it would. Changing it starts a new conversation, like other agent settings. See [[configuration]] for the `agent.reasoning` key.

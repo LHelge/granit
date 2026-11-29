@@ -11,11 +11,11 @@ use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
 };
 use granit_types::{
-    AppConfig, ProviderConfig, ProviderEntry, ToolInfo, DEFAULT_SYSTEM_PROMPT_TEMPLATE,
-    EMBEDDING_MODELS,
+    AppConfig, ProviderConfig, ProviderEntry, ReasoningEffort, ToolInfo,
+    DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
 };
 
-use super::fields::{number_field, text_field, TextFieldOptions};
+use super::fields::{number_field, reasoning_field, text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
 use crate::assets::AppIcon;
 use crate::config_ops;
@@ -88,6 +88,21 @@ fn conversation_group(ctx: &SettingsCtx) -> SettingGroup {
                 ),
             )
             .description("Tool-call rounds the agent may take per message."),
+        )
+        .item(
+            SettingItem::new(
+                "Reasoning",
+                reasoning_field(
+                    getter(|config| config.agent.reasoning),
+                    ctx.setter(|config, effort: ReasoningEffort| config.agent.reasoning = effort),
+                ),
+            )
+            // Five segments are wider than a field beside its title has.
+            .layout(gpui::Axis::Vertical)
+            .description(
+                "How hard a reasoning model thinks before it answers. Auto leaves it to the \
+                 model; a model that cannot follow the choice answers as it would.",
+            ),
         )
         .item(
             SettingItem::new(

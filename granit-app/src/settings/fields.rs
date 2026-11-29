@@ -25,7 +25,7 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex, ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Theme,
 };
-use granit_types::{Accent, DarkFlavour, FontConfig, SizeRange, ThemeChoice};
+use granit_types::{Accent, DarkFlavour, FontConfig, ReasoningEffort, SizeRange, ThemeChoice};
 
 /// The inputs [`text_field`] created on this thread, by key, for tests.
 #[cfg(test)]
@@ -626,37 +626,71 @@ pub fn theme_mode_field(
     get: impl Fn(&App) -> ThemeChoice + 'static,
     set: impl Fn(ThemeChoice, &mut App) + 'static,
 ) -> SettingField<SharedString> {
+    segmented_field(
+        "theme-mode",
+        ThemeChoice::ALL
+            .into_iter()
+            .map(|mode| (mode, mode.label(), mode.config_value()))
+            .collect(),
+        get,
+        set,
+    )
+}
+
+/// The reasoning effort as a five-segment control: Auto, Off, Low,
+/// Medium, High.
+pub fn reasoning_field(
+    get: impl Fn(&App) -> ReasoningEffort + 'static,
+    set: impl Fn(ReasoningEffort, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    segmented_field(
+        "reasoning",
+        ReasoningEffort::ALL
+            .into_iter()
+            .map(|effort| (effort, effort.label(), effort.config_value()))
+            .collect(),
+        get,
+        set,
+    )
+}
+
+/// A choice of `choices` (each its value, label and the name its debug
+/// selector `<key>-<name>` ends in) as a segmented control, the one `get`
+/// reads selected. Each segment is a tab stop, picked with a click, Enter
+/// or Space, which calls `set`.
+fn segmented_field<T: Copy + PartialEq + 'static>(
+    key: &'static str,
+    choices: Vec<(T, &'static str, &'static str)>,
+    get: impl Fn(&App) -> T + 'static,
+    set: impl Fn(T, &mut App) + 'static,
+) -> SettingField<SharedString> {
     let set = Rc::new(set);
     SettingField::render(move |_, window, cx| {
         let chosen = get(cx);
-        let focus = choice_focus("theme-mode", ThemeChoice::ALL.len(), window, cx);
+        let focus = choice_focus(key, choices.len(), window, cx);
         let ring = cx.theme().foreground;
-        ui::segmented(cx).children(
-            ThemeChoice::ALL
-                .into_iter()
-                .zip(focus)
-                .map(|(mode, focus)| {
-                    let set = set.clone();
-                    let label = mode.label();
-                    let id = format!("theme-mode-{}", mode.config_value());
-                    let segment = ui::segment(id.clone(), label, mode == chosen, cx)
-                        .debug_selector(move || id.clone())
-                        .track_focus(&focus)
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .focus_visible(move |segment| segment.border_color(ring));
-                    let pick: Pick = Rc::new(move |cx| set(mode, cx));
-                    let on_key = pick.clone();
-                    segment.on_click(move |_, _, cx| pick(cx)).on_key_down(
-                        move |event: &KeyDownEvent, _, cx| {
-                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                                on_key(cx);
-                                cx.stop_propagation();
-                            }
-                        },
-                    )
-                }),
-        )
+        ui::segmented(cx).children(choices.iter().zip(focus).map(
+            |(&(value, label, name), focus)| {
+                let set = set.clone();
+                let id = format!("{key}-{name}");
+                let segment = ui::segment(id.clone(), label, value == chosen, cx)
+                    .debug_selector(move || id.clone())
+                    .track_focus(&focus)
+                    .border_1()
+                    .border_color(gpui::transparent_black())
+                    .focus_visible(move |segment| segment.border_color(ring));
+                let pick: Pick = Rc::new(move |cx| set(value, cx));
+                let on_key = pick.clone();
+                segment.on_click(move |_, _, cx| pick(cx)).on_key_down(
+                    move |event: &KeyDownEvent, _, cx| {
+                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                            on_key(cx);
+                            cx.stop_propagation();
+                        }
+                    },
+                )
+            },
+        ))
     })
 }
 

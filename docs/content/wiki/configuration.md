@@ -84,6 +84,7 @@ agent:
   mode: agent
   max_history: 100
   max_turns: 10
+  reasoning: auto
   review_edits: true
   disabled_tools:
     - delete_note
@@ -243,6 +244,11 @@ when the list is not valid.
   alone is longer. Must be greater than 0. See [[ai-agent#conversation-memory]].
 - `max_turns` (number, default `10`) — maximum number of multi-turn tool-call rounds per prompt.
   Must be greater than 0.
+- `reasoning` (`auto` | `off` | `low` | `medium` | `high`, default `auto`) — how hard a reasoning
+  model thinks before it answers. `auto` sends no reasoning option, so the provider's default
+  applies; a model that cannot follow the choice ignores it. Any other value reads as `auto`. It
+  is the **Reasoning** control on the **Agent** page of the settings; see
+  [[ai-agent#reasoning]].
 
 ## System prompt, skills, and tasks
 
