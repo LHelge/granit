@@ -29,6 +29,9 @@ gpui-kit = { version = "0.10", features = [
 # The live-preview note editor. 0.11.8 is the first release with the
 # stale-layout input fix and the cached line starts.
 zorite-editor = "0.11.8"
+# Only for the type of the editor's hovered link (`LinkHit`); the version
+# zorite-editor uses, without its view.
+zorite-markdown = { version = "0.10.2", default-features = false }
 granit-core = { path = "../granit-core" }
 granit-types = { path = "../granit-types" }
 icondata_core = "0.1.0"

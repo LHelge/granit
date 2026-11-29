@@ -22,7 +22,9 @@ use granit_core::markdown::LinkSpans;
 use granit_core::markdown::Markdown;
 use log::warn;
 use zorite_editor::Diagnostic;
+use zorite_markdown::syntax::LinkHit;
 
+use super::style::{self, HoveredLink};
 use super::wiki_links::{self, Candidate, CandidateKind};
 use super::{alerts, DocKind, NoteView, NoteViewEvent, Reveal};
 use crate::cave_ops;
@@ -126,6 +128,39 @@ impl NoteView {
             .map(|range| Diagnostic { range })
             .collect();
         editor.update(cx, |editor, cx| editor.set_diagnostics(diagnostics, cx));
+    }
+
+    /// Style the link the pointer moved onto (`None`: off every link) by
+    /// what it points to (`style::link_hover_style`). The editor says only
+    /// the target, so a wiki-link is told from a `#tag` (both are pages to
+    /// it) by the core's link spans; a template's or task's links are
+    /// placeholders and never broken.
+    pub(super) fn style_hovered_link(&mut self, hit: Option<&LinkHit>, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
+        let style = style::link_hover_style(cx.theme(), self.hovered_link(hit, cx));
+        editor.update(cx, |editor, cx| editor.set_link_hover_style(style, cx));
+    }
+
+    /// What kind of link `hit` is in the open document.
+    pub(super) fn hovered_link(&mut self, hit: Option<&LinkHit>, cx: &App) -> HoveredLink {
+        match hit {
+            Some(LinkHit::Url(_)) => HoveredLink::Link,
+            Some(LinkHit::Page(target)) => {
+                let is_wiki_link = self
+                    .spans(cx)
+                    .is_some_and(|spans| spans.links.iter().any(|link| &link.target == target));
+                if !is_wiki_link {
+                    HoveredLink::Other
+                } else if self.links_are_placeholders() || self.links.is_resolved(target) {
+                    HoveredLink::Link
+                } else {
+                    HoveredLink::Broken
+                }
+            }
+            Some(LinkHit::BlockRef(_)) | None => HoveredLink::Other,
+        }
     }
 
     /// The wiki-links, code and anchors of the editor's text.

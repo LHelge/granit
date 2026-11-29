@@ -4336,6 +4336,7 @@ dependencies = [
  "tokio",
  "winresource",
  "zorite-editor",
+ "zorite-markdown",
 ]
 
 [[package]]

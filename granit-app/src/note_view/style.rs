@@ -3,14 +3,16 @@
 
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
-use gpui::{font, point, px, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString};
+use gpui::{
+    font, point, px, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString, UnderlineStyle,
+};
 use gpui_kit::component::{
     highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter},
     input::Rope,
     IconNamed as _, Theme,
 };
 use granit_types::FontConfig;
-use zorite_editor::{AlertIcons, DiagnosticStyle, SyntaxStyle};
+use zorite_editor::{AlertIcons, DiagnosticStyle, LinkHoverStyle, SyntaxStyle};
 
 use crate::assets::AppIcon;
 use crate::ui;
@@ -101,6 +103,54 @@ pub fn diagnostic_style(theme: &Theme) -> DiagnosticStyle {
 
 /// The strength of a broken link's text.
 const BROKEN_LINK_ALPHA: f32 = 0.4;
+
+/// The strength of a hovered broken link's text, as the Tauri app drew it.
+const HOVERED_BROKEN_LINK_ALPHA: f32 = 0.7;
+
+/// How much of the text colour a hovered link's accent takes on.
+const HOVERED_LINK_TINT: f32 = 0.3;
+
+/// The thickness of a hovered link's accent underline.
+const HOVERED_LINK_UNDERLINE: Pixels = px(2.);
+
+/// What kind of link the pointer is over, which decides its hover style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoveredLink {
+    /// A wiki-link that resolves, or a URL.
+    Link,
+    /// A wiki-link whose target does not resolve.
+    Broken,
+    /// Anything else the editor treats as a link (a `#tag`), or nothing:
+    /// drawn as when not hovered.
+    Other,
+}
+
+/// How the editor draws the link under the pointer: a link's accent moves
+/// 30 % towards the text colour over a thicker underline in the accent (in
+/// flavours like Mocha the accent and the text are about as light, so the
+/// shade alone would hardly show), and a broken link's faded text grows
+/// stronger (40 % to 70 %), keeping its own underline.
+pub fn link_hover_style(theme: &Theme, link: HoveredLink) -> LinkHoverStyle {
+    match link {
+        HoveredLink::Link => LinkHoverStyle {
+            color: Some(
+                theme
+                    .link
+                    .blend(with_alpha(theme.foreground, HOVERED_LINK_TINT)),
+            ),
+            underline: Some(UnderlineStyle {
+                color: Some(theme.link),
+                thickness: HOVERED_LINK_UNDERLINE,
+                wavy: false,
+            }),
+        },
+        HoveredLink::Broken => LinkHoverStyle {
+            color: Some(with_alpha(theme.foreground, HOVERED_BROKEN_LINK_ALPHA)),
+            underline: None,
+        },
+        HoveredLink::Other => LinkHoverStyle::default(),
+    }
+}
 
 /// The icons the editor draws beside an alert's title, from the app's
 /// icon assets.
@@ -253,6 +303,30 @@ mod tests {
             (f.h, f.s, f.l)
         });
         assert_eq!(color.a, BROKEN_LINK_ALPHA);
+    }
+
+    #[test]
+    fn a_hovered_link_shifts_towards_the_text_and_a_hovered_broken_link_grows_stronger() {
+        let mut theme = Theme::default();
+        theme.link = gpui::hsla(0.75, 0.6, 0.7, 1.);
+        theme.foreground = gpui::hsla(0.6, 0.2, 0.85, 1.);
+        let link = link_hover_style(&theme, HoveredLink::Link);
+        assert!(link
+            .color
+            .is_some_and(|color| color != theme.link && color != theme.foreground));
+        let underline = link.underline.expect("an accent underline");
+        assert_eq!(underline.color, Some(theme.link));
+        assert_eq!(underline.thickness, HOVERED_LINK_UNDERLINE);
+        let broken = link_hover_style(&theme, HoveredLink::Broken);
+        assert_eq!(
+            broken.color.map(|color| color.a),
+            Some(HOVERED_BROKEN_LINK_ALPHA)
+        );
+        assert_eq!(
+            link_hover_style(&theme, HoveredLink::Other),
+            LinkHoverStyle::default(),
+            "a tag keeps its look"
+        );
     }
 
     #[test]

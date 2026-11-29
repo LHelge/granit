@@ -2349,3 +2349,39 @@ fn a_typed_tag_is_added_when_the_input_loses_the_focus(cx: &mut TestAppContext) 
     let pill = VisualTestContext::from_window(app.window, cx).debug_bounds("add-tag");
     assert!(pill.is_some());
 }
+
+#[gpui::test]
+fn a_hovered_link_is_styled_by_what_it_points_to(cx: &mut TestAppContext) {
+    use super::style::HoveredLink;
+    use zorite_markdown::syntax::LinkHit;
+
+    let (_dir, app) = open_links(cx);
+    let kind = |hit: LinkHit, cx: &mut TestAppContext| {
+        update_view(&app, cx, |view, _, cx| view.hovered_link(Some(&hit), cx))
+    };
+    let page = |target: &str| LinkHit::Page(target.to_string());
+    assert_eq!(kind(page("b"), cx), HoveredLink::Link);
+    assert_eq!(kind(page("volvo"), cx), HoveredLink::Link, "an anchor");
+    assert_eq!(kind(page("Missing"), cx), HoveredLink::Broken);
+    // `#tag` is a page to the editor, but no wiki-link: a note named `tag`
+    // exists, and still it is drawn as it is.
+    assert_eq!(kind(page("tag"), cx), HoveredLink::Other);
+    let url = LinkHit::Url("https://example.com/x".into());
+    assert_eq!(kind(url, cx), HoveredLink::Link);
+    let none = update_view(&app, cx, |view, _, cx| view.hovered_link(None, cx));
+    assert_eq!(none, HoveredLink::Other);
+}
+
+#[gpui::test]
+fn a_hovered_placeholder_link_in_a_template_is_never_broken(cx: &mut TestAppContext) {
+    use super::style::HoveredLink;
+    use zorite_markdown::syntax::LinkHit;
+
+    let dir = template_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open_template(&app, "day", cx);
+    app.draw(cx);
+    let hit = LinkHit::Page("{{ yesterday }}".into());
+    let kind = update_view(&app, cx, |view, _, cx| view.hovered_link(Some(&hit), cx));
+    assert_eq!(kind, HoveredLink::Link);
+}

@@ -1023,6 +1023,9 @@ impl NoteView {
             }
             EditorEvent::OpenWikiLink(target) => self.follow_wiki_link(target, window, cx),
             EditorEvent::OpenLink(url) => links::open_external_link(url, cx),
+            EditorEvent::HoverLink(hover) => {
+                self.style_hovered_link(hover.as_ref().map(|(hit, _)| hit), cx)
+            }
             _ => {}
         }
     }

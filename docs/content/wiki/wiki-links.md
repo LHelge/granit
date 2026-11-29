@@ -42,7 +42,7 @@ Links in the agent's chat replies are clickable the same way; see [[ai-agent#str
 
 # Broken links
 
-A wiki-link whose slug matches no note and no anchor is a broken link. The editor draws broken links faded, in a muted colour, so you can tell them from working links at a glance — for example, after renaming or deleting a note that other notes still reference. Clicking a broken link creates the missing note in the cave root and opens it.
+A wiki-link whose slug matches no note and no anchor is a broken link. The editor draws broken links faded, in a muted colour, so you can tell them from working links at a glance — for example, after renaming or deleting a note that other notes still reference. Under the pointer a link brightens and gets a thicker underline, and a broken one grows less faded. Clicking a broken link creates the missing note in the cave root and opens it.
 
 In a [[templates|template]] or an agent [[skills-and-tasks#tasks|task]], links may be placeholders filled in later (such as `[[{{ yesterday }}]]`), so they are never marked broken, and clicking one that does not resolve does nothing.
 
