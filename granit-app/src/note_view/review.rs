@@ -489,7 +489,7 @@ impl NoteView {
             .py_2()
             .child(
                 Icon::new(AppIcon::Bot)
-                    .with_size(ui::ICON)
+                    .with_size(ui::icon_size())
                     .text_color(theme.primary),
             )
             .child(div().font_weight(FontWeight::SEMIBOLD).child(title))

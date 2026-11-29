@@ -90,12 +90,12 @@ impl ListDelegate for TagRows {
                         } else {
                             IconName::ChevronRight
                         })
-                        .xsmall()
+                        .with_size(ui::row_mark_size())
                         .text_color(muted),
                     )
                     .child(
                         Icon::new(AppIcon::Tag)
-                            .with_size(ui::ICON)
+                            .with_size(ui::row_icon_size())
                             .text_color(muted),
                     )
                     .child(
@@ -115,7 +115,7 @@ impl ListDelegate for TagRows {
                     .child(
                         Icon::default()
                             .path(note_icon_path(icon.as_deref()))
-                            .with_size(ui::ICON)
+                            .with_size(ui::row_icon_size())
                             .text_color(muted),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(slug.clone())),

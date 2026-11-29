@@ -99,7 +99,7 @@ impl ListDelegate for TodoRows {
                     .text_size(ui::TEXT_META)
                     .text_color(muted)
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(Icon::new(IconName::FileText).with_size(ui::ICON))
+                    .child(Icon::new(IconName::FileText).with_size(ui::row_icon_size()))
                     .child(div().min_w_0().truncate().child(slug.clone())),
             ),
             TodoRow::Todo {

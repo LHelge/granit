@@ -65,6 +65,18 @@ Two surfaces have their own font, each a family and a size in pixels:
 
 The family picker is searchable and lists the theme's own sans-serif and monospace fonts (stored as `sans-serif` and `monospace`) followed by every font installed on your system, each drawn in its own typeface, with a preview line below. Sizes go from 8 to 48. Code in notes always uses the theme's monospace font.
 
+# Sizes {#sizes}
+
+Three sliders on the Appearance page size parts of the window; each part follows its slider while you drag it.
+
+| Setting | Config key | What it sizes | Range | Default |
+| --- | --- | --- | --- | --- |
+| Rail icons | `rail_icon_size` | The icons of the rail at the window's edge | 14–28 | `16` |
+| Button icons | `icon_size` | The icon buttons: daily note, new note and folder, hide sidebar, find, copy and the like; the buttons grow with their icons | 14–24 | `16` |
+| Sidebar items | `sidebar_item_size` | The text of the rows in the sidebar's lists (notes, templates, favorites, search results, …); a row's icon, favorite star, folder arrow and height follow its text | 11–18 | `13` |
+
+All sizes are in pixels. The "Sidebar items" size also applies to the other lists drawn the same way, such as the `/task` list and the notes to review in the chat. Icons inside menus, dialogs and the settings keep their size.
+
 A font block looks like this:
 
 ```yml

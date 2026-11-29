@@ -888,3 +888,104 @@ fn a_chat_pick_commits_a_pending_field_edit_first(cx: &mut TestAppContext) {
     assert!(!changed);
     assert_eq!(agent_generation(cx), generation + 2);
 }
+
+#[gpui::test]
+fn the_size_sliders_resize_as_dragged_and_save_on_release(cx: &mut TestAppContext) {
+    use gpui::px;
+    use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
+
+    use super::fields::probe;
+    use crate::ui;
+
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let drawn = || (ui::rail_icon_size(), ui::icon_size(), ui::row_text_size());
+    assert_eq!(drawn(), (px(16.), px(16.), px(13.)), "the defaults");
+    // Tall enough for the group under the flavour cards: the page only
+    // keeps the state of the groups it draws.
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .simulate_resize(gpui::size(px(1100.), px(1800.)));
+    open_settings(&app, 0, cx);
+    let slider = |key: &str| probe::slider(key).unwrap_or_else(|| panic!("{key} is drawn"));
+    let (rail, buttons, rows) = (
+        slider("size-rail-icons"),
+        slider("size-button-icons"),
+        slider("size-sidebar-items"),
+    );
+    let drag = |slider: &Entity<SliderState>, size: f32, cx: &mut TestAppContext| {
+        slider.update(cx, |_, cx| {
+            cx.emit(SliderEvent::Change(SliderValue::Single(size)))
+        });
+        cx.run_until_parked();
+        app.draw(cx);
+    };
+    let release = |slider: &Entity<SliderState>, size: f32, cx: &mut TestAppContext| {
+        slider.update(cx, |_, cx| {
+            cx.emit(SliderEvent::Release(SliderValue::Single(size)))
+        });
+        cx.run_until_parked();
+    };
+
+    // Dragging resizes at once, each slider its own part, and saves
+    // nothing yet.
+    drag(&rail, 24., cx);
+    assert_eq!(drawn(), (px(24.), px(16.), px(13.)));
+    drag(&buttons, 20., cx);
+    assert_eq!(drawn(), (px(24.), px(20.), px(13.)));
+    assert_eq!(
+        ui::icon_button_size(),
+        px(32.),
+        "a button grows with its icon"
+    );
+    drag(&rows, 16., cx);
+    assert_eq!(drawn(), (px(24.), px(20.), px(16.)));
+    // A row's icon and height follow its text.
+    assert_eq!((ui::row_icon_size(), ui::row_height()), (px(19.), px(31.)));
+    // So do the favorite star and the folder chevron.
+    assert_eq!(ui::row_mark_size(), px(15.));
+    assert!(!saved_config(&dir).contains("rail_icon_size: 24"));
+
+    // Releasing a thumb saves its size in the cave.
+    release(&rail, 24., cx);
+    release(&buttons, 20., cx);
+    release(&rows, 16., cx);
+    let saved = saved_config(&dir);
+    for line in [
+        "rail_icon_size: 24",
+        "\nicon_size: 20",
+        "sidebar_item_size: 16",
+    ] {
+        assert!(saved.contains(line), "{line} in {saved}");
+    }
+    assert_eq!(drawn(), (px(24.), px(20.), px(16.)));
+
+    // A change of the config from elsewhere moves the sizes and the thumb.
+    update(cx, |config| config.sidebar_item_size = 14);
+    app.draw(cx);
+    assert_eq!(ui::row_text_size(), px(14.));
+    assert_eq!(
+        cx.read_entity(&rows, |slider, _| slider.value().start()),
+        14.
+    );
+
+    // The sidebar and the note draw at the largest sizes.
+    update(cx, |config| {
+        config.rail_icon_size = 28;
+        config.icon_size = 24;
+        config.sidebar_item_size = 18;
+    });
+    cx.update_window(app.window, |_, window, cx| {
+        app.workspace
+            .update(cx, |workspace, cx| workspace.toggle_settings(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    app.draw(cx);
+
+    // A cave without the settings opens with the defaults.
+    let other = fixture_cave();
+    let path = other.path().to_path_buf();
+    app.update_workspace(cx, |workspace, cx| workspace.open_cave(path, cx));
+    assert_eq!(drawn(), (px(16.), px(16.), px(13.)));
+    app.draw(cx);
+}

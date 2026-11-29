@@ -30,7 +30,7 @@ use gpui_kit::component::{
     h_flex,
     list::ListItem,
     tooltip::Tooltip,
-    ActiveTheme as _, Icon, Theme,
+    ActiveTheme as _, Icon, Sizable as _, Theme,
 };
 
 /// UI text: rows, buttons, inputs.
@@ -40,12 +40,112 @@ pub const TEXT_META: Pixels = px(12.);
 /// Uppercase section labels.
 pub const TEXT_LABEL: Pixels = px(11.);
 
-/// The height of every list and tree row.
+/// The default height of a list or tree row, and the height of the chrome's
+/// fixed rows (panel headers, the find bar); a list or tree row is
+/// [`row_height`].
 pub const ROW_HEIGHT: Pixels = px(28.);
-/// The side of an icon button.
-pub const ICON_BUTTON: Pixels = px(28.);
-/// The side of an icon in a row or an icon button.
-pub const ICON: Pixels = px(16.);
+
+/// The sizes the cave's appearance settings choose, in px.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sizes {
+    /// The rail's icons (`rail_icon_size`).
+    pub rail_icon: f32,
+    /// The icons of the icon buttons (`icon_size`).
+    pub icon: f32,
+    /// The text of the sidebar's rows (`sidebar_item_size`); a row's icon
+    /// and height follow it.
+    pub row_text: f32,
+}
+
+impl Sizes {
+    const DEFAULT: Sizes = Sizes {
+        rail_icon: 16.,
+        icon: 16.,
+        row_text: 13.,
+    };
+}
+
+thread_local! {
+    /// The sizes of this (the UI) thread. Thread-local rather than a GPUI
+    /// global so builders without a context can read them, and tests,
+    /// which run one app per thread, do not share them.
+    static SIZES: std::cell::Cell<Sizes> = const { std::cell::Cell::new(Sizes::DEFAULT) };
+}
+
+/// The sizes drawn now.
+pub fn sizes() -> Sizes {
+    SIZES.get()
+}
+
+/// Draw with `sizes` from now on, redrawing the windows when that changes
+/// them. Called with the config's values when a cave opens or the config
+/// changes, and by the settings' sliders while one is dragged.
+pub fn set_sizes(sizes: Sizes, cx: &mut App) {
+    if SIZES.replace(sizes) != sizes {
+        cx.refresh_windows();
+    }
+}
+
+/// [`set_sizes`] with the open cave's settings.
+pub fn sync_sizes(cx: &mut App) {
+    let sizes = {
+        let core = crate::host::Host::core(cx);
+        let config = core.lock_config();
+        Sizes {
+            rail_icon: f32::from(config.rail_icon_size()),
+            icon: f32::from(config.icon_size()),
+            row_text: f32::from(config.sidebar_item_size()),
+        }
+    };
+    set_sizes(sizes, cx);
+}
+
+/// The side of the icon of an icon button (16 px by default).
+pub fn icon_size() -> Pixels {
+    px(sizes().icon)
+}
+
+/// The side of an icon of the rail (16 px by default); its button is
+/// 16 px larger.
+pub fn rail_icon_size() -> Pixels {
+    px(sizes().rail_icon)
+}
+
+/// The side of an icon button: the icon and 6 px around it (28 px by
+/// default).
+pub fn icon_button_size() -> Pixels {
+    icon_size() + px(12.)
+}
+
+/// The text size of a list or tree row (13 px by default).
+pub fn row_text_size() -> Pixels {
+    px(sizes().row_text)
+}
+
+/// The side of a row's icon: 3 px more than its text (16 px by default),
+/// so the two grow together.
+pub fn row_icon_size() -> Pixels {
+    row_text_size() + px(3.)
+}
+
+/// The side of the small marks of a row, 4 px less than its icon (12 px by
+/// default): the favorite star and a folder's chevron, which grow with
+/// the row like its icon.
+pub fn row_mark_size() -> Pixels {
+    row_icon_size() - px(4.)
+}
+
+/// The height of a list or tree row: its text and 15 px ([`ROW_HEIGHT`] by
+/// default).
+pub fn row_height() -> Pixels {
+    row_text_size() + px(15.)
+}
+
+/// The side of a row's own action button (rename, delete): the button
+/// icon and 4 px around it (24 px by default), never taller than the row.
+pub fn row_action_size() -> Pixels {
+    (icon_size() + px(8.)).min(row_height())
+}
 
 /// Corner radius of rows and buttons.
 pub const RADIUS_ROW: Pixels = px(6.);
@@ -78,19 +178,21 @@ pub fn accent_tint(theme: &Theme) -> Hsla {
     theme.primary.opacity(TINT_ALPHA)
 }
 
-/// A ghost icon button of [`ICON_BUTTON`] with a [`ICON`] icon. Every icon
+/// A ghost icon button of [`icon_button_size`] with an [`icon_size`] icon. Every icon
 /// button says what it does in its tooltip.
 pub fn icon_button(
     id: impl Into<ElementId>,
     icon: impl Into<Icon>,
     tooltip: impl Into<SharedString>,
 ) -> Button {
-    // The Kit draws a medium button's icon at 16 px; the box is set after
-    // its own sizing, so it becomes 28 px around that icon.
+    // The Kit draws the icon of a button of a custom size at 3/4 of that
+    // size; the box is set after its own sizing, so it is the icon and
+    // 6 px around it.
     Button::new(id)
         .ghost()
         .icon(icon.into())
-        .size(ICON_BUTTON)
+        .with_size(gpui_kit::component::Size::Size(icon_size() / 0.75))
+        .size(icon_button_size())
         .rounded(RADIUS_ROW)
         .tooltip(tooltip)
 }
@@ -108,17 +210,17 @@ pub fn section_label(text: impl Into<SharedString>, cx: &App) -> impl IntoElemen
         .child(SharedString::from(text.to_uppercase()))
 }
 
-/// A row of one of the Kit's lists or of its tree: [`ROW_HEIGHT`] high with
-/// the row radius and UI text. The Kit draws its hover and selection with
+/// A row of one of the Kit's lists or of its tree: [`row_height`] high with
+/// the row radius and the row text size. The Kit draws its hover and selection with
 /// the same surface and tint as [`list_row`] (`themes.json`); the caller
 /// gives the selected row its accent text.
 pub fn kit_row(id: impl Into<ElementId>) -> ListItem {
     ListItem::new(id)
-        .h(ROW_HEIGHT)
+        .h(row_height())
         .px_2()
         .py_0()
         .rounded(RADIUS_ROW)
-        .text_size(TEXT_UI)
+        .text_size(row_text_size())
 }
 
 /// The header row of a panel or of a section in it: its [`section_label`];
@@ -157,9 +259,6 @@ pub fn review_dot(id: impl Into<ElementId>, cx: &App) -> Stateful<gpui::Div> {
         .bg(cx.theme().warning)
         .tooltip(|window, cx| Tooltip::new(REVIEW_TOOLTIP).build(window, cx))
 }
-
-/// The side of a row's own action button (rename, delete).
-pub const ROW_ACTION: Pixels = px(24.);
 
 /// The actions at the right end of a row of `group`: hidden until the row
 /// is hovered, or always there while `shown` (the row is the open one).
@@ -211,7 +310,7 @@ pub fn segment(
     }
 }
 
-/// A clickable row of a list: [`ROW_HEIGHT`] high, hovered on the inset
+/// A clickable row of a list: [`row_height`] high, hovered on the inset
 /// surface, and when `selected` on the accent tint with accent text. The
 /// caller adds its children and click handler.
 pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<gpui::Div> {
@@ -219,11 +318,11 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<
     let hover = surface_inset(theme);
     let row = h_flex()
         .id(id)
-        .h(ROW_HEIGHT)
+        .h(row_height())
         .px_2()
         .gap_1p5()
         .rounded(RADIUS_ROW)
-        .text_size(TEXT_UI)
+        .text_size(row_text_size())
         .cursor_pointer();
     if selected {
         row.bg(accent_tint(theme)).text_color(theme.primary)
