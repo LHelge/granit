@@ -1216,6 +1216,117 @@ async fn a_call_still_running_when_the_reply_fails_shows_as_stopped(cx: &mut Tes
     assert_eq!(status(&chat, cx), None);
 }
 
+/// The transcript's list, and the bounds of its last row as last drawn.
+fn last_row(
+    chat: &Entity<ChatPanel>,
+    cx: &mut TestAppContext,
+) -> (gpui::ListState, gpui::Bounds<gpui::Pixels>) {
+    let list = cx.read_entity(chat, |chat, cx| chat.view.read(cx).list_state().clone());
+    let last = list
+        .item_count()
+        .checked_sub(1)
+        .expect("the transcript has rows");
+    let bounds = list
+        .bounds_for_item(last)
+        .expect("the last row is laid out");
+    (list, bounds)
+}
+
+#[gpui::test]
+fn the_status_row_sits_right_below_the_last_entry(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    feed(&chat, text("Let me look."), cx);
+    feed(&chat, Ok(AgentStreamItem::ToolCallOpened), cx);
+    settle(&app, cx);
+
+    // A short conversation: the row follows its last entry, far above the
+    // composer, not at the bottom of the panel.
+    let (list, last) = last_row(&chat, cx);
+    let row = bounds_of(&app, "chat-status", cx).expect("the row is drawn");
+    let send = bounds_of(&app, "chat-send", cx).unwrap();
+    assert!(
+        (row.top() - (last.bottom() + super::after_last::GAP)).abs() < gpui::px(1.),
+        "{row:?} after {last:?}"
+    );
+    assert!(
+        row.bottom() < send.top() - gpui::px(200.),
+        "{row:?} {send:?}"
+    );
+    // The thought tail grows the row downwards, still under the entry.
+    feed(&chat, reasoning("One.\nTwo.\nThree."), cx);
+    settle(&app, cx);
+    let tail = bounds_of(&app, "chat-status-thought", cx).unwrap();
+    let row = bounds_of(&app, "chat-status", cx).unwrap();
+    assert!((row.top() - (last.bottom() + super::after_last::GAP)).abs() < gpui::px(1.));
+    assert!(tail.top() >= row.top() && tail.bottom() <= row.bottom());
+    // Nothing of it is in the document: not in the transcript, not in what
+    // the view renders (and copies).
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
+    assert!(!source.contains("Thinking"), "{source}");
+    assert!(!rendered.contains("Thinking"), "{rendered:?}");
+    assert_eq!(list.item_count(), 1, "one block: the reply's text");
+
+    // Text arrives: the row goes.
+    feed(&chat, text(" More."), cx);
+    settle(&app, cx);
+    assert!(!drawn(&app, "chat-status", cx));
+}
+
+#[gpui::test]
+fn a_long_conversation_keeps_following_the_bottom_above_the_status_row(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    // More than fits: the view follows the bottom.
+    for n in 0..60 {
+        feed(&chat, text(&format!("Paragraph {n}.\n\n")), cx);
+    }
+    feed(&chat, tool_started("1", "read_note", "Volvo"), cx);
+    settle(&app, cx);
+
+    let (list, last) = last_row(&chat, cx);
+    assert!(list.is_following_tail());
+    let row = bounds_of(&app, "chat-status", cx).expect("the row is drawn");
+    // The last entry ends at the bottom of the list, right above the row.
+    assert!(
+        (last.bottom() - list.viewport_bounds().bottom()).abs() < gpui::px(1.),
+        "{last:?} in {:?}",
+        list.viewport_bounds()
+    );
+    assert!(row.top() >= last.bottom(), "no overlap: {row:?} {last:?}");
+    assert!(
+        row.top() - last.bottom() < gpui::px(13.),
+        "{row:?} {last:?}"
+    );
+
+    // Scrolled back, the row keeps its slot under the list.
+    list.scroll_by(gpui::px(-400.));
+    settle(&app, cx);
+    assert!(!list.is_following_tail());
+    let row = bounds_of(&app, "chat-status", cx).unwrap();
+    assert!(row.top() >= list.viewport_bounds().bottom(), "{row:?}");
+
+    // Back at the end it follows again, and goes on following as the reply
+    // streams once the row is gone.
+    list.scroll_to_end();
+    settle(&app, cx);
+    assert!(list.is_following_tail());
+    feed(&chat, tool_ended("1", "read_note", "Volvo", false), cx);
+    for n in 0..20 {
+        feed(&chat, text(&format!("More {n}.\n\n")), cx);
+    }
+    settle(&app, cx);
+    assert!(!drawn(&app, "chat-status", cx));
+    let (list, last) = last_row(&chat, cx);
+    assert!(list.is_following_tail());
+    assert!((last.bottom() - list.viewport_bounds().bottom()).abs() < gpui::px(1.));
+}
+
 #[gpui::test]
 fn the_status_row_stops_repainting_once_the_reply_ends(cx: &mut TestAppContext) {
     let (_dir, app, chat) = start(cx);
