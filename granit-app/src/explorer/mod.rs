@@ -35,11 +35,12 @@ use log::warn;
 
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
+use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::ui;
 use tree_model::{
     ancestor_folders, build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs,
-    ItemKind, TreeNode,
+    FolderRole, ItemKind, SpecialFolders, TreeNode,
 };
 
 /// How a click on a note row changes the selection.
@@ -115,6 +116,8 @@ pub struct Explorer {
     notes: HashMap<String, DocumentMeta>,
     /// The notes whose agent changes wait for review, by slug.
     pending: HashSet<String>,
+    /// The brain and daily-note folders of the settings, for their icons.
+    special: SpecialFolders,
     /// The display tree the rows were built from, for the visible order of
     /// the notes.
     nodes: Vec<TreeNode>,
@@ -163,11 +166,16 @@ impl Explorer {
                 }
                 this.refresh(cx);
             }),
+            // A changed brain or daily-note folder moves their icons.
+            cx.subscribe(&ConfigEvents::entity(cx), |this, _, _: &ConfigEvent, cx| {
+                this.read_special_folders(cx);
+            }),
         ];
         let mut this = Self {
             tree,
             notes: HashMap::new(),
             pending: HashSet::new(),
+            special: SpecialFolders::default(),
             nodes: Vec::new(),
             expanded: HashSet::new(),
             selection: HashSet::new(),
@@ -218,7 +226,26 @@ impl Explorer {
         let items = to_tree_items(&self.nodes, &self.expanded);
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
         self.select_active(cx);
+        self.read_special_folders(cx);
+    }
+
+    /// Read the brain and daily-note folders from the config (once, not per
+    /// row) and redraw.
+    fn read_special_folders(&mut self, cx: &mut Context<Self>) {
+        self.special = {
+            let core = crate::host::Host::core(cx);
+            let config = core.lock_config();
+            SpecialFolders::new(
+                config.agent.brain_folder().as_deref(),
+                &config.daily_note_folder,
+            )
+        };
         cx.notify();
+    }
+
+    /// The role of the folder at `path`, which picks its icon.
+    fn folder_role(&self, path: &str) -> FolderRole {
+        self.special.role(path)
     }
 
     /// The note open in the main area changed: select it, expanding the

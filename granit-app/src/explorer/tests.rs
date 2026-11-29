@@ -29,6 +29,115 @@ fn click(app: &App, selector: &'static str, modifiers: Modifiers, cx: &mut TestA
     cx.run_until_parked();
 }
 
+/// Whether the window, drawn now, paints the element `selector`.
+fn painted(app: &App, selector: String, cx: &mut TestAppContext) -> bool {
+    let selector: &'static str = selector.leak();
+    app.draw(cx);
+    let mut vcx = VisualTestContext::from_window(app.window, cx);
+    vcx.debug_bounds(selector).is_some()
+}
+
+/// The icon each folder shows, as `role:path` for the folders `paths`.
+fn folder_icons(app: &App, paths: &[&str], cx: &mut TestAppContext) -> Vec<String> {
+    paths
+        .iter()
+        .map(|path| {
+            ["plain", "brain", "daily"]
+                .into_iter()
+                .find(|role| painted(app, format!("explorer-folder-icon-{role}-{path}"), cx))
+                .map_or_else(|| format!("none:{path}"), |role| format!("{role}:{path}"))
+        })
+        .collect()
+}
+
+#[gpui::test]
+fn the_brain_and_daily_note_folders_have_their_own_icons(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    for path in ["Brain/ideas/x.md", "Daily/2026/y.md", "work/brain/z.md"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "# Note\n").unwrap();
+    }
+    let app = App::with_cave(dir.path(), cx);
+    // Open a note in each subfolder, so every folder row is shown.
+    for slug in ["x", "y", "z"] {
+        app.update_workspace(cx, |workspace, cx| {
+            workspace.open_note(Some(slug.into()), cx)
+        });
+    }
+    let paths = [
+        "Brain",
+        "Brain/ideas",
+        "Daily",
+        "Daily/2026",
+        "work/brain",
+        "sub",
+    ];
+
+    // No brain folder yet; the daily-note folder is the default `Daily`.
+    assert_eq!(
+        folder_icons(&app, &paths, cx),
+        [
+            "plain:Brain",
+            "plain:Brain/ideas",
+            "daily:Daily",
+            "plain:Daily/2026",
+            "plain:work/brain",
+            "plain:sub"
+        ]
+    );
+
+    // Set as typed in the settings: any case, slashes around it.
+    let update = |cx: &mut TestAppContext, f: fn(&mut granit_types::AppConfig)| {
+        cx.update(|cx| crate::config_ops::update_config(cx, f))
+            .unwrap();
+    };
+    update(cx, |config| {
+        config.agent.brain_folder = Some("/brain/".into())
+    });
+    assert_eq!(
+        folder_icons(&app, &paths, cx),
+        [
+            "brain:Brain",
+            "plain:Brain/ideas",
+            "daily:Daily",
+            "plain:Daily/2026",
+            "plain:work/brain",
+            "plain:sub"
+        ],
+        "only the folder itself, not a nested folder of the same name"
+    );
+
+    // Changing the settings moves the icons.
+    update(cx, |config| {
+        config.agent.brain_folder = Some("work/brain".into());
+        config.daily_note_folder = "sub".into();
+    });
+    assert_eq!(
+        folder_icons(&app, &paths, cx),
+        [
+            "plain:Brain",
+            "plain:Brain/ideas",
+            "plain:Daily",
+            "plain:Daily/2026",
+            "brain:work/brain",
+            "daily:sub"
+        ]
+    );
+
+    // Both settings on one folder: the brain wins. Folders that do not
+    // exist leave every row plain.
+    update(cx, |config| config.agent.brain_folder = Some("Sub".into()));
+    assert_eq!(folder_icons(&app, &["sub"], cx), ["brain:sub"]);
+    update(cx, |config| {
+        config.agent.brain_folder = Some("gone".into());
+        config.daily_note_folder = "missing".into();
+    });
+    assert!(folder_icons(&app, &paths, cx)
+        .iter()
+        .all(|icon| icon.starts_with("plain:")));
+}
+
 fn selected(app: &App, cx: &mut TestAppContext) -> Vec<String> {
     let explorer = app.explorer(cx);
     cx.read_entity(&explorer, |explorer: &Explorer, _| {

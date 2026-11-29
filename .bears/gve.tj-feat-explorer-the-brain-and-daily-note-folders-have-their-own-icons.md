@@ -1,14 +1,15 @@
 ---
 id: gve.tj
 title: "feat(explorer): the brain and daily-note folders have their own icons"
-status: open
+status: done
 priority: P3
 created: "2026-11-29T13:29:15.456724576Z"
-updated: "2026-11-29T13:29:15.456724576Z"
+updated: "2026-11-29T15:17:44.814594298Z"
 tags:
   - frontend
 depends_on:
   - gve.fu
+attempts: 1
 ---
 
 ## Summary

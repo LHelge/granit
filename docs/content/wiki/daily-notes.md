@@ -8,7 +8,7 @@ Daily notes give you one note per day for journaling, logging, or planning. Gran
 
 # The daily-note folder
 
-Each cave has a configurable daily-note folder, `Daily` by default. New daily notes are created there, named by their date as `YYYY-MM-DD`, keeping them grouped and separate from the rest of your notes. You set this folder on the **Notes** page of the settings; see [[configuration#daily-notes]] for details.
+Each cave has a configurable daily-note folder, `Daily` by default. New daily notes are created there, named by their date as `YYYY-MM-DD`, keeping them grouped and separate from the rest of your notes. You set this folder on the **Notes** page of the settings; see [[configuration#daily-notes]] for details. In the explorer the folder has a calendar icon instead of the folder icon (see [[explorer#notes]]).
 
 # Opening today's note
 

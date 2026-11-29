@@ -20,6 +20,8 @@ The **Notes** tab shows your notes and folders as a tree, including nested subfo
 
 A new note opens at once with its name ready to edit.
 
+Two folders with a role of their own have their own icon: the agent's [[ai-agent#brain-folder|brain folder]] a brain, the [[daily-notes|daily-note folder]] a calendar. Only that folder itself, not the folders inside it; the path must be the one in the settings (ignoring case and slashes around it), so a `work/Brain` folder is plain unless the setting says `work/Brain`. If both settings name the same folder, it shows the brain. The icons follow the settings: rename such a folder and it turns plain until you change the setting too.
+
 A small dot at the right of a note's row means the [[ai-agent|agent]] changed that note and the changes wait for your [[ai-agent#reviewing-edits|review]]; a collapsed folder shows the dot when a note inside it has one. The same dot marks such notes in the Favorites and Search tabs, and while any note is waiting the sidebar's footer says **N to review**: click it to open the first of them.
 
 > [!NOTE]
