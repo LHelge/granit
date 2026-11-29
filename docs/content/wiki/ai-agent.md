@@ -10,7 +10,11 @@ Granit includes an integrated AI agent that runs alongside your notes. It connec
 
 The chat panel sits on the right of the window. Show or hide it with the chat button at the top right of the note (in the icon rail while the settings are open) or `Cmd/Ctrl+Shift+A`; whether it is shown is saved per cave. Drag its left edge to resize it.
 
-Type a message in the box at the bottom and press Enter (or the send button) to send it; Shift+Enter starts a new line. While a reply is running, the send button becomes a stop button that ends the reply and keeps what has arrived, in the chat and in the agent's memory of the conversation. Typing `/` at the start lists your [[skills-and-tasks#tasks|tasks]]. The panel's header switches between the **Ask** and **Agent** modes, and its **New conversation** button starts over with an empty history; the provider, model and [[#reasoning|reasoning]] pickers sit under the input.
+Type a message in the box at the bottom and press Enter (or the send button) to send it; Shift+Enter starts a new line. While a reply is running, the send button becomes a stop button that ends the reply and keeps what has arrived, in the chat and in the agent's memory of the conversation. Typing `/` at the start lists the built-in commands and your [[skills-and-tasks#tasks|tasks]]. The panel's header switches between the **Ask** and **Agent** modes, and its **New conversation** button starts over with an empty history; the provider, model and [[#reasoning|reasoning]] pickers sit under the input.
+
+Built-in commands are run by Granit itself and never sent to the model. There is one:
+
+- `/clear` starts a new conversation, exactly like the **New conversation** button: it stops a running reply, empties the chat and the agent's memory of it, and deletes the saved conversation. Changes waiting for your review and attached notes stay. Type it alone and press Enter; it works while a reply is running too (you can type in the input then, but anything else is sent only once the reply has ended). `/clear` followed by more text is not the command: it is sent as a message, or to a task named `clear` if you have one. A task named `clear` is otherwise hidden behind the command in the `/` list; its **Run task** button still runs it.
 
 Changing the provider, the model, or the mode stops a reply that is still running and clears the conversation, because the agent starts fresh with the new setup.
 

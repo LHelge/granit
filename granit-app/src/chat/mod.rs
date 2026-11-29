@@ -87,7 +87,7 @@ use crate::review_ops;
 use crate::runtime;
 use crate::ui;
 use links::{classify, LinkTarget, LinkTargets};
-use tasks::{matching_tasks, parse_task_invocation};
+use tasks::{parse_command, parse_task_invocation, suggestions, Command, Suggestion};
 use transcript::{ToolOutcome, Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
 
 /// What the chat asks of the workspace.
@@ -830,6 +830,11 @@ impl ChatPanel {
     }
 
     fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A built-in typed in full runs at once, though the list still
+        // offers it.
+        if parse_command(&self.input.read(cx).value()).is_some() {
+            return self.send(window, cx);
+        }
         let pick = self
             .visible_tasks(cx)
             .get(self.task_highlight)
@@ -840,9 +845,15 @@ impl ChatPanel {
         }
     }
 
-    /// Send what the input holds.
+    /// Send what the input holds, or run the built-in command it is (which
+    /// works while a reply streams and without a model).
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.input.read(cx).value().to_string();
+        if let Some(command) = parse_command(&raw) {
+            self.input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            return self.run_command(command, cx);
+        }
         if raw.trim().is_empty() || !self.can_send(cx) {
             return;
         }
@@ -861,6 +872,14 @@ impl ChatPanel {
     pub fn submit(&mut self, raw: String, cx: &mut Context<Self>) {
         let invocation = parse_task_invocation(&raw, &self.tasks);
         self.send_message(raw, invocation, cx);
+    }
+
+    /// Run the built-in `command`: nothing goes to the model and nothing is
+    /// added to the transcript.
+    fn run_command(&mut self, command: Command, cx: &mut Context<Self>) {
+        match command {
+            Command::Clear => self.new_conversation(cx),
+        }
     }
 
     /// Run the task `name` with no input, as if `/name` had been typed and
@@ -1327,16 +1346,29 @@ impl ChatPanel {
 
     // ── Tasks ────────────────────────────────────────────────────────
 
-    /// The tasks offered for what is typed, unless dismissed. None while
-    /// the model picker is open, whose list then has the arrow keys.
-    fn visible_tasks(&self, cx: &gpui::App) -> Vec<AgentDocInfo> {
-        if self.tasks_dismissed || self.is_streaming() || self.model_picker.is_open() {
+    /// The built-in commands and tasks offered for what is typed, unless
+    /// dismissed (while a reply streams only the built-ins, which alone can
+    /// run then). None while the model picker is open, whose list then has
+    /// the arrow keys.
+    fn visible_tasks(&self, cx: &gpui::App) -> Vec<Suggestion> {
+        if self.tasks_dismissed || self.model_picker.is_open() {
             return Vec::new();
         }
         let value = self.input.read(cx).value();
-        matching_tasks(&value, &self.tasks)
+        let mut offered = suggestions(&value, &self.tasks);
+        if self.is_streaming() {
+            offered.retain(|suggestion| suggestion.command.is_some());
+        }
+        offered
+    }
+
+    /// The names the `/` completion list shows for what is typed, for
+    /// tests.
+    #[cfg(test)]
+    pub fn suggested(&self, cx: &gpui::App) -> Vec<String> {
+        self.visible_tasks(cx)
             .into_iter()
-            .cloned()
+            .map(|suggestion| suggestion.name)
             .collect()
     }
 
@@ -1750,11 +1782,16 @@ impl ChatPanel {
                 .font_family(theme.font_family.clone())
                 .children(tasks.into_iter().enumerate().map(|(ix, task)| {
                     let name = task.name.clone();
+                    let selector = match task.command {
+                        Some(_) => format!("chat-command-{name}"),
+                        None => format!("chat-task-{name}"),
+                    };
                     ui::list_row(
                         SharedString::from(format!("chat-task-{ix}")),
                         ix == highlight,
                         cx,
                     )
+                    .debug_selector(move || selector)
                     .gap_2()
                     .child(
                         div()
@@ -2012,7 +2049,9 @@ impl ChatPanel {
                 .size(ui::icon_button_size())
                 .rounded(ui::RADIUS_CONTROL)
                 .tooltip("Send message")
-                .disabled(!self.can_send(cx))
+                .disabled(
+                    !self.can_send(cx) && parse_command(&self.input.read(cx).value()).is_none(),
+                )
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
         let provider_button = self.render_provider_picker(cx);
@@ -2031,11 +2070,9 @@ impl ChatPanel {
             .border_color(theme.border)
             .bg(ui::surface_page(theme))
             .children(attachments)
-            .child(
-                Textarea::new(&self.input)
-                    .appearance(false)
-                    .disabled(self.is_streaming()),
-            )
+            // Typing stays possible while a reply streams, so `/clear` can
+            // run then; a message is sent only once the reply has ended.
+            .child(Textarea::new(&self.input).appearance(false))
             .child(
                 h_flex()
                     .pt_1()
