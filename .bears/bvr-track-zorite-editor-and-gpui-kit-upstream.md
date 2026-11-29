@@ -59,3 +59,7 @@ The design mockups (`design/Main.dc.html`) ask for editor styling that zorite-ed
 - Block radii and paddings (code blocks, alerts), a language label on code blocks, find-match colours, and the selection menu's `TEXT_COLORS` / `HIGHLIGHT_COLORS` swatches.
 
 Each would be a host-set option upstream (`SyntaxStyle` fields or editor options).
+
+## Fork pin, inline markup in headings (2026-11-29, `98d`)
+
+`[patch.crates-io]` pins the fork at `4029133` (branch `fix/heading-inline`: inline markup in headings is scanned, a trailing `{#id}` attribute block left plain), stacked on `2dea6ab` (packetThrower/zorite-editor#8 diagnostic style, #9 link hover style). The fix's upstream PR is not opened yet. Drop the pin once a release has all three.
