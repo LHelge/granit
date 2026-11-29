@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -34,7 +34,7 @@ pub struct ReadNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ReadNoteTool {
+impl Tool for ReadNoteTool {
     const NAME: &'static str = "read_note";
     type Error = CaveError;
     type Args = ReadNoteArgs;
@@ -58,7 +58,11 @@ impl PortableTool for ReadNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = match &args.slug {
                 Some(s) => cave.resolve_slug(s)?.to_string(),
@@ -108,9 +112,12 @@ mod tests {
         };
 
         let output = tool
-            .call(ReadNoteArgs {
-                slug: Some("target".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                ReadNoteArgs {
+                    slug: Some("target".to_string()),
+                },
+            )
             .await
             .unwrap();
 
@@ -130,7 +137,10 @@ mod tests {
             cave: shared_cave(cave),
         };
 
-        let output = tool.call(ReadNoteArgs { slug: None }).await.unwrap();
+        let output = tool
+            .call(&mut ToolContext::default(), ReadNoteArgs { slug: None })
+            .await
+            .unwrap();
 
         assert_eq!(output.slug, "target");
         assert_eq!(output.backlinks, vec!["source".to_string()]);
@@ -150,9 +160,12 @@ mod tests {
         };
 
         let output = tool
-            .call(ReadNoteArgs {
-                slug: Some("target".to_string()),
-            })
+            .call(
+                &mut ToolContext::default(),
+                ReadNoteArgs {
+                    slug: Some("target".to_string()),
+                },
+            )
             .await
             .unwrap();
         assert_eq!(output.content, "# Target\nStaged.\n");

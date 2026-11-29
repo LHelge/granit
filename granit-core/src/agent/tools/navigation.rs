@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -25,7 +25,7 @@ pub struct ListNotesTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ListNotesTool {
+impl Tool for ListNotesTool {
     const NAME: &'static str = "list_notes";
     type Error = CaveError;
     type Args = ListNotesArgs;
@@ -43,7 +43,11 @@ impl PortableTool for ListNotesTool {
         })
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let notes = cave.list_notes()?;
             Ok(ListNotesOutput {
@@ -73,7 +77,7 @@ pub struct ListFoldersTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ListFoldersTool {
+impl Tool for ListFoldersTool {
     const NAME: &'static str = "list_folders";
     type Error = CaveError;
     type Args = ListFoldersArgs;
@@ -91,7 +95,11 @@ impl PortableTool for ListFoldersTool {
         })
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let folders = cave.list_folders()?;
             Ok(ListFoldersOutput { folders })
@@ -122,7 +130,7 @@ pub struct SearchNotesTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for SearchNotesTool {
+impl Tool for SearchNotesTool {
     const NAME: &'static str = "search_notes";
     type Error = CaveError;
     type Args = SearchNotesArgs;
@@ -145,7 +153,11 @@ impl PortableTool for SearchNotesTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let all_notes = cave.list_notes()?;
             let query_lower = args.query.to_lowercase();
@@ -185,7 +197,7 @@ pub struct SearchContentTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for SearchContentTool {
+impl Tool for SearchContentTool {
     const NAME: &'static str = "search_content";
     type Error = CaveError;
     type Args = SearchContentArgs;
@@ -209,7 +221,11 @@ impl PortableTool for SearchContentTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let hits = cave.search_content(&args.query, Some(20))?;
             let matches = hits
@@ -239,7 +255,7 @@ pub struct ListTagsTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ListTagsTool {
+impl Tool for ListTagsTool {
     const NAME: &'static str = "list_tags";
     type Error = CaveError;
     type Args = ListTagsArgs;
@@ -258,7 +274,11 @@ impl PortableTool for ListTagsTool {
         })
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let map = cave.list_tags()?;
             Ok(ListTagsOutput {
@@ -286,7 +306,7 @@ pub struct ListTemplatesTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for ListTemplatesTool {
+impl Tool for ListTemplatesTool {
     const NAME: &'static str = "list_templates";
     type Error = CaveError;
     type Args = ListTemplatesArgs;
@@ -305,7 +325,11 @@ impl PortableTool for ListTemplatesTool {
         })
     }
 
-    async fn call(&self, _args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        _args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             Ok(ListTemplatesOutput {
                 templates: cave.list_templates()?.into_iter().map(|t| t.slug).collect(),
@@ -334,7 +358,10 @@ mod tests {
             cave: Arc::new(Mutex::new(Some(cave))),
         };
 
-        let output = tool.call(ListTagsArgs {}).await.unwrap();
+        let output = tool
+            .call(&mut ToolContext::default(), ListTagsArgs {})
+            .await
+            .unwrap();
         let mut projekt = output.tags.get("projekt").cloned().unwrap();
         projekt.sort();
         assert_eq!(projekt, vec!["a".to_string(), "b".to_string()]);

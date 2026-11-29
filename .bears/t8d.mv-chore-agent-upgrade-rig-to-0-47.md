@@ -1,13 +1,14 @@
 ---
 id: t8d.mv
 title: "chore(agent): upgrade rig to 0.47"
-status: open
+status: done
 priority: P0
 created: "2026-11-29T00:57:44.401071148Z"
-updated: "2026-11-29T00:57:44.401071148Z"
+updated: "2026-11-29T01:15:46.490733499Z"
 tags:
   - agent
   - backend
+attempts: 1
 ---
 
 ## Summary

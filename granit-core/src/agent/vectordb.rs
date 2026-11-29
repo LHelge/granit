@@ -5,7 +5,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use log::{debug, info, warn};
 use parking_lot::Mutex;
-use serde::Deserialize;
 use tokio::sync::RwLock;
 
 use crate::state::SharedCave;
@@ -494,15 +493,17 @@ impl CaveVectorIndex {
 // ---------------------------------------------------------------------------
 
 use rig_core::vector_store::request::{Filter, VectorSearchRequest};
-use rig_core::vector_store::{VectorStoreError, VectorStoreIndex};
+use rig_core::vector_store::{
+    VectorSearchIdResult, VectorSearchResult, VectorStoreError, VectorStoreIndex,
+};
 
 impl VectorStoreIndex for CaveVectorIndex {
     type Filter = Filter<serde_json::Value>;
 
-    async fn top_n<T: for<'a> Deserialize<'a> + Send>(
+    async fn top_n<T: serde::de::DeserializeOwned + Send>(
         &self,
         req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<(f64, String, T)>, VectorStoreError> {
+    ) -> Result<Vec<VectorSearchResult<T>>, VectorStoreError> {
         let results = self
             .search(req.query(), req.samples() as usize, req.threshold())
             .await
@@ -524,9 +525,14 @@ impl VectorStoreIndex for CaveVectorIndex {
                 "content": content.unwrap_or_default(),
             });
 
-            let doc: T = serde_json::from_value(doc_value).map_err(VectorStoreError::JsonError)?;
+            let document: T =
+                serde_json::from_value(doc_value).map_err(VectorStoreError::JsonError)?;
 
-            out.push((score, slug, doc));
+            out.push(VectorSearchResult {
+                score,
+                id: slug,
+                document,
+            });
         }
 
         Ok(out)
@@ -535,10 +541,15 @@ impl VectorStoreIndex for CaveVectorIndex {
     async fn top_n_ids(
         &self,
         req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<(f64, String)>, VectorStoreError> {
-        self.search(req.query(), req.samples() as usize, req.threshold())
+    ) -> Result<Vec<VectorSearchIdResult>, VectorStoreError> {
+        let results = self
+            .search(req.query(), req.samples() as usize, req.threshold())
             .await
-            .map_err(|e| VectorStoreError::DatastoreError(Box::new(e)))
+            .map_err(|e| VectorStoreError::DatastoreError(Box::new(e)))?;
+        Ok(results
+            .into_iter()
+            .map(|(score, id)| VectorSearchIdResult { score, id })
+            .collect())
     }
 }
 

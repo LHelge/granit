@@ -20,14 +20,10 @@ pub enum AgentError {
     Task(String),
 }
 
-impl From<rig_core::http_client::Error> for AgentError {
-    fn from(e: rig_core::http_client::Error) -> Self {
-        Self::Build(e.to_string())
-    }
-}
-
-impl From<rig_core::model::ModelListingError> for AgentError {
-    fn from(e: rig_core::model::ModelListingError) -> Self {
+/// Building a provider client cannot fail since rig 0.43, so the only
+/// provider error outside a stream is a failed model listing.
+impl From<rig_core::error::ProviderError> for AgentError {
+    fn from(e: rig_core::error::ProviderError) -> Self {
         Self::ModelListing(e.to_string())
     }
 }

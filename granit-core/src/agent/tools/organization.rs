@@ -1,4 +1,4 @@
-use rig_core::tool::PortableTool;
+use rig_core::tool::{Tool, ToolContext};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -25,7 +25,7 @@ pub struct MoveNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for MoveNoteTool {
+impl Tool for MoveNoteTool {
     const NAME: &'static str = "move_note";
     type Error = CaveError;
     type Args = MoveNoteArgs;
@@ -52,7 +52,11 @@ impl PortableTool for MoveNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             let dest = args
@@ -90,7 +94,7 @@ pub struct RenameNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for RenameNoteTool {
+impl Tool for RenameNoteTool {
     const NAME: &'static str = "rename_note";
     type Error = CaveError;
     type Args = RenameNoteArgs;
@@ -117,7 +121,11 @@ impl PortableTool for RenameNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             let meta = cave.rename_note(&slug, &args.new_name)?;
@@ -147,7 +155,7 @@ pub struct DeleteNoteTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for DeleteNoteTool {
+impl Tool for DeleteNoteTool {
     const NAME: &'static str = "delete_note";
     type Error = CaveError;
     type Args = DeleteNoteArgs;
@@ -170,7 +178,11 @@ impl PortableTool for DeleteNoteTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             cave.delete_note(&slug)?;
@@ -196,7 +208,7 @@ pub struct CreateFolderTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for CreateFolderTool {
+impl Tool for CreateFolderTool {
     const NAME: &'static str = "create_folder";
     type Error = CaveError;
     type Args = CreateFolderArgs;
@@ -219,7 +231,11 @@ impl PortableTool for CreateFolderTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             cave.create_folder(std::path::Path::new(&args.path))?;
             Ok(CreateFolderOutput {
@@ -249,7 +265,7 @@ pub struct RenameFolderTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for RenameFolderTool {
+impl Tool for RenameFolderTool {
     const NAME: &'static str = "rename_folder";
     type Error = CaveError;
     type Args = RenameFolderArgs;
@@ -276,7 +292,11 @@ impl PortableTool for RenameFolderTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             cave.rename_folder(std::path::Path::new(&args.path), &args.new_name)?;
             Ok(RenameFolderOutput {
@@ -307,7 +327,7 @@ pub struct MoveFolderTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for MoveFolderTool {
+impl Tool for MoveFolderTool {
     const NAME: &'static str = "move_folder";
     type Error = CaveError;
     type Args = MoveFolderArgs;
@@ -334,7 +354,11 @@ impl PortableTool for MoveFolderTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let dest = args
                 .destination
@@ -367,7 +391,7 @@ pub struct DeleteFolderTool {
     pub cave: SharedCave,
 }
 
-impl PortableTool for DeleteFolderTool {
+impl Tool for DeleteFolderTool {
     const NAME: &'static str = "delete_folder";
     type Error = CaveError;
     type Args = DeleteFolderArgs;
@@ -390,7 +414,11 @@ impl PortableTool for DeleteFolderTool {
         })
     }
 
-    async fn call(&self, args: Self::Args) -> Result<Self::Output, Self::Error> {
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             cave.delete_folder(std::path::Path::new(&args.path))?;
             Ok(DeleteFolderOutput {
