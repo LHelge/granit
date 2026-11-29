@@ -12,7 +12,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 
 | Tool | What it does |
 |------|--------------|
-| `read_note` | Read a note's content and backlinks by slug, or the currently active note |
+| `read_note` | Read a note by slug, or the currently active note: its text (up to 2000 lines at a time), tags, favorite flag, icon, created and modified dates, headings and backlinks |
 | `list_notes` | List notes with their path, last-modified date and tags; narrowed by part of the name, a folder (with its subfolders) or a tag, sorted by name or most recently modified first; at most 200 notes unless the agent asks for more |
 | `create_note` | Create a new markdown note in the cave |
 | `update_note` | Replace the entire body of a note |
@@ -26,6 +26,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `list_folders` | List all folders in the cave |
 | `list_templates` | List the cave's note [[templates]] |
 | `list_tags` | List all note tags with the number of notes carrying each tag |
+| `list_broken_links` | List the wiki-links that point to no note or heading, each with the notes that contain it |
 | `search_content` | Search inside note bodies (full-text); at most 50 notes unless the agent asks for more |
 | `semantic_search` | Find notes related to a query by meaning, using the retrieval index |
 | `list_todos` | List todo checkboxes from notes, with optional filtering |
@@ -36,7 +37,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `web_fetch` | Fetch a webpage and return its content as markdown |
 | `web_search` | Search the web using Brave Search |
 
-`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
+`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. `read_note` reads a long note in parts: it returns the first 2000 lines, says how many lines the note has, and lists the note's headings with their line numbers, so the agent can read on from a line or jump to a section. Line numbers count the note's text only, not its frontmatter. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
 When a tool call fails, the agent is told why, for example "Note not found: meeting" or "Text to replace not found in note", so it can correct the call and try again. These messages name notes and folders, never your API keys.
 

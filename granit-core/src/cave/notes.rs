@@ -7,6 +7,17 @@ use granit_types::{Document, DocumentMeta};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
+/// A wiki-link target used in the cave that resolves to neither a note nor
+/// an anchor ([`Cave::broken_links`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BrokenLink {
+    /// The target as first written (targets are grouped case-insensitively,
+    /// keeping the spelling of the first note by slug).
+    pub target: String,
+    /// The slugs of the notes linking to it, sorted case-insensitively.
+    pub sources: Vec<String>,
+}
+
 /// The outcome of a note-rewrite closure: the new body plus optional
 /// frontmatter changes, as accepted by [`crate::markdown::Markdown::rebuild`].
 #[derive(Default)]
@@ -583,14 +594,14 @@ impl Cave {
     /// Scan every note body once and build both wiki-link indexes: the
     /// backlink graph (resolved targets) and the broken-link list
     /// (unresolved targets, deduplicated case-insensitively keeping the
-    /// first-seen spelling, sorted).
+    /// first-seen spelling, sorted, each with the notes that use it).
     pub fn build_link_graph(
         notes: &HashMap<String, std::path::PathBuf>,
         anchors: &HashMap<String, String>,
-    ) -> (HashMap<String, Vec<String>>, Vec<String>) {
+    ) -> (HashMap<String, Vec<String>>, Vec<BrokenLink>) {
         let mut backlinks: HashMap<String, HashSet<String>> = HashMap::new();
-        // Lowercased target → first-seen raw spelling.
-        let mut broken: HashMap<String, String> = HashMap::new();
+        // Lowercased target → the first-seen raw spelling and its sources.
+        let mut broken: HashMap<String, BrokenLink> = HashMap::new();
 
         // Deterministic order so "first-seen spelling wins" is stable across runs.
         let mut sources: Vec<(&String, &std::path::PathBuf)> = notes.iter().collect();
@@ -618,7 +629,18 @@ impl Cave {
                     }
                     None => {
                         if !target.trim().is_empty() {
-                            broken.entry(target.to_lowercase()).or_insert(target);
+                            let link =
+                                broken
+                                    .entry(target.to_lowercase())
+                                    .or_insert_with(|| BrokenLink {
+                                        target,
+                                        sources: Vec::new(),
+                                    });
+                            // Sources come in sorted order, so a repeat is
+                            // the last one.
+                            if link.sources.last() != Some(source_slug) {
+                                link.sources.push(source_slug.clone());
+                            }
                         }
                     }
                 }
@@ -634,8 +656,8 @@ impl Cave {
             })
             .collect();
 
-        let mut broken: Vec<String> = broken.into_values().collect();
-        broken.sort_by_key(|target| target.to_lowercase());
+        let mut broken: Vec<BrokenLink> = broken.into_values().collect();
+        broken.sort_by_key(|link| link.target.to_lowercase());
 
         (backlinks, broken)
     }

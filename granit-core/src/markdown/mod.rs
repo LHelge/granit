@@ -8,7 +8,7 @@ mod stream;
 pub(crate) use builder::splice_frontmatter_scalar;
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
-pub use links::{AnchorHeading, LinkSpans, WikiLinkSpan};
+pub use links::{AnchorHeading, Heading, LinkSpans, WikiLinkSpan};
 pub use render::{cave_image_path, DocumentStats};
 pub use stream::StreamSpans;
 

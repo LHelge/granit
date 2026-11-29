@@ -170,6 +170,7 @@ pub fn tool_phrase(call: &ToolCallInfo) -> String {
         ),
         "list_templates" => "Listing templates".to_string(),
         "list_tags" => "Listing tags".to_string(),
+        "list_broken_links" => "Looking for broken links".to_string(),
         "list_todos" => with(param, "Listing the todos of", "Listing todos"),
         "toggle_todo" => with(param, "Checking a todo in", "Checking a todo"),
         "use_skill" => with(param, "Using the skill", "Using a skill"),
@@ -388,6 +389,10 @@ mod tests {
         assert_eq!(
             tool_phrase(&call("read_note", None)),
             "Reading the open note…"
+        );
+        assert_eq!(
+            tool_phrase(&call("list_broken_links", None)),
+            "Looking for broken links…"
         );
         assert_eq!(
             tool_phrase(&call("search_content", Some("brakes"))),

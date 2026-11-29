@@ -19,6 +19,7 @@ pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
 pub use helpers::{Document, DocumentMeta, RenderedDocument};
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
+pub use notes::BrokenLink;
 pub use pending::{
     Change, PendingEdits, PendingError, PendingSummary, SharedPendingEdits, WordRanges,
 };
@@ -41,8 +42,9 @@ pub struct Cave {
     backlinks: HashMap<String, Vec<String>>,
     /// Wiki-link targets used somewhere in the cave that resolve to neither a
     /// note nor an anchor (broken links). Deduplicated case-insensitively,
-    /// keeping the first-seen spelling; sorted. Rebuilt with `backlinks`.
-    broken_links: Vec<String>,
+    /// keeping the first-seen spelling; sorted; each with its source notes.
+    /// Rebuilt with `backlinks`.
+    broken_links: Vec<BrokenLink>,
     /// In-memory index: heading anchor id → owning note slug. Populated from
     /// `# Heading {#id}` attributes. Shares the global slug namespace with notes.
     anchors: HashMap<String, String>,
@@ -434,7 +436,16 @@ impl Cave {
 
     /// All broken wiki-link targets used across the cave, for link completion.
     pub fn list_broken_links(&self) -> Vec<String> {
-        self.broken_links.clone()
+        self.broken_links
+            .iter()
+            .map(|link| link.target.clone())
+            .collect()
+    }
+
+    /// The broken wiki-link targets with the notes that use each, sorted by
+    /// target like [`Cave::list_broken_links`]. Built from the notes on disk.
+    pub fn broken_links(&self) -> &[BrokenLink] {
+        &self.broken_links
     }
 
     /// Resolve a slug case-insensitively, returning the canonical stored slug.
@@ -764,6 +775,28 @@ mod tests {
         assert_eq!(
             cave.list_broken_links(),
             vec!["missing NOTE".to_string(), "Other".to_string()]
+        );
+    }
+
+    #[test]
+    fn broken_links_carry_the_notes_that_use_them() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("b.md"), "[[Gone]] and [[gone|again]]\n").unwrap();
+        std::fs::write(dir.path().join("A.md"), "[[GONE]] `[[in code]]`\n").unwrap();
+        std::fs::write(dir.path().join("c.md"), "[[b]] [[Nowhere]]\n").unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        assert_eq!(
+            cave.broken_links(),
+            [
+                BrokenLink {
+                    target: "GONE".to_string(),
+                    sources: vec!["A".to_string(), "b".to_string()],
+                },
+                BrokenLink {
+                    target: "Nowhere".to_string(),
+                    sources: vec!["c".to_string()],
+                },
+            ]
         );
     }
 

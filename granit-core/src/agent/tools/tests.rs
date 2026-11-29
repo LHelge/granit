@@ -170,6 +170,7 @@ fn every_tool_hands_its_error_message_to_the_model() {
         feedback(&SearchContentTool { cave: c() }, error()),
         feedback(&ListTemplatesTool { cave: c() }, error()),
         feedback(&ListTagsTool { cave: c() }, error()),
+        feedback(&ListBrokenLinksTool { cave: c() }, error()),
         feedback(&ListTodosTool { cave: c() }, error()),
         feedback(&ToggleTodoTool { cave: c() }, error()),
         feedback(&UseSkillTool { cave: c() }, error()),
@@ -201,7 +202,7 @@ fn every_tool_hands_its_error_message_to_the_model() {
 #[test]
 fn the_merged_tools_are_gone_from_the_catalogue() {
     let names: Vec<String> = tool_info_list().into_iter().map(|t| t.name).collect();
-    assert_eq!(names.len(), 23, "{names:?}");
+    assert_eq!(names.len(), 24, "{names:?}");
     for removed in ["search_notes", "rename_note", "rename_folder"] {
         assert!(!names.iter().any(|n| n == removed), "{removed} is listed");
         assert!(!MUTATING_TOOLS.contains(&removed), "{removed} is mutating");
@@ -226,6 +227,28 @@ fn a_removed_tool_name_in_disabled_tools_disables_nothing() {
     for name in ["list_notes", "move_note", "move_folder"] {
         assert!(all.iter().any(|n| n == name), "{name}");
     }
+}
+
+#[test]
+fn list_broken_links_is_a_read_only_tool_of_ask_mode() {
+    let ask = AgentConfig {
+        mode: AgentMode::Ask,
+        ..AgentConfig::default()
+    };
+    let names = enabled_tool_names(&ask, false);
+    assert!(names.iter().any(|n| n == "list_broken_links"), "{names:?}");
+    assert!(names.iter().any(|n| n == "read_note"), "{names:?}");
+    assert!(!MUTATING_TOOLS.contains(&"list_broken_links"));
+}
+
+#[tokio::test]
+async fn list_broken_links_runs_through_the_toolset() {
+    let (_dir, cave) = cave_with(&[("a.md", "[[Missing]]\n")]);
+    let (streamed, sent) = run_call(cave, "list_broken_links", json!({})).await;
+    assert!(!streamed.is_error, "{streamed:?}");
+    assert!(!sent.is_error, "{sent:?}");
+    let shown = format!("{sent:?}");
+    assert!(shown.contains("Missing"), "{shown}");
 }
 
 #[tokio::test]
