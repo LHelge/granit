@@ -19,11 +19,13 @@ pub const WAITING: &str = "Waiting for you…";
 
 /// The tool name of `call` and its main argument, as the chat shows it.
 ///
-/// Most tools show one argument as it was given. Two kinds of tool show
+/// Most tools show one argument as it was given. Three kinds of tool show
 /// what the call asks for, which [`tool_phrase`] reads back:
 ///
 /// - `list_notes`: its `query`, else `#tag`, else `folder/`; nothing
 ///   without a filter.
+/// - `update_note`: the slug; without `content`, then ` · ` and the
+///   fields it sets (`Volvo · tags, favorite`).
 /// - `move_note` / `move_folder`: the note or folder, then ` → ` and the
 ///   target: the new name alone for a rename (`Volvo → Saab`), the folder
 ///   with a trailing `/` for a move (`Volvo → projects/`, `/` for the cave
@@ -33,7 +35,7 @@ pub(crate) fn tool_call_info(call: &ToolCall) -> ToolCallInfo {
     let args = &call.function.arguments;
 
     let key = match name.as_str() {
-        "read_note" | "update_note" | "delete_note" | "edit_note" | "list_todos"
+        "read_note" | "delete_note" | "edit_note" | "append_note" | "list_todos"
         | "toggle_todo" => Some("slug"),
         "search_content" | "semantic_search" | "web_search" => Some("query"),
         "web_fetch" => Some("url"),
@@ -45,6 +47,7 @@ pub(crate) fn tool_call_info(call: &ToolCall) -> ToolCallInfo {
 
     let param = match name.as_str() {
         "list_notes" => list_notes_param(args),
+        "update_note" => update_param(args),
         "move_note" => move_param(args, "slug", "folder"),
         "move_folder" => move_param(args, "path", "parent"),
         _ => key.and_then(|k| args.get(k)?.as_str().map(String::from)),
@@ -76,6 +79,40 @@ fn list_notes_param(args: &Args) -> Option<String> {
         .map(|folder| folder.trim_matches('/'))
         .filter(|folder| !folder.is_empty())
         .map(|folder| format!("{folder}/"))
+}
+
+/// The fields an `update_note` call without `content` sets, in the order
+/// [`update_param`] lists them.
+const UPDATE_FIELDS: [&str; 4] = ["tags", "favorite", "icon", "presentation"];
+
+/// What an `update_note` call changes (see [`tool_call_info`]): its slug,
+/// and when it leaves the body alone, ` · ` and the fields it sets.
+fn update_param(args: &Args) -> Option<String> {
+    let slug = arg(args, "slug")?;
+    if args.get("content").is_some_and(|c| !c.is_null()) {
+        return Some(slug.to_string());
+    }
+    let fields: Vec<&str> = UPDATE_FIELDS
+        .into_iter()
+        .filter(|field| args.get(*field).is_some_and(|v| !v.is_null()))
+        .collect();
+    if fields.is_empty() {
+        return Some(slug.to_string());
+    }
+    Some(format!("{slug} · {}", fields.join(", ")))
+}
+
+/// The phrase of an `update_note` call whose argument [`update_param`]
+/// made: a call that sets only fields updates the note, one with a body
+/// rewrites it.
+fn update_phrase(param: Option<&str>) -> String {
+    match param {
+        None => "Updating a note".to_string(),
+        Some(param) => match param.rsplit_once(" · ") {
+            Some((slug, _)) => format!("Updating {slug}"),
+            None => format!("Rewriting {param}"),
+        },
+    }
 }
 
 /// What a `move_note` / `move_folder` call does (see [`tool_call_info`]):
@@ -148,8 +185,9 @@ pub fn tool_phrase(call: &ToolCallInfo) -> String {
         "read_note" => with(param, "Reading", "Reading the open note"),
         "list_notes" => list_notes_phrase(param),
         "create_note" => with(param, "Creating", "Creating a note"),
-        "update_note" => with(param, "Rewriting", "Rewriting a note"),
+        "update_note" => update_phrase(param),
         "edit_note" => with(param, "Editing", "Editing the open note"),
+        "append_note" => with(param, "Adding to", "Adding to the open note"),
         "delete_note" => with(param, "Deleting", "Deleting a note"),
         "move_note" => move_phrase(param, "", "Moving a note"),
         "create_folder" => with(param, "Creating the folder", "Creating a folder"),
@@ -510,6 +548,46 @@ mod tests {
             )
         );
         assert_eq!(phrase_of("list_notes", json!({ "folder": "/" })).0, None);
+    }
+
+    #[test]
+    fn update_note_tells_a_rewrite_from_a_field_change() {
+        use serde_json::json;
+        assert_eq!(
+            phrase_of(
+                "update_note",
+                json!({ "slug": "Volvo", "content": "x", "tags": [] })
+            ),
+            (Some("Volvo".to_string()), "Rewriting Volvo…".to_string())
+        );
+        assert_eq!(
+            phrase_of(
+                "update_note",
+                json!({ "slug": "Volvo", "favorite": true, "tags": ["car"], "content": null })
+            ),
+            (
+                Some("Volvo · tags, favorite".to_string()),
+                "Updating Volvo…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of("update_note", json!({ "slug": "Volvo", "icon": "Star" })).1,
+            "Updating Volvo…"
+        );
+        assert_eq!(phrase_of("update_note", json!({})).1, "Updating a note…");
+    }
+
+    #[test]
+    fn append_note_names_its_note() {
+        use serde_json::json;
+        assert_eq!(
+            phrase_of("append_note", json!({ "slug": "Volvo", "text": "- x" })),
+            (Some("Volvo".to_string()), "Adding to Volvo…".to_string())
+        );
+        assert_eq!(
+            phrase_of("append_note", json!({ "text": "- x" })).1,
+            "Adding to the open note…"
+        );
     }
 
     #[test]

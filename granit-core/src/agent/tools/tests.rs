@@ -127,6 +127,21 @@ async fn toggle_todo_on_a_staged_note_points_the_model_at_edit_note() {
     assert_model_told(&streamed, &sent, &message);
 }
 
+#[tokio::test]
+async fn update_note_with_nothing_to_change_tells_the_model_what_it_takes() {
+    let (dir, cave) = cave_with(&[("plan.md", "Buy milk.\n")]);
+    let (streamed, sent) = run_call(cave, "update_note", json!({ "slug": "plan" })).await;
+    let message = text_of(&sent);
+    for field in ["content", "tags", "favorite", "icon", "presentation"] {
+        assert!(message.contains(field), "{message}");
+    }
+    assert_model_told(&streamed, &sent, &message);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("plan.md")).unwrap(),
+        "Buy milk.\n"
+    );
+}
+
 /// What `map_error` of `tool` gives the model for `error`.
 fn feedback<T: Tool>(tool: &T, error: T::Error) -> (&'static str, String) {
     let error = tool.map_error(error);
@@ -155,6 +170,13 @@ fn every_tool_hands_its_error_message_to_the_model() {
         ),
         feedback(
             &EditNoteTool {
+                cave: c(),
+                review_edits: true,
+            },
+            error(),
+        ),
+        feedback(
+            &AppendNoteTool {
                 cave: c(),
                 review_edits: true,
             },
@@ -202,7 +224,7 @@ fn every_tool_hands_its_error_message_to_the_model() {
 #[test]
 fn the_merged_tools_are_gone_from_the_catalogue() {
     let names: Vec<String> = tool_info_list().into_iter().map(|t| t.name).collect();
-    assert_eq!(names.len(), 24, "{names:?}");
+    assert_eq!(names.len(), 25, "{names:?}");
     for removed in ["search_notes", "rename_note", "rename_folder"] {
         assert!(!names.iter().any(|n| n == removed), "{removed} is listed");
         assert!(!MUTATING_TOOLS.contains(&removed), "{removed} is mutating");

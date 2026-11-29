@@ -1,7 +1,7 @@
 //! The staging area for the agent's note body edits.
 //!
-//! With `agent.review_edits` on, the agent's `edit_note` and `update_note`
-//! tools do not write the note: they stage the new body here, per note, next
+//! With `agent.review_edits` on, the agent's `edit_note`, `append_note` and
+//! `update_note` tools do not write the note: they stage the new body here, per note, next
 //! to the body that was on disk when the first edit was staged (`base`). The
 //! difference is offered to the user as a list of [`Change`]s (a line diff,
 //! one change per run of changed lines), each of which is kept (written) or
@@ -797,8 +797,7 @@ mod tests {
         );
         assert!(!pending.lock().contains("a"));
 
-        cave.update_note("renamed", "again", "a\n", None, None, None, None)
-            .unwrap();
+        cave.relocate_note("renamed", Some("again"), None).unwrap();
         assert!(pending.lock().contains("again"));
 
         // A move keeps the slug, and so the entry.

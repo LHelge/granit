@@ -14,9 +14,10 @@ The agent has access to the following tools. Read-only tools are available in bo
 |------|--------------|
 | `read_note` | Read a note by slug, or the currently active note: its text (up to 2000 lines at a time), tags, favorite flag, icon, created and modified dates, headings and backlinks |
 | `list_notes` | List notes with their path, last-modified date and tags; narrowed by part of the name, a folder (with its subfolders) or a tag, sorted by name or most recently modified first; at most 200 notes unless the agent asks for more |
-| `create_note` | Create a new markdown note in the cave |
-| `update_note` | Replace the entire body of a note |
+| `create_note` | Create a new markdown note in the cave, optionally with tags, as a favorite, with an icon or a presentation template |
+| `update_note` | Replace the entire body of a note, or set its tags, favorite flag, icon or presentation template without touching the body |
 | `edit_note` | Find and replace text within a note's body |
+| `append_note` | Add text at the end of a note's body (or the active note's), after one blank line |
 | `delete_note` | Delete a note from the cave |
 | `move_note` | Rename a note, move it to another folder, or both; links to a renamed note are updated |
 | `create_folder` | Create a new folder in the cave |
@@ -37,7 +38,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `web_fetch` | Fetch a webpage and return its content as markdown |
 | `web_search` | Search the web using Brave Search |
 
-`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. `read_note` reads a long note in parts: it returns the first 2000 lines, says how many lines the note has, and lists the note's headings with their line numbers, so the agent can read on from a line or jump to a section. Line numbers count the note's text only, not its frontmatter. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
+`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. The tags the agent gives `create_note` or `update_note` are the note's whole tag list: they are stored trimmed and lowercased, without duplicates, and an empty list removes every tag. These changes touch only their own keys in the note's frontmatter, so your own keys and comments stay as they are. `append_note` keeps the note's line endings; to add to a daily note, the agent opens it with `open_daily_note` and then appends to it. `read_note` reads a long note in parts: it returns the first 2000 lines, says how many lines the note has, and lists the note's headings with their line numbers, so the agent can read on from a line or jump to a section. Line numbers count the note's text only, not its frontmatter. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
 When a tool call fails, the agent is told why, for example "Note not found: meeting" or "Text to replace not found in note", so it can correct the call and try again. These messages name notes and folders, never your API keys.
 
@@ -48,15 +49,15 @@ When a tool call fails, the agent is told why, for example "Note not found: meet
 
 # Reviewed edits {#reviewed-edits}
 
-With `agent.review_edits` on (the default, see [[configuration]]), `edit_note` and `update_note` do not write the note's text: they stage the new text, and the note on disk keeps its old text until the change is kept. The agent is told so in its tool results (`"staged": true`) and in the [[system-prompt|default system prompt]]. Several edits to the same note in one conversation add up to one set of changes against the text the note had before the first of them.
+With `agent.review_edits` on (the default, see [[configuration]]), `edit_note`, `append_note` and `update_note` do not write the note's text: they stage the new text, and the note on disk keeps its old text until the change is kept. The agent is told so in its tool results (`"staged": true`) and in the [[system-prompt|default system prompt]]. Several edits to the same note in one conversation add up to one set of changes against the text the note had before the first of them.
 
 - `read_note` returns the staged text of a note that has unreviewed changes and says so, so the agent's next edit builds on its earlier ones. The other read tools (`search_content`, `list_todos`, `semantic_search`) read the notes on disk and do not see staged text.
-- Only the text is staged. An icon or presentation change in `update_note` is written at once, as are creating, renaming, moving and (once you approve it) deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
+- Only the text is staged. A tags, favorite, icon or presentation change in `create_note` or `update_note` is written at once (and leaves the staged text keepable), as are creating, renaming, moving and (once you approve it) deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
 - Renaming or moving a note keeps its staged changes; deleting it drops them. Staged changes are kept in memory only, so Granit asks what to do with them before another cave opens or the app closes.
 
 You keep or reject the staged changes in the note itself; see [[ai-agent#reviewing-edits]].
 
-With `review_edits` off, both tools write the note at once.
+With `review_edits` off, these tools write the note at once.
 
 # Disabling tools {#disabling-tools}
 

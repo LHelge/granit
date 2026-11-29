@@ -25,7 +25,9 @@ pub use semantic::SemanticSearchTool;
 pub use skills::{ReadAgentDocTool, UseSkillTool, WriteAgentDocTool};
 pub use todos::{ListTodosTool, ToggleTodoTool};
 pub use web::{WebFetchTool, WebSearchTool};
-pub use writing::{CreateNoteTool, EditNoteTool, OpenDailyNoteTool, UpdateNoteTool};
+pub use writing::{
+    AppendNoteTool, CreateNoteTool, EditNoteTool, OpenDailyNoteTool, UpdateNoteTool,
+};
 
 use rig_core::tool::ToolExecutionError;
 
@@ -71,15 +73,19 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     },
     ToolMeta {
         name: "create_note",
-        description: "Create a new markdown note in the cave",
+        description: "Create a new markdown note in the cave, with optional tags and favorite",
     },
     ToolMeta {
         name: "update_note",
-        description: "Replace the entire body of a note",
+        description: "Replace the body of a note, or set its tags, favorite, icon or presentation",
     },
     ToolMeta {
         name: "edit_note",
         description: "Find and replace text within a note's body",
+    },
+    ToolMeta {
+        name: "append_note",
+        description: "Add text at the end of a note's body",
     },
     ToolMeta {
         name: "delete_note",
@@ -175,6 +181,7 @@ const MUTATING_TOOLS: &[&str] = &[
     "create_note",
     "update_note",
     "edit_note",
+    "append_note",
     "delete_note",
     "move_note",
     "create_folder",
@@ -286,6 +293,12 @@ pub fn build_toolset(
     }
     if !is_excluded("edit_note") {
         server = server.tool(EditNoteTool {
+            cave: cave.clone(),
+            review_edits: config.review_edits,
+        });
+    }
+    if !is_excluded("append_note") {
+        server = server.tool(AppendNoteTool {
             cave: cave.clone(),
             review_edits: config.review_edits,
         });

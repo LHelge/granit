@@ -18,6 +18,34 @@ pub struct BrokenLink {
     pub sources: Vec<String>,
 }
 
+/// `body` with `text` added at its end (the agent's `append_note`): after
+/// exactly one blank line, or as the whole body when `body` holds nothing
+/// but whitespace. Blank lines at the end of `body` are replaced by that one;
+/// `text` ends with one line break. Its line breaks follow the body's: CRLF
+/// when the body has a `\r\n`, else LF.
+pub fn append_to_body(body: &str, text: &str) -> String {
+    let eol = if body.contains("\r\n") { "\r\n" } else { "\n" };
+    let text = text.replace("\r\n", "\n");
+    let text = text.trim_end_matches('\n');
+    let text = if eol == "\n" {
+        text.to_string()
+    } else {
+        text.replace('\n', eol)
+    };
+    if body.trim().is_empty() {
+        return format!("{text}{eol}");
+    }
+    // Trailing blank lines, but not the trailing spaces of the last line.
+    let mut kept = body.trim_end_matches(['\r', '\n']);
+    while let Some((head, last)) = kept.rsplit_once('\n') {
+        if !last.trim().is_empty() {
+            break;
+        }
+        kept = head.trim_end_matches('\r');
+    }
+    format!("{kept}{eol}{eol}{text}{eol}")
+}
+
 /// The outcome of a note-rewrite closure: the new body plus optional
 /// frontmatter changes, as accepted by [`crate::markdown::Markdown::rebuild`].
 #[derive(Default)]
@@ -184,22 +212,6 @@ impl Cave {
         Ok(meta)
     }
 
-    /// Update only a note's icon while preserving the current body and tags.
-    pub fn set_note_icon(
-        &self,
-        slug: &str,
-        icon: Option<String>,
-    ) -> Result<DocumentMeta, CaveError> {
-        self.rewrite_note(slug, |raw| {
-            let md = crate::markdown::Markdown::new(raw);
-            Ok(NoteRewrite {
-                body: md.body().to_string(),
-                icon,
-                ..Default::default()
-            })
-        })
-    }
-
     /// Set (or, with `Some("")`, clear) a note's presentation template,
     /// leaving the body and the other frontmatter untouched.
     pub fn set_note_presentation(
@@ -255,6 +267,20 @@ impl Cave {
             }
             Ok(NoteRewrite {
                 body: body.replacen(old_text, new_text, 1),
+                ..Default::default()
+            })
+        })?;
+        self.rebuild_link_indexes();
+        Ok(meta)
+    }
+
+    /// Add `text` at the end of the note `slug`'s body on disk, as
+    /// [`append_to_body`] does, keeping its frontmatter.
+    pub fn append_note(&mut self, slug: &str, text: &str) -> Result<DocumentMeta, CaveError> {
+        let meta = self.rewrite_note(slug, |raw| {
+            let md = crate::markdown::Markdown::new(raw);
+            Ok(NoteRewrite {
+                body: append_to_body(md.body(), text),
                 ..Default::default()
             })
         })?;
@@ -468,97 +494,6 @@ impl Cave {
         Ok(note_meta_with_frontmatter(&rel, &new_abs))
     }
 
-    /// Update a note's filename, content, and optionally tags and icon in one operation.
-    ///
-    /// If `old_slug` and `new_name` differ the file is renamed first (same directory),
-    /// then the new content is written. If `tags` is `Some`, the frontmatter tags
-    /// are replaced. If `icon` is `Some`, the icon is set (`Some("")` clears it).
-    ///
-    /// Deliberately not built on [`rewrite_note`]: the rename-then-write here
-    /// interleaves filesystem state with a rollback (rename back on write
-    /// failure), which a closure-based helper would obscure.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update_note(
-        &mut self,
-        old_slug: &str,
-        new_name: &str,
-        content: &str,
-        tags: Option<Vec<String>>,
-        icon: Option<String>,
-        favorite: Option<bool>,
-        presentation: Option<String>,
-    ) -> Result<DocumentMeta, CaveError> {
-        let new_name = normalize_note_name(new_name);
-        validate_name(old_slug)?;
-        validate_name(new_name)?;
-
-        let old_abs = self
-            .notes
-            .get(old_slug)
-            .ok_or_else(|| CaveError::NotFound(old_slug.to_string()))?
-            .clone();
-
-        let (final_abs, renamed) = if old_slug != new_name {
-            let new_filename = ensure_md_extension(new_name);
-            let new_abs = old_abs
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&new_filename);
-
-            if self.notes.contains_key(new_name) {
-                return Err(CaveError::AlreadyExists(new_filename));
-            }
-
-            std::fs::rename(&old_abs, &new_abs)?;
-            (new_abs, true)
-        } else {
-            (old_abs.clone(), false)
-        };
-
-        let existing_raw = std::fs::read_to_string(&final_abs)?;
-        let updated = crate::markdown::Markdown::rebuild(
-            &existing_raw,
-            content,
-            tags,
-            icon,
-            favorite,
-            presentation,
-        );
-        // An unchanged note is not written at all.
-        let written = if updated == existing_raw {
-            Ok(())
-        } else {
-            write_atomic(&final_abs, updated.as_str())
-        };
-        if let Err(e) = written {
-            // Rollback the rename so index stays consistent with filesystem.
-            if renamed {
-                if let Err(rollback_err) = std::fs::rename(&final_abs, &old_abs) {
-                    return Err(CaveError::Io(format!(
-                        "failed to write updated note after rename: {e}; rollback also failed: {rollback_err}"
-                    )));
-                }
-            }
-            return Err(e.into());
-        }
-
-        // Update index only after all filesystem operations succeed.
-        if renamed {
-            self.notes.remove(old_slug);
-            self.notes.insert(new_name.to_string(), final_abs.clone());
-            self.rewrite_wiki_links_for_rename(old_slug, new_name);
-            self.pending.lock().rename_note(old_slug, new_name);
-        }
-        self.rebuild_link_indexes();
-
-        let rel = self.relative_path(&final_abs);
-        let mut meta = note_meta_from_relative_path(&rel);
-        let updated_md = crate::markdown::Markdown::new(&updated);
-        meta.icon = updated_md.icon();
-        meta.favorite = updated_md.favorite();
-        Ok(meta)
-    }
-
     /// Rewrite wiki-links pointing to `old_slug` across the whole cave so they
     /// point to `new_slug`. Must be called after `self.notes` reflects the
     /// rename, so the renamed note's own self-links are updated too.
@@ -753,6 +688,46 @@ mod tests {
     use crate::cave::{Cave, CaveError};
     use granit_types::AppConfig;
     use std::path::Path;
+
+    #[test]
+    fn appending_leaves_exactly_one_blank_line_in_the_note_line_ending() {
+        use super::append_to_body;
+        // An empty note gets the text alone.
+        assert_eq!(append_to_body("", "- one"), "- one\n");
+        assert_eq!(append_to_body("\n \n", "- one\n"), "- one\n");
+        // LF: trailing blank lines collapse into one, the text ends with one break.
+        assert_eq!(append_to_body("# A", "b"), "# A\n\nb\n");
+        assert_eq!(append_to_body("# A\n", "b\nc\n\n"), "# A\n\nb\nc\n");
+        assert_eq!(append_to_body("# A  \n\n \n\n", "b"), "# A  \n\nb\n");
+        // CRLF: the text's breaks follow the note's.
+        assert_eq!(
+            append_to_body("# A\r\n\r\n", "b\nc\r\nd"),
+            "# A\r\n\r\nb\r\nc\r\nd\r\n"
+        );
+        // Twice in a row.
+        let once = append_to_body("# A\n", "b");
+        assert_eq!(append_to_body(&once, "c"), "# A\n\nb\n\nc\n");
+    }
+
+    #[test]
+    fn append_note_keeps_the_frontmatter() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = "---\n# mine\ntags: [a]\ncustom: x\n---\nBody\n";
+        std::fs::write(dir.path().join("n.md"), raw).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.ensure_scanned().unwrap();
+        cave.append_note("n", "More [[b]]").unwrap();
+        let written = std::fs::read_to_string(dir.path().join("n.md")).unwrap();
+        assert!(
+            written.starts_with("---\n# mine\ntags: [a]\ncustom: x\n"),
+            "{written}"
+        );
+        assert!(written.ends_with("---\nBody\n\nMore [[b]]\n"), "{written}");
+        assert!(matches!(
+            cave.append_note("missing", "x"),
+            Err(CaveError::NotFound(_))
+        ));
+    }
 
     #[test]
     fn test_cave_roundtrip() {
@@ -1176,23 +1151,6 @@ mod tests {
     }
 
     #[test]
-    fn test_set_note_icon_preserves_existing_body() {
-        let dir = tempfile::tempdir().unwrap();
-        let note_path = dir.path().join("note.md");
-        std::fs::write(&note_path, "---\ntags: [test]\n---\nBody text\n").unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let meta = cave
-            .set_note_icon("note", Some("Star".to_string()))
-            .unwrap();
-        let note = cave.read_note("note").unwrap();
-
-        assert_eq!(meta.icon.as_deref(), Some("Star"));
-        assert_eq!(note.meta.icon.as_deref(), Some("Star"));
-        assert_eq!(note.content, "Body text\n");
-    }
-
-    #[test]
     fn test_edit_note() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "# Hello\nold text here").unwrap();
@@ -1586,118 +1544,25 @@ mod tests {
         assert_eq!(after, other);
     }
 
-    // ── update_note ────────────────────────────────────────────────
+    // ── header edits ───────────────────────────────────────────────
 
     #[test]
-    fn test_update_note_content_only() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("note.md"), "old content").unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let meta = cave
-            .update_note("note", "note", "new content", None, None, None, None)
-            .unwrap();
-        assert_eq!(meta.slug, "note");
-
-        let saved = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert_eq!(saved, "new content");
-    }
-
-    #[test]
-    fn test_update_note_rename_and_save() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("old.md"), "original content").unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let meta = cave
-            .update_note("old", "new-name", "updated content", None, None, None, None)
-            .unwrap();
-        assert_eq!(meta.slug, "new-name");
-        assert!(!dir.path().join("old.md").exists());
-
-        let saved = std::fs::read_to_string(dir.path().join("new-name.md")).unwrap();
-        assert_eq!(saved, "updated content");
-    }
-
-    #[test]
-    fn test_update_note_rename_updates_inbound_wiki_links() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("old.md"), "original content").unwrap();
-        std::fs::write(dir.path().join("source.md"), "See [[old]].\n").unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.update_note("old", "new-name", "updated content", None, None, None, None)
-            .unwrap();
-
-        let source = std::fs::read_to_string(dir.path().join("source.md")).unwrap();
-        assert_eq!(source, "See [[new-name]].\n");
-    }
-
-    #[test]
-    fn test_update_note_not_found() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let err = cave
-            .update_note("ghost", "ghost", "content", None, None, None, None)
-            .unwrap_err();
-        assert!(matches!(err, CaveError::NotFound(_)));
-    }
-
-    #[test]
-    fn test_update_note_rename_target_exists() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("a.md"), "a content").unwrap();
-        std::fs::write(dir.path().join("b.md"), "b content").unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let err = cave
-            .update_note("a", "b", "new content", None, None, None, None)
-            .unwrap_err();
-        assert!(matches!(err, CaveError::AlreadyExists(_)));
-        let content = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
-        assert_eq!(content, "a content");
-    }
-
-    #[test]
-    fn test_update_note_sets_favorite_frontmatter() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("note.md"),
-            "---\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody",
-        )
-        .unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let meta = cave
-            .update_note("note", "note", "Updated", None, None, Some(true), None)
-            .unwrap();
-        let raw = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-
-        assert_eq!(meta.favorite, Some(true));
-        assert!(
-            raw.contains("favorite: true"),
-            "favorite should be persisted: {raw}"
-        );
-        assert!(raw.contains("Updated"), "body should be updated: {raw}");
-    }
-
-    #[test]
-    fn test_update_note_adds_frontmatter_to_legacy_note() {
+    fn test_header_edits_add_frontmatter_to_legacy_note() {
+        use crate::cave::HeaderEdit;
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("legacy.md"), "Legacy body").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.ensure_scanned().unwrap();
 
+        cave.edit_note_header(
+            "legacy",
+            HeaderEdit::SetTags(vec!["legacy".into(), "migrated".into()]),
+        )
+        .unwrap();
+        cave.edit_note_header("legacy", HeaderEdit::Icon(Some("Star".into())))
+            .unwrap();
         let meta = cave
-            .update_note(
-                "legacy",
-                "legacy",
-                "Updated body",
-                Some(vec!["legacy".into(), "migrated".into()]),
-                Some("Star".into()),
-                Some(true),
-                None,
-            )
+            .edit_note_header("legacy", HeaderEdit::Favorite(true))
             .unwrap();
         let raw = std::fs::read_to_string(dir.path().join("legacy.md")).unwrap();
 
@@ -1727,10 +1592,7 @@ mod tests {
             raw.contains("modified_at:"),
             "modified_at should be initialized: {raw}"
         );
-        assert!(
-            raw.ends_with("Updated body"),
-            "body should be updated: {raw}"
-        );
+        assert!(raw.ends_with("---\nLegacy body"), "the body is kept: {raw}");
         assert_eq!(
             crate::markdown::Markdown::new(&raw).tags(),
             vec!["legacy", "migrated"]
@@ -1779,25 +1641,12 @@ mod tests {
             cave.save_note(slug, &body).unwrap();
             assert_eq!(&std::fs::read(path).unwrap(), original, "save_note: {slug}");
 
-            // What the editor sends on every autosave: the body plus the
-            // header's current values.
+            // Setting the tags a note already has writes nothing either.
             let raw = String::from_utf8(original.clone()).unwrap();
-            let md = crate::markdown::Markdown::new(&raw);
-            cave.update_note(
-                slug,
-                slug,
-                &body,
-                Some(md.tags()),
-                Some(md.icon().unwrap_or_default()),
-                md.favorite(),
-                Some(md.presentation().unwrap_or_default()),
-            )
-            .unwrap();
-            assert_eq!(
-                &std::fs::read(path).unwrap(),
-                original,
-                "update_note: {slug}"
-            );
+            let tags = crate::markdown::Markdown::new(&raw).tags();
+            cave.edit_note_header(slug, crate::cave::HeaderEdit::SetTags(tags))
+                .unwrap();
+            assert_eq!(&std::fs::read(path).unwrap(), original, "set tags: {slug}");
         }
     }
 
@@ -1864,14 +1713,10 @@ mod tests {
             .unwrap();
         let original = String::from_utf8(original.clone()).unwrap();
         let body = cave.read_note(slug).unwrap().content;
-        cave.update_note(
+        cave.ensure_scanned().unwrap();
+        cave.edit_note_header(
             slug,
-            slug,
-            &body,
-            Some(vec!["inline".into(), "list".into(), "new".into()]),
-            None,
-            None,
-            None,
+            crate::cave::HeaderEdit::SetTags(vec!["inline".into(), "list".into(), "New".into()]),
         )
         .unwrap();
 

@@ -1,15 +1,16 @@
 ---
 id: t8d.8f
 title: "feat(agent): set a note's tags and favorite, and append to a note"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:59:16.430918328Z"
-updated: "2026-11-29T00:59:16.430918328Z"
+updated: "2026-11-29T02:38:44.479399371Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.ux
+attempts: 1
 ---
 
 ## Summary
