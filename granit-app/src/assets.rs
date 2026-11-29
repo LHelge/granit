@@ -7,7 +7,19 @@
 //! with `Icon::default().path(note_icon_path(meta.icon.as_deref()))`.
 //!
 //! The few app icons GPUI Kit's default bundle lacks are served the same way
-//! from `app-icons/<name>.svg` ([`AppIcon`]).
+//! from `app-icons/<name>.svg` ([`AppIcon`]): Lucide icons (ISC licence)
+//! from `icondata_lu`, and the agent providers' logos ([`provider_icon`]).
+//!
+//! The provider logos are the SVG files of `granit-app/icons/providers/`,
+//! unchanged from [Simple Icons](https://simpleicons.org) (CC0-1.0):
+//! `ollama`, `anthropic`, `mistralai` (as `mistral.svg`), `googlegemini`
+//! (as `gemini.svg`) and `openrouter` from simple-icons 16.38.1, and
+//! `openai` from simple-icons 15.0.0 (later releases no longer carry it).
+//! Each is one filled path in a 24×24 view box; like every icon here it is
+//! drawn as a mask in the text colour, never in the brand's colours. The
+//! logos are trademarks of their owners, used only to name the provider.
+//! Replacing one is replacing its file. The generic OpenAI-compatible type
+//! gets Lucide's plug.
 
 use std::borrow::Cow;
 
@@ -52,10 +64,40 @@ pub enum AppIcon {
     OctagonAlert,
     ArrowUp,
     Square,
+    Plug,
+    Ollama,
+    Anthropic,
+    OpenAi,
+    Gemini,
+    Mistral,
+    OpenRouter,
+}
+
+/// Where an [`AppIcon`]'s SVG comes from.
+enum IconSource {
+    /// A Lucide icon of `icondata_lu`.
+    Lucide(&'static IconData),
+    /// A whole SVG document bundled from `granit-app/icons/`.
+    File(&'static str),
+}
+
+/// The icon of an agent provider, by its `ProviderConfig::provider_type`
+/// tag: the provider's logo, or a plug for the generic OpenAI-compatible
+/// type and any tag this app does not know.
+pub fn provider_icon(provider_type: &str) -> AppIcon {
+    match provider_type {
+        "ollama" => AppIcon::Ollama,
+        "anthropic" => AppIcon::Anthropic,
+        "openai-api" => AppIcon::OpenAi,
+        "gemini" => AppIcon::Gemini,
+        "mistral" => AppIcon::Mistral,
+        "openrouter" => AppIcon::OpenRouter,
+        _ => AppIcon::Plug,
+    }
 }
 
 impl AppIcon {
-    const ALL: [AppIcon; 29] = [
+    const ALL: [AppIcon; 36] = [
         AppIcon::FilePlus,
         AppIcon::FolderPlus,
         AppIcon::PanelRight,
@@ -85,6 +127,13 @@ impl AppIcon {
         AppIcon::OctagonAlert,
         AppIcon::ArrowUp,
         AppIcon::Square,
+        AppIcon::Plug,
+        AppIcon::Ollama,
+        AppIcon::Anthropic,
+        AppIcon::OpenAi,
+        AppIcon::Gemini,
+        AppIcon::Mistral,
+        AppIcon::OpenRouter,
     ];
 
     fn name(self) -> &'static str {
@@ -118,11 +167,45 @@ impl AppIcon {
             AppIcon::OctagonAlert => "octagon-alert",
             AppIcon::ArrowUp => "arrow-up",
             AppIcon::Square => "square",
+            AppIcon::Plug => "plug",
+            AppIcon::Ollama => "provider-ollama",
+            AppIcon::Anthropic => "provider-anthropic",
+            AppIcon::OpenAi => "provider-openai",
+            AppIcon::Gemini => "provider-gemini",
+            AppIcon::Mistral => "provider-mistral",
+            AppIcon::OpenRouter => "provider-openrouter",
         }
     }
 
-    fn data(self) -> &'static IconData {
-        match self {
+    /// The icon's SVG document.
+    fn svg(self) -> Cow<'static, [u8]> {
+        match self.source() {
+            IconSource::Lucide(data) => Cow::Owned(svg_document(data).into_bytes()),
+            IconSource::File(svg) => Cow::Borrowed(svg.as_bytes()),
+        }
+    }
+
+    fn source(self) -> IconSource {
+        let data = match self {
+            AppIcon::Ollama => {
+                return IconSource::File(include_str!("../icons/providers/ollama.svg"))
+            }
+            AppIcon::Anthropic => {
+                return IconSource::File(include_str!("../icons/providers/anthropic.svg"))
+            }
+            AppIcon::OpenAi => {
+                return IconSource::File(include_str!("../icons/providers/openai.svg"))
+            }
+            AppIcon::Gemini => {
+                return IconSource::File(include_str!("../icons/providers/gemini.svg"))
+            }
+            AppIcon::Mistral => {
+                return IconSource::File(include_str!("../icons/providers/mistral.svg"))
+            }
+            AppIcon::OpenRouter => {
+                return IconSource::File(include_str!("../icons/providers/openrouter.svg"))
+            }
+            AppIcon::Plug => icondata_lu::LuPlug,
             AppIcon::FilePlus => icondata_lu::LuFilePlus,
             AppIcon::FolderPlus => icondata_lu::LuFolderPlus,
             AppIcon::PanelRight => icondata_lu::LuPanelRight,
@@ -152,7 +235,8 @@ impl AppIcon {
             AppIcon::OctagonAlert => icondata_lu::LuOctagonAlert,
             AppIcon::ArrowUp => icondata_lu::LuArrowUp,
             AppIcon::Square => icondata_lu::LuSquare,
-        }
+        };
+        IconSource::Lucide(data)
     }
 }
 
@@ -194,7 +278,7 @@ impl AssetSource for Assets {
         }
         if path.starts_with(APP_ICON_DIR) {
             let icon = AppIcon::ALL.into_iter().find(|icon| icon.path() == path);
-            return Ok(icon.map(|icon| Cow::Owned(svg_document(icon.data()).into_bytes())));
+            return Ok(icon.map(AppIcon::svg));
         }
         gpui_kit::assets::Assets.load(path)
     }
@@ -264,9 +348,53 @@ mod tests {
         for icon in AppIcon::ALL {
             let path = icon.path();
             let svg = Assets.load(&path).unwrap().expect(&path);
-            assert!(svg.starts_with(b"<svg xmlns="), "{path}");
+            let svg = std::str::from_utf8(&svg).unwrap();
+            assert!(svg.starts_with("<svg "), "{path}");
+            assert!(
+                svg.contains(r#"xmlns="http://www.w3.org/2000/svg""#),
+                "{path}"
+            );
+            assert!(svg.contains(r#"viewBox="0 0 24 24""#), "{path}");
+            assert!(svg.trim_end().ends_with("</svg>"), "{path}");
         }
         assert!(Assets.load("app-icons/nope.svg").unwrap().is_none());
+    }
+
+    #[test]
+    fn every_provider_type_has_its_own_icon() {
+        let icons: Vec<AppIcon> = granit_types::ProviderConfig::TYPES
+            .iter()
+            .map(|(tag, _)| provider_icon(tag))
+            .collect();
+        for (index, icon) in icons.iter().enumerate() {
+            assert!(AppIcon::ALL.contains(icon), "{icon:?} is served");
+            assert!(
+                !icons[..index].contains(icon),
+                "{icon:?} names two provider types"
+            );
+        }
+        // Only the generic type, and tags this app does not know, get the plug.
+        assert_eq!(provider_icon("openai"), AppIcon::Plug);
+        assert_eq!(provider_icon("no-such-provider"), AppIcon::Plug);
+    }
+
+    #[test]
+    fn provider_logos_are_single_path_masks() {
+        for icon in [
+            AppIcon::Ollama,
+            AppIcon::Anthropic,
+            AppIcon::OpenAi,
+            AppIcon::Gemini,
+            AppIcon::Mistral,
+            AppIcon::OpenRouter,
+        ] {
+            let svg = icon.svg();
+            let svg = std::str::from_utf8(&svg).unwrap();
+            assert_eq!(svg.matches("<path ").count(), 1, "{icon:?}");
+            // No colour of its own, so it tints with the text like the others.
+            assert!(!svg.contains("fill=\"#"), "{icon:?}");
+            assert!(!svg.contains("style="), "{icon:?}");
+        }
     }
 
     #[test]

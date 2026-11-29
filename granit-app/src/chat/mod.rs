@@ -1289,46 +1289,65 @@ impl ChatPanel {
             )
     }
 
-    /// The provider dropdown of the composer's footer.
+    /// The provider dropdown of the composer's footer: the selected
+    /// provider's icon ([`crate::assets::provider_icon`] of its type) and
+    /// name, and a menu
+    /// row with icon and name per provider.
     fn render_provider_picker(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let core = Host::core(cx);
         let (providers, selected) = {
             let config = core.lock_config();
-            let names: Vec<SharedString> = config
+            let providers: Vec<(AppIcon, SharedString)> = config
                 .agent
                 .providers
                 .iter()
-                .map(|entry| entry.display_name().into())
+                .map(|entry| {
+                    (
+                        crate::assets::provider_icon(entry.provider.provider_type()),
+                        entry.display_name().into(),
+                    )
+                })
                 .collect();
-            (names, config.agent.selected_provider)
+            (providers, config.agent.selected_provider)
         };
-        let label: SharedString = providers
-            .get(selected)
-            .cloned()
-            .unwrap_or_else(|| "No provider".into());
         let this = cx.entity().downgrade();
-        Button::new("chat-provider")
+        let button = Button::new("chat-provider")
             .ghost()
             .xsmall()
-            .label(label)
             .dropdown_caret(true)
-            .disabled(providers.is_empty())
-            .dropdown_menu(move |menu, _, _| {
-                providers
-                    .iter()
-                    .enumerate()
-                    .fold(menu, |menu, (index, name)| {
-                        let this = this.clone();
-                        menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .checked(index == selected)
-                                .on_click(move |_, _, cx| {
-                                    this.update(cx, |this, cx| this.select_provider(index, cx))
-                                        .ok();
-                                }),
-                        )
-                    })
-            })
+            .disabled(providers.is_empty());
+        // The icon goes before the name as the button's content: the Kit's
+        // own button icon is drawn at the button's size, in its text colour.
+        let button = match providers.get(selected) {
+            Some((icon, name)) => button.accessibility_label(name.clone()).child(
+                ui::icon_label(*icon, name.clone(), false, cx)
+                    .debug_selector(|| "chat-provider".into()),
+            ),
+            None => button.label("No provider"),
+        };
+        // The check goes to the right, since a row's icon takes its place
+        // on the left.
+        button.dropdown_menu(move |menu, _, _| {
+            providers.iter().enumerate().fold(
+                menu.check_side(gpui_kit::component::Side::Right),
+                |menu, (index, (icon, name))| {
+                    let this = this.clone();
+                    let (icon, name) = (*icon, name.clone());
+                    let checked = index == selected;
+                    menu.item(
+                        PopupMenuItem::element(move |_, cx| {
+                            ui::icon_label(icon, name.clone(), checked, cx)
+                                .debug_selector(move || format!("chat-provider-{index}"))
+                        })
+                        .checked(checked)
+                        .on_click(move |_, _, cx| {
+                            this.update(cx, |this, cx| this.select_provider(index, cx))
+                                .ok();
+                        }),
+                    )
+                },
+            )
+        })
     }
 
     fn render_task_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {

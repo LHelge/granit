@@ -331,6 +331,39 @@ pub fn list_row(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<
     }
 }
 
+/// An icon before a label, as a picker shows its choice (the chat's
+/// provider picker) and the rows of its menu: a [`row_icon_size`] icon,
+/// muted, and when `selected` the icon and the label in the accent, as on
+/// the open row of a list. The label truncates; the icon never shrinks.
+pub fn icon_label(
+    icon: impl Into<Icon>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    cx: &App,
+) -> gpui::Div {
+    let theme = cx.theme();
+    let icon_color = if selected {
+        theme.primary
+    } else {
+        theme.muted_foreground
+    };
+    let label = div().min_w_0().truncate().child(label.into());
+    h_flex()
+        .min_w_0()
+        .gap_1p5()
+        .child(
+            icon.into()
+                .with_size(row_icon_size())
+                .text_color(icon_color)
+                .flex_none(),
+        )
+        .child(if selected {
+            label.text_color(theme.primary)
+        } else {
+            label
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use gpui::TestAppContext;
