@@ -37,6 +37,7 @@
 
 mod delete_card;
 mod links;
+mod model_picker;
 mod review_card;
 mod tasks;
 mod thought;
@@ -54,6 +55,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
+    list::ListEvent,
     menu::{DropdownMenu, PopupMenuItem},
     resizable::HandleEdge,
     text::{MarkdownExtensions, TextView, TextViewState},
@@ -65,7 +67,7 @@ use granit_core::agent::{
     build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver,
     ConversationUsage, Message, ReplyActivity, TurnUsage, THOUGHT_TAIL_LINES,
 };
-use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig};
+use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ProviderConfig};
 use log::warn;
 
 use crate::agent_ops;
@@ -181,8 +183,8 @@ pub struct ChatPanel {
     task_highlight: usize,
     /// Escape hid the task list until the input changes.
     tasks_dismissed: bool,
-    /// The selected provider's models.
-    models: Vec<ModelInfo>,
+    /// The model picker, which holds the selected provider's models.
+    model_picker: model_picker::ModelPicker,
     models_loading: bool,
     models_error: Option<SharedString>,
     models_task: Option<Task<()>>,
@@ -245,8 +247,16 @@ impl ChatPanel {
                 .submit_on_enter(true)
                 .placeholder("Ask about your notes, or / for a task")
         });
+        let model_picker = model_picker::ModelPicker::new(window, cx);
         let subscriptions =
             vec![
+                cx.subscribe_in(
+                    model_picker.list(),
+                    window,
+                    |this, _, event: &ListEvent, window, cx| {
+                        this.on_model_list_event(event, window, cx)
+                    },
+                ),
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { shift: false, .. } => this.on_enter(window, cx),
@@ -273,7 +283,7 @@ impl ChatPanel {
             tasks: Vec::new(),
             task_highlight: 0,
             tasks_dismissed: false,
-            models: Vec::new(),
+            model_picker,
             models_loading: false,
             models_error: None,
             models_task: None,
@@ -670,7 +680,12 @@ impl ChatPanel {
         let Some(selected) = config.agent.selected_model.as_deref() else {
             return false;
         };
-        !self.models_loading && self.models.iter().any(|model| model.id == selected)
+        !self.models_loading
+            && self
+                .model_picker
+                .models(cx)
+                .iter()
+                .any(|model| model.id == selected)
     }
 
     fn can_send(&self, cx: &gpui::App) -> bool {
@@ -1041,11 +1056,61 @@ impl ChatPanel {
         self.agent_changed(result, cx);
     }
 
-    /// List the selected provider's models, in the background.
+    /// The model picker's popover opened: the model in use is marked.
+    fn open_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = Host::core(cx).lock_config().agent.selected_model.clone();
+        self.model_picker.open(chosen, window, cx);
+        cx.notify();
+    }
+
+    fn close_model_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.model_picker.close(window, cx);
+        cx.notify();
+    }
+
+    /// A model was picked in the picker's list (Enter or a click), or
+    /// Escape pressed in it.
+    fn on_model_list_event(
+        &mut self,
+        event: &ListEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ListEvent::Confirm(ix) => {
+                let picked = self.model_picker.model_at(ix.row, cx);
+                self.close_model_picker(window, cx);
+                if let Some(id) = picked {
+                    self.select_model(id, cx);
+                }
+            }
+            ListEvent::Cancel => self.close_model_picker(window, cx),
+            ListEvent::Select(_) => {}
+        }
+    }
+
+    /// Hand the picker `models`, as a listing would, for tests (which never
+    /// ask a provider).
+    #[cfg(test)]
+    pub fn set_models(&mut self, models: Vec<granit_types::ModelInfo>, cx: &mut Context<Self>) {
+        self.model_picker.set_models(models, cx);
+        cx.notify();
+    }
+
+    /// The model picker, for tests.
+    #[cfg(test)]
+    pub fn model_picker(&self) -> &model_picker::ModelPicker {
+        &self.model_picker
+    }
+
+    /// List the selected provider's models, in the background. The model in
+    /// use stays listed even if it is one the core leaves out as not able to
+    /// chat.
     fn load_models(&mut self, cx: &mut Context<Self>) {
-        self.models.clear();
+        self.model_picker.set_models(Vec::new(), cx);
         self.models_error = None;
         let provider = agent_ops::selected_provider(cx);
+        let selected = Host::core(cx).lock_config().agent.selected_model.clone();
         self.models_for = provider.clone();
         // Without model listing (tests) the provider is never asked.
         let Some(provider) = provider.filter(|_| Host::lists_models(cx)) else {
@@ -1057,13 +1122,13 @@ impl ChatPanel {
         self.models_loading = true;
         self.models_task = Some(cx.spawn(async move |this, cx| {
             let listed = runtime::spawn_abortable(async move {
-                granit_core::agent::list_models(&provider).await
+                granit_core::agent::list_models(&provider, selected.as_deref()).await
             })
             .await;
             this.update(cx, |this, cx| {
                 this.models_loading = false;
                 match listed {
-                    Ok(Ok(models)) => this.models = models,
+                    Ok(Ok(models)) => this.model_picker.set_models(models, cx),
                     Ok(Err(err)) => this.models_error = Some(err.to_string().into()),
                     Err(err) => this.models_error = Some(err.to_string().into()),
                 }
@@ -1076,9 +1141,10 @@ impl ChatPanel {
 
     // ── Tasks ────────────────────────────────────────────────────────
 
-    /// The tasks offered for what is typed, unless dismissed.
+    /// The tasks offered for what is typed, unless dismissed. None while
+    /// the model picker is open, whose list then has the arrow keys.
     fn visible_tasks(&self, cx: &gpui::App) -> Vec<AgentDocInfo> {
-        if self.tasks_dismissed || self.is_streaming() {
+        if self.tasks_dismissed || self.is_streaming() || self.model_picker.is_open() {
             return Vec::new();
         }
         let value = self.input.read(cx).value();
@@ -1617,52 +1683,48 @@ impl ChatPanel {
     fn render_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let core = Host::core(cx);
         let selected_model = core.lock_config().agent.selected_model.clone();
+        let models = self.model_picker.models(cx);
+        let no_models = models.is_empty();
         let model_label: SharedString = if self.models_loading {
             "Loading models…".into()
-        } else if self.models.is_empty() {
+        } else if no_models {
             match &self.models_error {
                 Some(_) => "Models unavailable".into(),
                 None => "No models".into(),
             }
         } else {
-            self.models
+            models
                 .iter()
                 .find(|model| Some(&model.id) == selected_model.as_ref())
                 .map(|model| SharedString::from(model.display_name().to_string()))
                 .unwrap_or_else(|| "Select a model…".into())
         };
-        let models: Vec<(String, SharedString)> = self
-            .models
-            .iter()
-            .map(|model| (model.id.clone(), model.display_name().to_string().into()))
-            .collect();
-        let this = cx.entity().downgrade();
         let model_button = Button::new("chat-model")
             .ghost()
             .xsmall()
             .label(model_label)
             .dropdown_caret(true)
-            .disabled(models.is_empty())
-            .when_some(self.models_error.clone(), |button, err| button.tooltip(err))
-            .dropdown_menu({
-                let this = this.clone();
-                move |menu, _, _| {
-                    models
-                        .iter()
-                        .fold(menu.scrollable(true), |menu, (id, name)| {
-                            let this = this.clone();
-                            let id = id.clone();
-                            menu.item(
-                                PopupMenuItem::new(name.clone())
-                                    .checked(Some(&id) == selected_model.as_ref())
-                                    .on_click(move |_, _, cx| {
-                                        let id = id.clone();
-                                        this.update(cx, |this, cx| this.select_model(id, cx)).ok();
-                                    }),
-                            )
-                        })
-                }
-            });
+            .disabled(no_models)
+            .when_some(self.models_error.clone(), |button, err| button.tooltip(err));
+        // With models, the button opens the searchable picker above it.
+        let model_button = if no_models {
+            model_button.into_any_element()
+        } else {
+            let this = cx.entity().downgrade();
+            self.model_picker
+                .render(model_button, move |open, window, cx| {
+                    let open = *open;
+                    this.update(cx, |this, cx| {
+                        if open {
+                            this.open_model_picker(window, cx);
+                        } else {
+                            this.close_model_picker(window, cx);
+                        }
+                    })
+                    .ok();
+                })
+                .into_any_element()
+        };
         // One accent button: it sends, and stops the reply while one runs.
         let send = if self.is_streaming() {
             Button::new("chat-stop")
@@ -1716,7 +1778,12 @@ impl ChatPanel {
                             .overflow_hidden()
                             .gap_1()
                             .child(div().min_w_0().child(provider_button))
-                            .child(div().min_w_0().child(model_button)),
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .debug_selector(|| "chat-model".into())
+                                    .child(model_button),
+                            ),
                     )
                     // The context meter, right-aligned next to the send
                     // button.
@@ -1735,6 +1802,7 @@ impl ChatPanel {
 impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_delete_focus(window, cx);
+        self.model_picker.sync(window, cx);
         let task_list = self.render_task_list(cx);
         let theme = cx.theme();
         let (width, font) = {
