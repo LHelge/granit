@@ -111,4 +111,6 @@ Click a checkbox, or use `Cmd/Ctrl+L` on its line, to toggle it; the change is s
 
 # Diagrams
 
+Hovering a code block shows its language and a **Copy** button at its top right. Click the language to pick another one from the list; the choice is written after the opening fence.
+
 A fenced code block tagged `mermaid` shows as an ordinary code block; Granit does not draw Mermaid diagrams.

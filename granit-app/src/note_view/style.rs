@@ -5,7 +5,7 @@ use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{font, point, px, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString};
 use gpui_kit::component::{
-    highlighter::{HighlightTheme, SyntaxHighlighter},
+    highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter},
     input::Rope,
     IconNamed as _, Theme,
 };
@@ -98,6 +98,15 @@ fn alert_icons() -> AlertIcons {
         warning: AppIcon::TriangleAlert.path(),
         caution: AppIcon::OctagonAlert.path(),
     }
+}
+
+/// The languages a code block's language tag offers: the ones the Kit's
+/// highlighter has a grammar for, by name. Without a list the editor draws
+/// the tag's `▾` but a click on it does nothing.
+pub fn code_languages() -> Vec<SharedString> {
+    let mut languages = LanguageRegistry::singleton().languages();
+    languages.sort();
+    languages
 }
 
 /// Token colors for fenced code blocks, from GPUI Kit's tree-sitter
@@ -218,6 +227,16 @@ fn set_scroll_y(scroll: &ScrollHandle, y: Pixels) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_tag_offers_the_highlighters_languages() {
+        let languages = code_languages();
+        assert!(languages.iter().any(|language| language.as_ref() == "rust"));
+        assert!(
+            languages.windows(2).all(|pair| pair[0] <= pair[1]),
+            "sorted"
+        );
+    }
 
     #[test]
     fn code_blocks_get_token_colors_from_one_highlighter_per_language() {

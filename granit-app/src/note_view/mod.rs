@@ -862,6 +862,8 @@ impl NoteView {
             // own lines while typing (`normalize_math_at`). Granit does not
             // render math, so that would only rewrite the note.
             editor.set_auto_replace(|_| Some((0..0, String::new())));
+            // A click on a code block's language tag picks its language.
+            editor.set_code_languages(style::code_languages());
         });
         let restored = editor.update(cx, |editor, cx| load_text(editor, &body, cx));
         self.undo_floor = restored.then_some(body);
