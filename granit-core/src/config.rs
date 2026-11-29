@@ -7,7 +7,7 @@
 //! [`ConfigChange`] the host applies (theme, fonts, the RAG index through
 //! [`rag_index_action`]).
 
-use granit_types::{AppConfig, RagConfig};
+use granit_types::{AgentConfig, AppConfig, RagConfig};
 
 use crate::cave::CaveError;
 use crate::CoreState;
@@ -38,11 +38,29 @@ pub fn rag_index_action(old: &RagConfig, new: &RagConfig) -> RagIndexAction {
     }
 }
 
+/// Whether `a` and `b` differ in nothing but the reasoning effort.
+///
+/// An effort change keeps the conversation: the agent is rebuilt with its
+/// history ([`CoreState::refresh_agent`]), not reset. Every provider takes
+/// a history whose earlier turns were made at another effort: the effort
+/// changes only between messages, never within a turn's tool calls (where
+/// Anthropic refuses a thinking switch), earlier turns' reasoning is
+/// replayed as rig committed it (Anthropic's signed thinking, OpenAI's
+/// reasoning items, Ollama's `thinking`), and the provider, model and mode
+/// a saved conversation is held with stay the same.
+fn same_but_reasoning(a: &AgentConfig, b: &AgentConfig) -> bool {
+    *a == AgentConfig {
+        reasoning: a.reasoning,
+        ..b.clone()
+    }
+}
+
 /// What [`CoreState::update_config`] changed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConfigChange {
     /// The agent config changed, so the agent was reset (and its history
-    /// with it).
+    /// with it). A change of only the reasoning effort is not one: the
+    /// agent is rebuilt on the same conversation.
     pub agent: bool,
     /// What the host should do with the RAG index.
     pub rag: RagIndexAction,
@@ -93,9 +111,13 @@ impl CoreState {
             Err(err) => return Err(err),
         }
         *self.lock_config() = new.clone();
-        let agent = new.agent != old.agent;
+        let agent = !same_but_reasoning(&new.agent, &old.agent);
         if agent {
             self.reset_agent();
+        } else if new.agent.reasoning != old.agent.reasoning {
+            // Only the effort changed: the next message builds an agent
+            // with it, on the same conversation.
+            self.refresh_agent();
         }
         Ok(Some(ConfigChange {
             agent,
@@ -200,6 +222,42 @@ mod tests {
         assert_eq!(change.rag, RagIndexAction::None);
         assert_eq!(state.agent_generation(), generation + 1);
         assert!(saved_yaml(&dir).contains("brain_folder: Brain"));
+    }
+
+    #[tokio::test]
+    async fn an_effort_change_rebuilds_the_agent_on_the_same_conversation() {
+        use crate::agent::Message;
+        use granit_types::ReasoningEffort;
+
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+        state.ensure_agent().unwrap();
+        let turn = vec![Message::user("Hi"), Message::assistant("Hello.")];
+        state.record_turn(turn.clone());
+        let generation = state.agent_generation();
+
+        let change = state
+            .update_config(|config| config.agent.reasoning = ReasoningEffort::High)
+            .unwrap()
+            .expect("a change");
+        assert!(!change.agent, "not a reset");
+        assert_eq!(state.agent_generation(), generation);
+        assert!(state.lock_agent().is_none(), "rebuilt on the next message");
+        assert!(saved_yaml(&dir).contains("reasoning: high"));
+        state.ensure_agent().unwrap();
+        assert_eq!(state.history_turns(), vec![turn]);
+
+        // Another agent change beside it is a reset.
+        let change = state
+            .update_config(|config| {
+                config.agent.reasoning = ReasoningEffort::Low;
+                config.agent.max_turns = 7;
+            })
+            .unwrap()
+            .expect("a change");
+        assert!(change.agent);
+        assert_eq!(state.agent_generation(), generation + 1);
+        assert!(state.history_turns().is_empty());
     }
 
     #[test]

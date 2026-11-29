@@ -4,6 +4,7 @@ pub mod context;
 mod error;
 pub mod models;
 pub mod prompt;
+pub mod reasoning;
 pub mod tools;
 pub mod usage;
 pub mod vectordb;
@@ -89,6 +90,19 @@ impl Agent {
         cave: SharedCave,
         vector_index: Option<CaveVectorIndex>,
     ) -> Result<Self, AgentError> {
+        Self::from_config_probed(config, cave, vector_index, None)
+    }
+
+    /// [`Self::from_config`], with what the Ollama daemon said of the
+    /// model's reasoning (`probed`, see [`reasoning::probe_reasoning`]),
+    /// which decides what the effort sends for a model rig's catalog does
+    /// not describe.
+    pub fn from_config_probed(
+        config: &AgentConfig,
+        cave: SharedCave,
+        vector_index: Option<CaveVectorIndex>,
+        probed: Option<&reasoning::ModelReasoning>,
+    ) -> Result<Self, AgentError> {
         if config.providers.is_empty() {
             return Err(AgentError::NoProviders);
         }
@@ -143,6 +157,7 @@ impl Agent {
         // note context.
         let cave_tools = tools::build_toolset(cave.clone(), config, vector_index.as_ref());
         let model = completion_model(&entry.provider, model);
+        let sent = reasoning::facts_of(&entry.provider, &model, probed).sent(config.reasoning);
         let window = context_window(&model);
         let hosted_search = hosted_search_for(config, &entry.provider, &model);
         let inner = configure_agent(
@@ -151,7 +166,8 @@ impl Agent {
             hosted_search,
             &system_prompt,
             ask_context(config, vector_index),
-            generation_options(config.reasoning, caches_prompts(&entry.provider)),
+            options_with(sent.reasoning, caches_prompts(&entry.provider)),
+            sent.think.then(reasoning::ollama_think),
         );
 
         Ok(Self::with_inner(inner, cave, config, window))
@@ -177,6 +193,7 @@ impl Agent {
             system_prompt,
             None,
             generation_options(config.reasoning, true),
+            None,
         );
         Self::with_inner(inner, cave, config, window)
     }
@@ -861,10 +878,14 @@ fn configure_agent(
     system_prompt: &str,
     note_context: Option<context::PassageContext>,
     options: GenerationOptions,
+    additional_params: Option<serde_json::Value>,
 ) -> rig_agent::Agent {
     let mut builder = rig_agent::AgentBuilder::new(model)
         .preamble(system_prompt)
         .options(options);
+    if let Some(params) = additional_params {
+        builder = builder.additional_params(params);
+    }
     if let Some(search) = hosted_search {
         builder = builder.provider_tool(search);
     }
@@ -894,7 +915,9 @@ fn context_window(model: &DynModel<Completion>) -> Option<u64> {
 /// - The reasoning for `effort`: none for `Auto` (the provider's default,
 ///   as before the setting existed), else rig's portable reasoning option,
 ///   `Off` or an effort level (Anthropic's adaptive thinking, Ollama's
-///   `think`, OpenAI's `reasoning_effort`, …).
+///   `think`, OpenAI's `reasoning_effort`, …). An agent built from the
+///   config sends what [`reasoning::ModelReasoning::sent`] picks for the
+///   model ([`options_with`]).
 ///
 /// An option a model cannot honour (a model that does not reason, or
 /// cannot stop reasoning, or has no cache control) is skipped with a
@@ -906,18 +929,32 @@ fn context_window(model: &DynModel<Completion>) -> Option<u64> {
 ///
 /// `cache` is false for an OpenAI-compatible endpoint ([`caches_prompts`]).
 fn generation_options(effort: ReasoningEffort, cache: bool) -> GenerationOptions {
+    options_with(rig_reasoning(effort), cache)
+}
+
+/// [`generation_options`] with rig's portable `reasoning` itself, as
+/// [`reasoning::ModelReasoning`] picks it for a model (`None`: the
+/// provider's default).
+fn options_with(reasoning: Option<Reasoning>, cache: bool) -> GenerationOptions {
     let mut options = GenerationOptions::default().on_unsupported(OnUnsupported::Ignore);
     if cache {
         options = options.cache(CacheRetention::Short);
     }
-    let reasoning = match effort {
-        ReasoningEffort::Auto => return options,
+    match reasoning {
+        Some(reasoning) => options.reasoning(reasoning),
+        None => options,
+    }
+}
+
+/// Rig's portable reasoning option for `effort`; `None` for `Auto`.
+fn rig_reasoning(effort: ReasoningEffort) -> Option<Reasoning> {
+    Some(match effort {
+        ReasoningEffort::Auto => return None,
         ReasoningEffort::Off => Reasoning::Off,
         ReasoningEffort::Low => Reasoning::Effort(Effort::Low),
         ReasoningEffort::Medium => Reasoning::Effort(Effort::Medium),
         ReasoningEffort::High => Reasoning::Effort(Effort::High),
-    };
-    options.reasoning(reasoning)
+    })
 }
 
 /// Whether requests to `provider` ask for prompt caching: every hosted
@@ -1267,6 +1304,7 @@ mod tests {
             review_edits: true,
             brain_folder: None,
             reasoning: ReasoningEffort::Auto,
+            reasoning_migrated: true,
         }
     }
 
@@ -1285,6 +1323,7 @@ mod tests {
             review_edits: true,
             brain_folder: None,
             reasoning: ReasoningEffort::Auto,
+            reasoning_migrated: true,
         }
     }
 
@@ -1318,6 +1357,7 @@ mod tests {
             review_edits: true,
             brain_folder: None,
             reasoning: ReasoningEffort::Auto,
+            reasoning_migrated: true,
         };
         let result = Agent::from_config(&config, empty_cave(), None);
         assert!(result.is_err());
@@ -2275,9 +2315,9 @@ mod tests {
             MockStreamEvent::text("Hi."),
             MockStreamEvent::final_response_with_default_usage(),
         ]]);
-        // The default effort is Auto, which sends no reasoning option.
+        // The default effort is Medium, sent beside the cache.
         let config = AgentConfig::default();
-        assert_eq!(config.reasoning, ReasoningEffort::Auto);
+        assert_eq!(config.reasoning, ReasoningEffort::Medium);
         let agent = Agent::with_model(model.clone(), empty_cave(), &config, "You are a test.");
         agent
             .stream_with_history("Hello", Vec::new())
@@ -2288,7 +2328,10 @@ mod tests {
             .unwrap();
         let requests = model.requests();
         assert_eq!(requests[0].options.cache, Some(CacheRetention::Short));
-        assert_eq!(requests[0].options.reasoning, None);
+        assert_eq!(
+            requests[0].options.reasoning,
+            Some(Reasoning::Effort(Effort::Medium))
+        );
     }
 
     /// Send `request` through `model` to a loopback server that answers
@@ -2371,6 +2414,93 @@ mod tests {
             anthropic,
         );
         assert!(!body.to_string().contains("cache_control"), "{body}");
+    }
+
+    #[test]
+    fn a_request_carries_only_the_reasoning_its_model_takes() {
+        let ollama = |base: &str| ProviderConfig::Ollama {
+            base_url: Some(base.to_string()),
+        };
+        let compatible = |base: &str| ProviderConfig::OpenAiCompatible {
+            api_key: "k".into(),
+            base_url: format!("{base}/v1"),
+        };
+        use reasoning::ModelReasoning;
+        let medium = ReasoningEffort::Medium;
+        // The body a request at `effort` sends to `name`, as the agent
+        // builds it from the model's facts.
+        let body = |effort,
+                    name: &str,
+                    provider: &dyn Fn(&str) -> ProviderConfig,
+                    probed: Option<&ModelReasoning>| {
+            let local = provider("http://127.0.0.1:9");
+            let sent = reasoning::model_reasoning(&local, name, probed).sent(effort);
+            let mut request = rig_core::completion::CompletionRequest::new("hi")
+                .options(options_with(sent.reasoning, false));
+            if sent.think {
+                request = request.additional_params(reasoning::ollama_think());
+            }
+            request_body_of(request, |base| completion_model(&provider(base), name))
+        };
+        let think =
+            |effort, name: &str, probed| body(effort, name, &ollama, probed).get("think").cloned();
+        // Rig lists llama3.2 as not reasoning; an unlisted model the daemon
+        // was not (yet) asked about is unknown: neither gets `think`.
+        assert_eq!(think(medium, "llama3.2", None), None);
+        assert_eq!(think(medium, "my-model:7b", None), None);
+        assert_eq!(think(ReasoningEffort::Off, "my-model:7b", None), None);
+        // One the daemon says thinks takes a boolean.
+        let thinking = Some(&ModelReasoning::OllamaThinking);
+        assert_eq!(
+            think(medium, "qwen3:8b", thinking),
+            Some(serde_json::json!(true))
+        );
+        assert_eq!(
+            think(ReasoningEffort::Off, "qwen3:8b", thinking),
+            Some(serde_json::json!(false))
+        );
+        // gpt-oss takes its levels as rig maps them.
+        assert_eq!(
+            think(medium, "gpt-oss:20b", None),
+            Some(serde_json::json!("medium"))
+        );
+        // An OpenAI-compatible endpoint's unlisted model gets nothing.
+        let sent = body(medium, "my-model", &compatible, None);
+        assert!(sent.get("reasoning_effort").is_none(), "{sent}");
+    }
+
+    #[tokio::test]
+    async fn the_raw_think_field_reaches_every_request_of_a_run() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+
+        let model = MockCompletionModel::from_stream_turns([vec![
+            MockStreamEvent::text("Hi."),
+            MockStreamEvent::final_response_with_default_usage(),
+        ]]);
+        let config = AgentConfig::default();
+        let inner = configure_agent(
+            model.clone().into(),
+            tools::build_toolset(empty_cave(), &config, None),
+            None,
+            "You are a test.",
+            None,
+            generation_options(ReasoningEffort::Auto, false),
+            Some(reasoning::ollama_think()),
+        );
+        let agent = Agent::with_inner(inner, empty_cave(), &config, None);
+        agent
+            .stream_with_history("Hello", Vec::new())
+            .await
+            .unwrap()
+            .collect_with(|_| {}, |_| {})
+            .await
+            .unwrap();
+        let requests = model.requests();
+        assert_eq!(
+            requests[0].additional_params,
+            Some(reasoning::ollama_think())
+        );
+        assert_eq!(requests[0].options.reasoning, None);
     }
 
     #[test]
@@ -2553,6 +2683,7 @@ mod tests {
             "You are a test.",
             None,
             generation_options(config.reasoning, true),
+            None,
         );
         let agent = Agent::with_inner(inner, empty_cave(), &config, None);
 

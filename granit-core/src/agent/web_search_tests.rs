@@ -263,6 +263,7 @@ async fn the_agent_registers_the_hosted_search_for_a_supporting_provider() {
         "You are a test.",
         None,
         generation_options(config.reasoning, true),
+        None,
     );
     let agent = Agent::with_inner(inner, empty_cave(), &config, None);
     agent
@@ -323,6 +324,7 @@ async fn run_against(
         "You are a test.",
         None,
         generation_options(config.reasoning, true),
+        None,
     );
     let agent = Agent::with_inner(inner, empty_cave(), &config, None);
     let mut stream = agent

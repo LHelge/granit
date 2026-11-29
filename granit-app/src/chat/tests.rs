@@ -12,7 +12,7 @@ use granit_core::agent::{
     AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message, TokenCounts, TurnUsage,
 };
 use granit_core::cave::Cave;
-use granit_types::{AgentMode, AppConfig, ToolCallInfo};
+use granit_types::{AgentMode, AppConfig, ReasoningEffort, ToolCallInfo};
 
 use super::{selection_preview, ChatEvent, ChatPanel};
 use crate::config_ops::{ConfigEvent, ConfigEvents};
@@ -280,6 +280,172 @@ fn the_provider_picker_selects_a_provider_from_its_menu(cx: &mut TestAppContext)
     let selected = cx.update(|cx| Host::core(cx).lock_config().agent.selected_provider);
     assert_eq!(selected, 1);
     assert_eq!(saved_config(&dir).agent.selected_provider, 1);
+}
+
+/// The reasoning picker beside the model saves the effort and keeps the
+/// conversation, and a running reply with it.
+#[gpui::test]
+fn the_reasoning_picker_saves_the_effort_and_keeps_the_conversation(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    let effort =
+        |cx: &mut TestAppContext| cx.update(|cx| Host::core(cx).lock_config().agent.reasoning);
+    assert_eq!(effort(cx), ReasoningEffort::Medium, "the default");
+    // No provider: nothing but Auto, so no picker.
+    app.draw(cx);
+    {
+        let mut window = VisualTestContext::from_window(app.window, cx);
+        assert!(window.debug_bounds("chat-reasoning").is_none());
+    }
+    with_model(&chat, "claude-sonnet-4-6", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.reasoning_choices()),
+        vec![
+            ReasoningEffort::Auto,
+            ReasoningEffort::Off,
+            ReasoningEffort::Low,
+            ReasoningEffort::Medium,
+            ReasoningEffort::High
+        ]
+    );
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    cx.update(|cx| {
+        Host::core(cx).restore_history(vec![vec![
+            Message::user("hi"),
+            Message::assistant("Hello."),
+        ]])
+    });
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "more".into(), generation, cx);
+        chat.on_reply_text("Partial", cx);
+    });
+    app.draw(cx);
+
+    click(&app, "chat-reasoning", cx);
+    click(&app, "chat-reasoning-high", cx);
+    assert_eq!(effort(cx), ReasoningEffort::High);
+    assert_eq!(saved_config(&dir).agent.reasoning, ReasoningEffort::High);
+    assert!(
+        cx.read_entity(&chat, |chat, _| chat.is_streaming()),
+        "the reply goes on"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        "Partial"
+    );
+    cx.update(|cx| {
+        let core = Host::core(cx);
+        assert_eq!(core.agent_generation(), generation, "not a reset");
+        assert_eq!(core.history_turns().len(), 1, "the history is kept");
+    });
+
+    click(&app, "chat-reasoning", cx);
+    click(&app, "chat-reasoning-auto", cx);
+    assert_eq!(saved_config(&dir).agent.reasoning, ReasoningEffort::Auto);
+}
+
+/// Make Anthropic's `model` the model in use (no network: the facts come
+/// from rig's catalog) and let the chat read its reasoning choices.
+fn with_model(chat: &Entity<ChatPanel>, model: &str, cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        crate::config_ops::update_config_quietly(cx, |config| {
+            config.agent.add_provider();
+            let index = config.agent.providers.len() - 1;
+            config.agent.set_provider_type(index, "anthropic");
+            config.agent.selected_provider = index;
+            config.agent.selected_model = Some(model.to_string());
+        })
+    })
+    .unwrap();
+    chat.update(cx, |chat, cx| chat.refresh_reasoning(cx));
+}
+
+/// A model that does not take the stored effort is used at the nearest one
+/// it does, without the setting changing; one that takes nothing but Auto
+/// shows no picker.
+#[gpui::test]
+fn the_reasoning_picker_offers_what_the_model_takes(cx: &mut TestAppContext) {
+    let (dir, app, chat) = start(cx);
+    // Mistral Small takes Off and High only: the stored Medium shows Auto.
+    cx.update(|cx| {
+        crate::config_ops::update_config_quietly(cx, |config| {
+            config.agent.add_provider();
+            let index = config.agent.providers.len() - 1;
+            config.agent.set_provider_type(index, "mistral");
+            config.agent.selected_provider = index;
+            config.agent.selected_model = Some("mistral-small-latest".into());
+        })
+    })
+    .unwrap();
+    chat.update(cx, |chat, cx| chat.refresh_reasoning(cx));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.reasoning_choices()),
+        vec![
+            ReasoningEffort::Auto,
+            ReasoningEffort::Off,
+            ReasoningEffort::High
+        ]
+    );
+    app.draw(cx);
+    click(&app, "chat-reasoning", cx);
+    {
+        let mut window = VisualTestContext::from_window(app.window, cx);
+        assert!(window.debug_bounds("chat-reasoning-medium").is_none());
+        assert!(window.debug_bounds("chat-reasoning-high").is_some());
+    }
+    click(&app, "chat-reasoning-high", cx);
+    assert_eq!(saved_config(&dir).agent.reasoning, ReasoningEffort::High);
+
+    // gpt-4o does not reason: no picker, the stored effort stays.
+    cx.update(|cx| {
+        crate::config_ops::update_config_quietly(cx, |config| {
+            config.agent.add_provider();
+            let index = config.agent.providers.len() - 1;
+            config.agent.set_provider_type(index, "openai-api");
+            config.agent.selected_provider = index;
+            config.agent.selected_model = Some("gpt-4o".into());
+        })
+    })
+    .unwrap();
+    chat.update(cx, |chat, cx| chat.refresh_reasoning(cx));
+    app.draw(cx);
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    assert!(window.debug_bounds("chat-reasoning").is_none());
+    assert_eq!(saved_config(&dir).agent.reasoning, ReasoningEffort::High);
+}
+
+/// The effort keeps its width in a narrow panel: the provider and model
+/// names give way first.
+#[gpui::test]
+fn the_reasoning_picker_does_not_shrink(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    with_model(&chat, "claude-sonnet-4-6", cx);
+    chat.update(cx, |chat, cx| {
+        chat.set_models(
+            vec![granit_types::ModelInfo {
+                id: "claude-sonnet-4-6".into(),
+                name: Some("A model with a very long name indeed, longer than the panel".into()),
+            }],
+            cx,
+        )
+    });
+    let width = |panel: u16, cx: &mut TestAppContext| {
+        cx.update(|cx| {
+            crate::config_ops::update_config_quietly(cx, |config| config.agent_panel.width = panel)
+        })
+        .unwrap();
+        app.draw(cx);
+        let mut window = VisualTestContext::from_window(app.window, cx);
+        window
+            .debug_bounds("chat-reasoning")
+            .expect("the picker is drawn")
+            .size
+            .width
+    };
+    // The default width, and the narrowest the panel's edge allows.
+    let default = width(320, cx);
+    let narrow = width(240, cx);
+    assert!(default > gpui::px(40.), "{default:?}");
+    assert_eq!(narrow, default);
 }
 
 #[gpui::test]

@@ -35,7 +35,7 @@ pub struct PreparedCave {
 pub fn prepare_cave(path: PathBuf) -> Result<PreparedCave, CaveError> {
     let mut cave = Cave::open(path)?;
     cave.ensure_config()?;
-    let mut config = cave.load_config()?;
+    let mut config = cave.load_and_migrate_config()?;
     ensure_system_prompt_file(&cave, &mut config);
     ensure_presentation_defaults(&mut cave);
     Ok(PreparedCave { cave, config })

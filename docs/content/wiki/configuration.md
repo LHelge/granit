@@ -40,7 +40,7 @@ when you stop typing for half a second, press Enter, or leave the field, and any
 is saved when the settings close or another cave opens. If a save fails, the error is shown above
 the pages and the change is kept and retried with the next one.
 
-The provider and model in use, the agent mode, and whether the chat panel is shown are picked in
+The provider and model in use, the reasoning effort, the agent mode, and whether the chat panel is shown are picked in
 the [[ai-agent|chat panel]] rather than the settings, and the sidebar and chat widths by dragging
 their edges.
 
@@ -98,7 +98,8 @@ agent:
   mode: agent
   max_history: 100
   max_turns: 100
-  reasoning: auto
+  reasoning: medium
+  reasoning_migrated: true
   review_edits: true
   brain_folder: Brain
   disabled_tools:
@@ -274,11 +275,15 @@ when the list is not valid.
   conversation. A cave whose `config.yml` already has a value keeps it (older caves were written
   with the earlier default, `10`); change it under **Settings → Agent → Max turns**. Must
   be greater than 0.
-- `reasoning` (`auto` | `off` | `low` | `medium` | `high`, default `auto`) — how hard a reasoning
-  model thinks before it answers. `auto` sends no reasoning option, so the provider's default
-  applies; a model that cannot follow the choice ignores it. Any other value reads as `auto`. It
-  is the **Reasoning** control on the **Agent** page of the settings; see
-  [[ai-agent#reasoning]].
+- `reasoning` (`auto` | `off` | `low` | `medium` | `high`, default `medium`) — how hard a
+  reasoning model thinks before it answers. `auto` sends no reasoning option, so the provider's
+  default applies; a model that does not take the stored value runs at the nearest one it does,
+  without the value changing. A cave without the key, or with any other value, uses `medium`. It
+  is picked in the chat panel, right of the model picker; see [[ai-agent#reasoning]].
+- `reasoning_migrated` (boolean) — written by Granit; leave it alone. Granit 0.12 and 0.13 wrote
+  `reasoning: auto` into every config they saved, so when a cave without this key is opened, a
+  stored `auto` becomes `medium` once and the key is written as `true`; an `auto` picked after
+  that is kept.
 
 ## System prompt, skills, and tasks
 
@@ -311,8 +316,8 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
 
 - `review_edits` (boolean, default `true`) — whether the agent's changes to the text of a note
   (`edit_note`, `append_note`, `update_note`) are staged for your review instead of written to the note at once.
-  `false` makes them write immediately. It is the **Review edits** switch on the **Agent** page
-  of the settings, which cannot be turned off while changes wait for review. See
+  `false` makes them write immediately. It is the **Review edits** switch in the **Note edits**
+  group of the **Agent** page of the settings, which cannot be turned off while changes wait for review. See
   [[ai-agent#reviewing-edits]] and [[agent-tools-and-rag#reviewed-edits]].
 - `brain_folder` (string, optional, not written while unset) — a folder (relative to the cave
   root, e.g. `Brain` or `work/brain`) that belongs to the agent: while `review_edits` is on, its

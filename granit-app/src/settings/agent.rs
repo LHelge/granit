@@ -18,11 +18,11 @@ use gpui_kit::component::{
 };
 use granit_core::cave::same_folder;
 use granit_types::{
-    AppConfig, ProviderConfig, ProviderEntry, RagConfig, ReasoningEffort, ToolInfo,
-    DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
+    AppConfig, ProviderConfig, ProviderEntry, RagConfig, ToolInfo, DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+    EMBEDDING_MODELS,
 };
 
-use super::fields::{decimal_field, number_field, reasoning_field, text_field, TextFieldOptions};
+use super::fields::{decimal_field, number_field, text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
 use crate::assets::{provider_icon, AppIcon};
 use crate::config_ops;
@@ -32,7 +32,8 @@ use crate::ui;
 /// The `EMBEDDING_MODELS` id standing for the built-in model.
 const DEFAULT_EMBEDDING_MODEL: &str = "default";
 
-/// The Agent page: conversation limits, system prompt, RAG and tools.
+/// The Agent page: conversation limits, note edits (review and the brain
+/// folder), system prompt, RAG and tools.
 pub fn page(ctx: &SettingsCtx, prompt: &Entity<TextareaState>, cx: &App) -> SettingPage {
     let core = Host::core(cx);
     let config = core.lock_config().clone();
@@ -43,7 +44,8 @@ pub fn page(ctx: &SettingsCtx, prompt: &Entity<TextareaState>, cx: &App) -> Sett
     SettingPage::new("Agent")
         .icon(AppIcon::Bot)
         .resettable(false)
-        .group(conversation_group(ctx, &config, folders))
+        .group(conversation_group(ctx))
+        .group(note_edits_group(ctx, &config, folders))
         .group(prompt_group(ctx, prompt))
         .group(rag_group(ctx, &config))
         .group(tools_group(ctx, &config, &tools))
@@ -70,7 +72,7 @@ fn number(min: f64, max: f64, step: f64) -> NumberFieldOptions {
     NumberFieldOptions { min, max, step }
 }
 
-fn conversation_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String>) -> SettingGroup {
+fn conversation_group(ctx: &SettingsCtx) -> SettingGroup {
     SettingGroup::new()
         .title("Conversation")
         .item(
@@ -104,21 +106,13 @@ fn conversation_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String
                  several calls. A reply that reaches the limit fails.",
             ),
         )
-        .item(
-            SettingItem::new(
-                "Reasoning",
-                reasoning_field(
-                    getter(|config| config.agent.reasoning),
-                    ctx.setter(|config, effort: ReasoningEffort| config.agent.reasoning = effort),
-                ),
-            )
-            // Five segments are wider than a field beside its title has.
-            .layout(gpui::Axis::Vertical)
-            .description(
-                "How hard a reasoning model thinks before it answers. Auto leaves it to the \
-                 model; a model that cannot follow the choice answers as it would.",
-            ),
-        )
+}
+
+/// How the agent's changes to notes are written: reviewed, except in its
+/// brain folder.
+fn note_edits_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String>) -> SettingGroup {
+    SettingGroup::new()
+        .title("Note edits")
         .item(
             SettingItem::new(
                 "Review edits",

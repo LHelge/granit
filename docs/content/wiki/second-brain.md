@@ -16,7 +16,7 @@ A second brain is a folder of pages the agent writes and keeps up to date from y
 
 # Setting it up
 
-1. Create the folder in the [[explorer]], for example `Brain`, then open **Settings → Agent** and pick it in **Brain folder**, right under **Review edits**. The picker lists only folders that exist. If the folder is deleted later, the skill tells the agent to create it again (with `create_folder`) before its next page.
+1. Create the folder in the [[explorer]], for example `Brain`, then open **Settings → Agent** and pick it in **Brain folder** in the **Note edits** group, right under **Review edits**. The picker lists only folders that exist. If the folder is deleted later, the skill tells the agent to create it again (with `create_folder`) before its next page.
 2. If your cave's prompt was written before this setting existed, add the brain-folder block to it: [[system-prompt#brain-folder]] has the text to paste. A cave created since has it already.
 3. Create the skill and the four tasks below, in either of two ways:
    - In the **Agent files** tab of the sidebar: click the section's new button and name the entry `brain` (the skill), `digest`, `ingest`, `prep` or `lint` (the tasks) right away, since the skill is loaded by that name. Copy the `description` line's text (without `description:`) into the description field under the title, and paste only the text after the closing `---` into the editor. The editor never shows the frontmatter, so a pasted `---` block would become part of the instructions.

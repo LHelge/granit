@@ -85,21 +85,23 @@ impl AgentMode {
 /// [`AgentConfig::reasoning`].
 ///
 /// `Auto` sends no reasoning option, so the model does what its provider
-/// defaults to. It is stored as [`ReasoningEffort::config_value`]; a stored
-/// value that is not one of those (or not a string) reads as `Auto`, so
-/// loading a config never fails on it.
+/// defaults to. The default is `Medium`. It is stored as
+/// [`ReasoningEffort::config_value`] (always written, so a cave that chose
+/// or saved `auto` keeps it); a missing key, or a stored value that is not
+/// one of those (or not a string), reads as the default, so loading a
+/// config never fails on it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ReasoningEffort {
-    #[default]
     Auto,
     Off,
     Low,
+    #[default]
     Medium,
     High,
 }
 
 impl ReasoningEffort {
-    /// Every effort, in the order the settings offer them.
+    /// Every effort, in the order the chat's picker offers them.
     pub const ALL: [Self; 5] = [Self::Auto, Self::Off, Self::Low, Self::Medium, Self::High];
 
     /// The value stored in the config.
@@ -113,7 +115,7 @@ impl ReasoningEffort {
         }
     }
 
-    /// What the settings call this effort.
+    /// What the chat's picker calls this effort.
     pub fn label(self) -> &'static str {
         match self {
             Self::Auto => "Auto",
@@ -125,7 +127,7 @@ impl ReasoningEffort {
     }
 
     /// Read a stored value: one of the [`ReasoningEffort::config_value`]s
-    /// (ignoring case and surrounding space), else `Auto`.
+    /// (ignoring case and surrounding space), else the default (`Medium`).
     pub fn from_config(value: &str) -> Self {
         let value = value.trim();
         Self::ALL
@@ -606,10 +608,18 @@ pub struct AgentConfig {
     /// read it through [`AgentConfig::brain_folder`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub brain_folder: Option<String>,
-    /// How hard a reasoning model thinks; `auto` (the default) sends no
-    /// reasoning option.
+    /// How hard a reasoning model thinks; `medium` by default (also for a
+    /// cave that has no key), `auto` sends no reasoning option.
     #[serde(default)]
     pub reasoning: ReasoningEffort,
+    /// Whether `reasoning` was stored by a version whose default is
+    /// `medium`. Granit 0.12 and 0.13 wrote `reasoning: auto` into every
+    /// config they saved, chosen or not, so a config without this key has
+    /// its `auto` read as `medium` once (`granit_core`'s config load), and
+    /// this is set, so an `auto` picked later sticks. `true` for a new
+    /// config; a missing key reads as `false`.
+    #[serde(default)]
+    pub reasoning_migrated: bool,
 }
 
 fn default_review_edits() -> bool {
@@ -739,6 +749,7 @@ impl Default for AgentConfig {
             review_edits: default_review_edits(),
             brain_folder: None,
             reasoning: ReasoningEffort::default(),
+            reasoning_migrated: true,
         }
     }
 }
@@ -1174,6 +1185,7 @@ mod tests {
             review_edits: false,
             brain_folder: Some("Brain".into()),
             reasoning: ReasoningEffort::High,
+            reasoning_migrated: true,
         };
 
         let yaml = serde_yml::to_string(&config).unwrap();
@@ -1207,16 +1219,22 @@ mod tests {
     }
 
     #[test]
-    fn reasoning_defaults_to_auto_and_reads_unknown_values_as_auto() {
-        assert_eq!(AgentConfig::default().reasoning, ReasoningEffort::Auto);
-        // A config written before the field existed sends no reasoning option.
+    fn reasoning_defaults_to_medium_and_reads_unknown_values_as_medium() {
+        assert_eq!(AgentConfig::default().reasoning, ReasoningEffort::Medium);
+        // A config that never stored an effort thinks at medium.
         let parsed: AgentConfig = serde_yml::from_str("max_turns: 3\n").unwrap();
-        assert_eq!(parsed.reasoning, ReasoningEffort::Auto);
+        assert_eq!(parsed.reasoning, ReasoningEffort::Medium);
 
+        // A stored effort stays, `auto` included, and is always written.
         for effort in ReasoningEffort::ALL {
             let yaml = format!("reasoning: {}\n", effort.config_value());
             let parsed: AgentConfig = serde_yml::from_str(&yaml).unwrap();
             assert_eq!(parsed.reasoning, effort, "{yaml}");
+            let written = serde_yml::to_string(&parsed).unwrap();
+            assert!(
+                written.lines().any(|line| line == yaml.trim_end()),
+                "{written}"
+            );
         }
         for yaml in [
             "reasoning: extreme\n",
@@ -1225,7 +1243,7 @@ mod tests {
             "reasoning: ~\n",
         ] {
             let parsed: AgentConfig = serde_yml::from_str(yaml).unwrap();
-            assert_eq!(parsed.reasoning, ReasoningEffort::Auto, "{yaml}");
+            assert_eq!(parsed.reasoning, ReasoningEffort::Medium, "{yaml}");
         }
         let parsed: AgentConfig = serde_yml::from_str("reasoning: ' HIGH '\n").unwrap();
         assert_eq!(parsed.reasoning, ReasoningEffort::High);

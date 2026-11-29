@@ -65,11 +65,12 @@ use gpui_kit::component::{
     v_flex, ActiveTheme, Disableable, Icon, IconName, Sizable,
 };
 use gpui_kit::component::{shimmer::ShimmerText, spinner::Spinner};
+use granit_core::agent::reasoning::ModelReasoning;
 use granit_core::agent::{
     build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver,
     ConversationUsage, Message, ReplyActivity, TurnUsage, THOUGHT_TAIL_LINES,
 };
-use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ProviderConfig};
+use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ProviderConfig, ReasoningEffort};
 use log::warn;
 
 use crate::agent_ops;
@@ -193,6 +194,11 @@ pub struct ChatPanel {
     models_task: Option<Task<()>>,
     /// The provider `models` are (being) listed for.
     models_for: Option<ProviderConfig>,
+    /// What is known of the reasoning of the model in use: the efforts
+    /// the reasoning picker offers (see [`Self::refresh_reasoning`]).
+    reasoning: ModelReasoning,
+    /// Asks the Ollama daemon about the model in use, when needed.
+    reasoning_task: Option<Task<()>>,
     /// The running reply; dropping it cancels the stream (see
     /// [`Self::drop_stream`]).
     stream: Option<Task<()>>,
@@ -304,6 +310,8 @@ impl ChatPanel {
             models_error: None,
             models_task: None,
             models_for: None,
+            reasoning: ModelReasoning::Unknown,
+            reasoning_task: None,
             stream: None,
             approver: None,
             delete_card: delete_card::DeleteCard::new(cx),
@@ -714,7 +722,50 @@ impl ChatPanel {
         let provider = agent_ops::selected_provider(cx);
         if provider.is_none() || provider != self.models_for || self.models_error.is_some() {
             self.load_models(cx);
+        } else {
+            self.refresh_reasoning(cx);
         }
+    }
+
+    /// Read again what is known of the model in use's reasoning (the
+    /// reasoning picker's choices). An Ollama model rig's catalog does not
+    /// describe is asked about at its daemon, once per model, in the
+    /// background and only where models are listed (never in tests); the
+    /// picker follows the answer. A daemon that gives no answer is asked
+    /// again on the next refresh.
+    pub fn refresh_reasoning(&mut self, cx: &mut Context<Self>) {
+        let core = Host::core(cx);
+        // Reading the catalog builds the provider's client, which may
+        // expect to be built inside the runtime.
+        let _runtime = runtime::handle().enter();
+        self.reasoning = core.model_reasoning();
+        cx.notify();
+        if !Host::lists_models(cx) {
+            return;
+        }
+        let Some((provider, model)) = core.needs_reasoning_probe() else {
+            return;
+        };
+        self.reasoning_task = Some(cx.spawn(async move |this, cx| {
+            let asked = (provider.clone(), model.clone());
+            let facts = runtime::spawn_abortable(async move {
+                granit_core::agent::reasoning::probe_reasoning(&asked.0, &asked.1).await
+            })
+            .await;
+            // No answer (no daemon yet, a model not pulled): nothing is
+            // recorded, so the next refresh asks again.
+            let Ok(Some(facts)) = facts else {
+                return;
+            };
+            this.update(cx, |this, cx| {
+                let core = Host::core(cx);
+                let _runtime = runtime::handle().enter();
+                core.record_reasoning_probe(&provider, &model, facts);
+                this.reasoning = core.model_reasoning();
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     fn follow_tail(&self, cx: &mut Context<Self>) {
@@ -777,6 +828,7 @@ impl ChatPanel {
             if self.models_for.is_some() && agent_ops::selected_provider(cx) != self.models_for {
                 self.load_models(cx);
             }
+            self.refresh_reasoning(cx);
         }
         cx.notify();
     }
@@ -1193,12 +1245,24 @@ impl ChatPanel {
 
     fn select_model(&mut self, id: String, cx: &mut Context<Self>) {
         let result = agent_ops::select_model(id, cx);
-        self.agent_changed(result, cx);
+        if self.agent_changed(result, cx) {
+            self.refresh_reasoning(cx);
+        }
     }
 
     fn select_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
         let result = agent_ops::select_mode(mode, cx);
         self.agent_changed(result, cx);
+    }
+
+    /// Use the reasoning effort `effort` from the next message on. The
+    /// conversation stays (the core keeps the agent's history), and so does
+    /// a running reply, which goes on at the effort it started with.
+    fn select_reasoning(&mut self, effort: ReasoningEffort, cx: &mut Context<Self>) {
+        match agent_ops::select_reasoning(effort, cx) {
+            Ok(_) => cx.notify(),
+            Err(err) => self.show_error(&err, cx),
+        }
     }
 
     /// The model picker's popover opened: the model in use is marked.
@@ -1252,6 +1316,7 @@ impl ChatPanel {
     /// use stays listed even if it is one the core leaves out as not able to
     /// chat.
     fn load_models(&mut self, cx: &mut Context<Self>) {
+        self.refresh_reasoning(cx);
         self.model_picker.set_models(Vec::new(), cx);
         self.models_error = None;
         let provider = agent_ops::selected_provider(cx);
@@ -1601,6 +1666,76 @@ impl ChatPanel {
         })
     }
 
+    /// The reasoning-effort dropdown of the composer's footer, after the
+    /// model picker: a brain icon and the name of the effort the model is
+    /// used at (`ModelReasoning::effective` of the stored one), and a menu
+    /// row per effort the model takes (`ModelReasoning::choices`) with the
+    /// check on that one. `None` when the model takes nothing but Auto. It
+    /// stays usable while a reply streams; the pick applies from the next
+    /// message.
+    fn render_reasoning_picker(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let choices = self.reasoning.choices();
+        if choices.len() < 2 {
+            return None;
+        }
+        let chosen = self.reasoning.effective(agent_ops::reasoning(cx));
+        let label = choices
+            .iter()
+            .find(|choice| choice.effort == chosen)
+            .map_or(chosen.label(), |choice| choice.label);
+        let this = cx.entity().downgrade();
+        let button = Button::new("chat-reasoning")
+            .ghost()
+            .xsmall()
+            .dropdown_caret(true)
+            .tooltip("Reasoning effort")
+            .accessibility_label(format!("Reasoning effort: {label}"))
+            .child(
+                ui::icon_label(AppIcon::Brain, label, false, cx)
+                    .debug_selector(|| "chat-reasoning".into()),
+            )
+            .dropdown_menu(move |menu, _, _| {
+                choices.iter().copied().fold(
+                    menu.check_side(gpui_kit::component::Side::Right),
+                    |menu, choice| {
+                        let this = this.clone();
+                        let checked = choice.effort == chosen;
+                        menu.item(
+                            PopupMenuItem::element(move |_, cx| {
+                                let theme = cx.theme();
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .when(checked, |label| label.text_color(theme.primary))
+                                    .child(choice.label)
+                                    .debug_selector(move || {
+                                        format!("chat-reasoning-{}", choice.effort.config_value())
+                                    })
+                            })
+                            .checked(checked)
+                            .on_click(move |_, _, cx| {
+                                this.update(cx, |this, cx| {
+                                    this.select_reasoning(choice.effort, cx)
+                                })
+                                .ok();
+                            }),
+                        )
+                    },
+                )
+            });
+        Some(button)
+    }
+
+    /// The efforts the reasoning picker offers, for tests.
+    #[cfg(test)]
+    pub fn reasoning_choices(&self) -> Vec<ReasoningEffort> {
+        self.reasoning
+            .choices()
+            .into_iter()
+            .map(|choice| choice.effort)
+            .collect()
+    }
+
     fn render_task_list(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let tasks = self.visible_tasks(cx);
         if tasks.is_empty() {
@@ -1890,6 +2025,7 @@ impl ChatPanel {
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
         let provider_button = self.render_provider_picker(cx);
+        let reasoning_button = self.render_reasoning_picker(cx);
         let attachments = self.render_attachments(cx);
         let usage = self.render_usage(cx);
         let theme = cx.theme();
@@ -1928,6 +2064,11 @@ impl ChatPanel {
                                     .min_w_0()
                                     .debug_selector(|| "chat-model".into())
                                     .child(model_button),
+                            )
+                            // The effort keeps its width: the provider and
+                            // model names truncate before it.
+                            .children(
+                                reasoning_button.map(|button| div().flex_none().child(button)),
                             ),
                     )
                     // The context meter, right-aligned next to the send
