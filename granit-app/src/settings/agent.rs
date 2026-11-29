@@ -16,6 +16,7 @@ use gpui_kit::component::{
     setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
     ActiveTheme as _, Disableable as _, IconName, Side, Sizable as _,
 };
+use granit_core::cave::same_folder;
 use granit_types::{
     AppConfig, ProviderConfig, ProviderEntry, RagConfig, ReasoningEffort, ToolInfo,
     DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
@@ -33,12 +34,16 @@ const DEFAULT_EMBEDDING_MODEL: &str = "default";
 
 /// The Agent page: conversation limits, system prompt, RAG and tools.
 pub fn page(ctx: &SettingsCtx, prompt: &Entity<TextareaState>, cx: &App) -> SettingPage {
-    let config = Host::core(cx).lock_config().clone();
+    let core = Host::core(cx);
+    let config = core.lock_config().clone();
+    let folders = core
+        .with_cave(|cave| cave.list_folders())
+        .unwrap_or_default();
     let tools = granit_core::agent::tools::tool_info_list();
     SettingPage::new("Agent")
         .icon(AppIcon::Bot)
         .resettable(false)
-        .group(conversation_group(ctx))
+        .group(conversation_group(ctx, &config, folders))
         .group(prompt_group(ctx, prompt))
         .group(rag_group(ctx, &config))
         .group(tools_group(ctx, &config, &tools))
@@ -65,7 +70,7 @@ fn number(min: f64, max: f64, step: f64) -> NumberFieldOptions {
     NumberFieldOptions { min, max, step }
 }
 
-fn conversation_group(ctx: &SettingsCtx) -> SettingGroup {
+fn conversation_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String>) -> SettingGroup {
     SettingGroup::new()
         .title("Conversation")
         .item(
@@ -127,6 +132,115 @@ fn conversation_group(ctx: &SettingsCtx) -> SettingGroup {
                  writing them at once.",
             ),
         )
+        .item(
+            SettingItem::new(
+                "Brain folder",
+                brain_folder_field(ctx, brain_folder_choices(folders, config)),
+            )
+            .description(
+                "A folder of the agent's own notes: its changes there are written at once, \
+                 without review.",
+            ),
+        )
+}
+
+/// The brain folder picker's choices, as (value, label), and the value of
+/// the one that is checked.
+pub(super) struct BrainFolderChoices {
+    pub options: Vec<(SharedString, SharedString)>,
+    pub selected: SharedString,
+}
+
+/// "None" (the empty value, which unsets the brain folder: never the cave
+/// root), then the cave's folders. The configured folder is checked where a
+/// listed folder is the same ([`same_folder`]: a stored `./Brain/` checks
+/// `Brain`); one that does not exist stays selectable under "None", as typed
+/// minus its stray separators, as the daily-note folder's picker keeps its
+/// folder.
+pub(super) fn brain_folder_choices(folders: Vec<String>, config: &AppConfig) -> BrainFolderChoices {
+    let configured = config.agent.brain_folder();
+    let mut options: Vec<(SharedString, SharedString)> =
+        vec![(SharedString::default(), "None".into())];
+    let mut selected = SharedString::default();
+    for folder in folders {
+        if configured
+            .as_deref()
+            .is_some_and(|brain| same_folder(&folder, brain))
+        {
+            selected = folder.clone().into();
+        }
+        options.push((folder.clone().into(), folder.into()));
+    }
+    if let Some(brain) = configured.filter(|_| selected.is_empty()) {
+        selected = brain.clone().into();
+        options.insert(1, (brain.clone().into(), brain.into()));
+    }
+    BrainFolderChoices { options, selected }
+}
+
+/// The brain folder picker: the Kit's scrollable dropdown, as a custom field
+/// so that tests find the button (`brain-folder`) and the menu's rows
+/// (`brain-folder-none`, `brain-folder-<folder>`). A pick saves at once; the
+/// folder already configured (in any spelling) leaves the config as it is.
+fn brain_folder_field(
+    ctx: &SettingsCtx,
+    choices: BrainFolderChoices,
+) -> SettingField<SharedString> {
+    let set = Rc::new(ctx.setter(|config, folder: SharedString| {
+        if folder.is_empty() {
+            config.agent.brain_folder = None;
+        } else if !config
+            .agent
+            .brain_folder()
+            .is_some_and(|brain| same_folder(&folder, &brain))
+        {
+            config.agent.brain_folder = Some(folder.to_string());
+        }
+    }));
+    let BrainFolderChoices { options, selected } = choices;
+    SettingField::render(move |render, _, _| {
+        let label = options
+            .iter()
+            .find(|(value, _)| *value == selected)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| selected.clone());
+        let (options, selected, set) = (options.clone(), selected.clone(), set.clone());
+        Button::new("brain-folder")
+            .outline()
+            .with_size(render.size())
+            .when(render.layout() == Axis::Vertical, |button| button.w_full())
+            .disabled(render.is_disabled())
+            .accessibility_label(format!("Brain folder: {label}"))
+            .dropdown_caret(true)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(label)
+                    .debug_selector(|| "brain-folder".into()),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let menu = options.iter().fold(menu, |menu, (value, label)| {
+                    let selector = if value.is_empty() {
+                        "brain-folder-none".to_string()
+                    } else {
+                        format!("brain-folder-{value}")
+                    };
+                    let (value, label, set) = (value.clone(), label.clone(), set.clone());
+                    menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            let selector = selector.clone();
+                            div()
+                                .child(label.clone())
+                                .debug_selector(move || selector.clone())
+                        })
+                        .checked(value == selected)
+                        .on_click(move |_, _, cx| set(value.clone(), cx)),
+                    )
+                });
+                menu.scrollable(true)
+            })
+    })
 }
 
 fn prompt_group(ctx: &SettingsCtx, prompt: &Entity<TextareaState>) -> SettingGroup {
@@ -137,7 +251,8 @@ fn prompt_group(ctx: &SettingsCtx, prompt: &Entity<TextareaState>) -> SettingGro
         .title("System prompt")
         .description(
             "Stored in .granit/agent/system.md, saved when you pause typing. Supports the Tera \
-             variables mode, tools, icons, skills, rag, today, year, month, day and weekday.",
+             variables mode, tools, icons, skills, rag, review_edits, brain_folder, today, \
+             year, month, day and weekday.",
         )
         .item(SettingItem::render(move |_, _, cx| {
             Textarea::new(&editor)

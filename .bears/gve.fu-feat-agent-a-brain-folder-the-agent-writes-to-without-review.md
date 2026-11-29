@@ -1,14 +1,15 @@
 ---
 id: gve.fu
 title: "feat(agent): a brain folder the agent writes to without review"
-status: open
+status: done
 priority: P1
 created: "2026-11-29T13:24:22.483589264Z"
-updated: "2026-11-29T13:24:22.483589264Z"
+updated: "2026-11-29T15:03:26.961190991Z"
 tags:
   - agent
   - backend
   - frontend
+attempts: 1
 ---
 
 ## Summary

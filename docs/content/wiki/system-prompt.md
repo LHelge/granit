@@ -33,6 +33,7 @@ The template is rendered with the following context:
 | `skills` | The cave's [[skills-and-tasks|skills]], each with `name` and `description` |
 | `rag` | `true` when note context is injected automatically (Ask mode with embeddings enabled) |
 | `review_edits` | `true` when the agent's note edits are [[agent-tools-and-rag#reviewed-edits|staged for review]] (Agent mode with `agent.review_edits` on) |
+| `brain_folder` | The [[ai-agent#brain-folder|brain folder]] (`agent.brain_folder` cleaned up, so `./Brain/` is `Brain`) in Agent mode; unset in Ask mode or when none is set |
 | `today` | Today's date as `YYYY-MM-DD` |
 | `year`, `month`, `day` | Today's date components |
 | `weekday`, `weekday_short` | Weekday name, full and abbreviated |
@@ -63,6 +64,16 @@ Because `tools` reflects what is actually registered, a template can state thing
 
 > [!TIP]
 > A template error never breaks the agent: if the file fails to render, Granit falls back to using it as plain text and logs a warning.
+
+# The brain folder block {#brain-folder}
+
+The default prompt tells the agent about the [[ai-agent#brain-folder|brain folder]] when one is set. A cave's `system.md` is never rewritten, so a cave whose prompt was seeded before the setting existed lacks this block. Paste it into the prompt, for example after the `{% if review_edits %}` block, or use **Reset to the default prompt** if you never changed the prompt:
+
+```jinja2
+{% if brain_folder %}
+The folder "{{ brain_folder }}" is your own knowledge base: pages you synthesize from the user's notes, such as people, projects, topics and decisions. Your edits to notes in that folder, and in the folders below it, are written at once{% if review_edits %}, while your edits to notes anywhere else are still proposed for the user's review{% endif %}. Each page there links the notes it was built from with wiki-links. Note names are unique across the whole cave: when a name is already taken by a note outside the folder, that note is the user's page for the subject, so link to it and do not create a second page under another name.
+{% endif %}
+```
 
 # Related pages
 

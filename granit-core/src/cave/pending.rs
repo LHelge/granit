@@ -102,6 +102,44 @@ pub struct PendingSummary {
     pub changes: usize,
 }
 
+/// Which of the agent's note body edits are staged for review: all of them
+/// while `agent.review_edits` is on, except those of notes in the brain
+/// folder (`agent.brain_folder`), the agent's own. Asked per edit through
+/// [`Cave::stages_agent_edit`](super::Cave::stages_agent_edit).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReviewPolicy {
+    review_edits: bool,
+    brain_folder: Option<String>,
+}
+
+impl ReviewPolicy {
+    /// Review on or off, with `brain_folder` (cave-relative, already
+    /// normalized) exempt from it.
+    pub fn new(review_edits: bool, brain_folder: Option<&str>) -> Self {
+        Self {
+            review_edits,
+            brain_folder: brain_folder.map(str::to_string),
+        }
+    }
+
+    /// The policy of `config`: `review_edits` and the normalized
+    /// [`AgentConfig::brain_folder`](granit_types::AgentConfig::brain_folder).
+    pub fn from_config(config: &granit_types::AgentConfig) -> Self {
+        Self::new(config.review_edits, config.brain_folder().as_deref())
+    }
+
+    /// Whether edits are reviewed at all (`agent.review_edits`).
+    pub fn reviews(&self) -> bool {
+        self.review_edits
+    }
+
+    /// The brain folder whose notes' edits are written at once, while edits
+    /// are reviewed; `None` with the review off, since then every edit is.
+    pub fn brain_folder(&self) -> Option<&str> {
+        self.brain_folder.as_deref().filter(|_| self.review_edits)
+    }
+}
+
 /// Why a review operation failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PendingError {

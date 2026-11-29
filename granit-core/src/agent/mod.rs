@@ -1265,6 +1265,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            brain_folder: None,
             reasoning: ReasoningEffort::Auto,
         }
     }
@@ -1282,6 +1283,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            brain_folder: None,
             reasoning: ReasoningEffort::Auto,
         }
     }
@@ -1314,6 +1316,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            brain_folder: None,
             reasoning: ReasoningEffort::Auto,
         };
         let result = Agent::from_config(&config, empty_cave(), None);

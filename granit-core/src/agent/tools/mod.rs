@@ -333,23 +333,25 @@ pub fn build_toolset(
     }
 
     // The body-editing tools stage their change for the user's review
-    // (into the cave's `PendingEdits`) while `review_edits` is on.
+    // (into the cave's `PendingEdits`) while `review_edits` is on, except
+    // for the notes of the brain folder.
+    let review = crate::cave::ReviewPolicy::from_config(config);
     if !is_excluded("update_note") {
         server = server.tool(UpdateNoteTool {
             cave: cave.clone(),
-            review_edits: config.review_edits,
+            review: review.clone(),
         });
     }
     if !is_excluded("edit_note") {
         server = server.tool(EditNoteTool {
             cave: cave.clone(),
-            review_edits: config.review_edits,
+            review: review.clone(),
         });
     }
     if !is_excluded("append_note") {
         server = server.tool(AppendNoteTool {
             cave: cave.clone(),
-            review_edits: config.review_edits,
+            review,
         });
     }
 

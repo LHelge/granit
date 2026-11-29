@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{model_error, with_shared_cave, SharedCave};
-use crate::cave::{append_to_body, Cave, CaveError, HeaderEdit};
+use crate::cave::{append_to_body, Cave, CaveError, HeaderEdit, ReviewPolicy};
 
 /// The frontmatter fields a note tool sets. They are written at once, never
 /// staged for review, each through the core's header edit (or, for the
@@ -232,13 +232,28 @@ pub struct UpdateNoteOutput {
 
 pub struct UpdateNoteTool {
     pub cave: SharedCave,
-    /// Stage the new body for review (`agent.review_edits`) instead of
-    /// writing it.
-    pub review_edits: bool,
+    /// Which new bodies are staged for review (`agent.review_edits`,
+    /// `agent.brain_folder`) instead of written.
+    pub review: ReviewPolicy,
 }
 
 /// What the edit tools' descriptions add while edits are reviewed.
 const STAGED_NOTE: &str = " The body change is staged for the user's review (the output says \"staged\": true) and written to the note only once the user keeps it; read_note already shows it.";
+
+/// [`STAGED_NOTE`] and, with a brain folder, its exception, when `review`
+/// stages edits at all; else nothing.
+fn staged_note(review: &ReviewPolicy) -> String {
+    if !review.reviews() {
+        return String::new();
+    }
+    let mut note = STAGED_NOTE.to_string();
+    if let Some(folder) = review.brain_folder() {
+        note.push_str(&format!(
+            " Notes in your brain folder \"{folder}\" and the folders below it are the exception: their body changes are written at once (\"staged\": false), unless the note already has a staged change."
+        ));
+    }
+    note
+}
 
 impl Tool for UpdateNoteTool {
     const NAME: &'static str = "update_note";
@@ -252,8 +267,8 @@ impl Tool for UpdateNoteTool {
 
     fn description(&self) -> String {
         let mut description = "Update an existing note by slug: replace its whole body with content, and/or set its frontmatter tags, favorite flag, icon or presentation (pass only what changes; at least one; #tags in the body are changed through the body). Use it to rewrite a note or to change its tags or favorite without resending the body; to change part of the body use edit_note, to add to its end use append_note. Frontmatter is managed automatically — never put it in content.".to_string();
-        if self.review_edits {
-            description.push_str(STAGED_NOTE);
+        if self.review.reviews() {
+            description.push_str(&staged_note(&self.review));
             description.push_str(" Tags, favorite, icon and presentation are applied at once.");
         }
         description
@@ -318,7 +333,7 @@ impl Tool for UpdateNoteTool {
             fields.apply(cave, &slug)?;
             let staged = match &args.content {
                 None => false,
-                Some(content) if self.review_edits => {
+                Some(content) if cave.stages_agent_edit(&slug, &self.review)? => {
                     cave.stage_note_body(&slug, content)?;
                     cave.pending_edits().lock().contains(&slug)
                 }
@@ -360,9 +375,9 @@ pub struct AppendNoteOutput {
 
 pub struct AppendNoteTool {
     pub cave: SharedCave,
-    /// Stage the extended body for review (`agent.review_edits`) instead of
-    /// writing it.
-    pub review_edits: bool,
+    /// Which extended bodies are staged for review (`agent.review_edits`,
+    /// `agent.brain_folder`) instead of written.
+    pub review: ReviewPolicy,
 }
 
 impl Tool for AppendNoteTool {
@@ -377,8 +392,8 @@ impl Tool for AppendNoteTool {
 
     fn description(&self) -> String {
         let mut description = "Add text at the end of a note's body, after one blank line, without reading or resending the rest. Prefer it over edit_note and update_note for adding a line, a todo, a section or a log entry to the end of a note (e.g. a daily note: open_daily_note, then append_note). Pass a slug, or omit it for the note open in the editor.".to_string();
-        if self.review_edits {
-            description.push_str(STAGED_NOTE);
+        if self.review.reviews() {
+            description.push_str(&staged_note(&self.review));
             description.push_str(" The text goes after the note's staged body when it has one.");
         }
         description
@@ -413,7 +428,7 @@ impl Tool for AppendNoteTool {
                     "nothing to append: text is empty".to_string(),
                 ));
             }
-            if !self.review_edits {
+            if !cave.stages_agent_edit(&slug, &self.review)? {
                 let meta = cave.append_note(&slug, &args.text)?;
                 return Ok(AppendNoteOutput {
                     slug: meta.slug,
@@ -455,9 +470,9 @@ pub struct EditNoteOutput {
 
 pub struct EditNoteTool {
     pub cave: SharedCave,
-    /// Stage the edited body for review (`agent.review_edits`) instead of
-    /// writing it.
-    pub review_edits: bool,
+    /// Which edited bodies are staged for review (`agent.review_edits`,
+    /// `agent.brain_folder`) instead of written.
+    pub review: ReviewPolicy,
 }
 
 impl Tool for EditNoteTool {
@@ -472,8 +487,8 @@ impl Tool for EditNoteTool {
 
     fn description(&self) -> String {
         let mut description = "Replace text in a note (find and replace on the body only, excluding frontmatter). Pass a slug to target a specific note, or omit it to edit the note currently open in the editor. Fails if the text is not found. To add to the end of a note, use append_note instead.".to_string();
-        if self.review_edits {
-            description.push_str(STAGED_NOTE);
+        if self.review.reviews() {
+            description.push_str(&staged_note(&self.review));
             description.push_str(" The text is found in the note's staged body when it has one.");
         }
         description
@@ -507,7 +522,7 @@ impl Tool for EditNoteTool {
     ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
             let slug = slug_or_active(cave, args.slug.as_deref())?;
-            if !self.review_edits {
+            if !cave.stages_agent_edit(&slug, &self.review)? {
                 let meta = cave.edit_note(&slug, &args.old_text, &args.new_text)?;
                 return Ok(EditNoteOutput {
                     slug: meta.slug,
@@ -709,7 +724,7 @@ mod tests {
         // update_note switches, validates, and clears the field.
         let update = UpdateNoteTool {
             cave: cave.clone(),
-            review_edits: false,
+            review: ReviewPolicy::new(false, None),
         };
         update
             .call(
@@ -767,7 +782,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = EditNoteTool {
             cave: cave.clone(),
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
 
         let output = tool
@@ -834,7 +849,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = EditNoteTool {
             cave: cave.clone(),
-            review_edits: false,
+            review: ReviewPolicy::new(false, None),
         };
         let output = tool
             .call(
@@ -862,7 +877,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = UpdateNoteTool {
             cave: cave.clone(),
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
         let output = tool
             .call(
@@ -908,7 +923,7 @@ mod tests {
         );
         let update = UpdateNoteTool {
             cave: cave.clone(),
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
         update
             .call(
@@ -951,7 +966,7 @@ mod tests {
             let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
             let tool = UpdateNoteTool {
                 cave: cave.clone(),
-                review_edits,
+                review: ReviewPolicy::new(review_edits, None),
             };
 
             let output = tool
@@ -1016,7 +1031,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = UpdateNoteTool {
             cave,
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
         let err = tool
             .call(
@@ -1038,7 +1053,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = UpdateNoteTool {
             cave: cave.clone(),
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
         tool.call(
             &mut ToolContext::default(),
@@ -1138,7 +1153,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = AppendNoteTool {
             cave: cave.clone(),
-            review_edits: false,
+            review: ReviewPolicy::new(false, None),
         };
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
 
@@ -1184,7 +1199,7 @@ mod tests {
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
         let tool = AppendNoteTool {
             cave: cave.clone(),
-            review_edits: true,
+            review: ReviewPolicy::new(true, None),
         };
         let pending = pending_of(&cave);
 
@@ -1214,6 +1229,218 @@ mod tests {
             pending.lock().staged_body("crlf").as_deref(),
             Some("# Log\r\n\r\n- one\r\n")
         );
+    }
+
+    /// A cave of `files` (path, body) with the brain folder `Brain`.
+    fn brain_cave(files: &[&str]) -> (tempfile::TempDir, SharedCave, ReviewPolicy) {
+        let dir = tempfile::tempdir().unwrap();
+        for name in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "Body\n").unwrap();
+        }
+        let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
+        (dir, cave, ReviewPolicy::new(true, Some("Brain")))
+    }
+
+    #[tokio::test]
+    async fn the_body_tools_write_brain_notes_and_stage_the_others() {
+        let (dir, cave, review) = brain_cave(&[
+            "Brain/Volvo.md",
+            "brain/teams/Platform.md",
+            "Brainstorm/Ideas.md",
+            "Brain.md",
+            "Journal.md",
+        ]);
+        let edit = EditNoteTool {
+            cave: cave.clone(),
+            review: review.clone(),
+        };
+        let append = AppendNoteTool {
+            cave: cave.clone(),
+            review: review.clone(),
+        };
+        let update = UpdateNoteTool {
+            cave: cave.clone(),
+            review,
+        };
+        let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
+        let edit_args = |slug: &str| EditNoteArgs {
+            slug: Some(slug.to_string()),
+            old_text: "Body".to_string(),
+            new_text: "Edited".to_string(),
+        };
+
+        // In the brain (the folder's name matched case-insensitively, at
+        // any depth): written at once.
+        let ctx = &mut ToolContext::default();
+        let output = edit.call(ctx, edit_args("volvo")).await.unwrap();
+        assert!(!output.staged);
+        let json = serde_json::to_value(&output).unwrap();
+        assert_eq!(json["staged"], serde_json::Value::Bool(false));
+        assert_eq!(read("Brain/Volvo.md"), "Edited\n");
+        let output = append
+            .call(
+                ctx,
+                AppendNoteArgs {
+                    slug: Some("Platform".to_string()),
+                    text: "- more".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!output.staged);
+        assert_eq!(read("brain/teams/Platform.md"), "Body\n\n- more\n");
+        let output = update
+            .call(
+                ctx,
+                UpdateNoteArgs {
+                    slug: "Volvo".to_string(),
+                    content: Some("Rewritten\n".to_string()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        assert!(!output.staged);
+        assert_eq!(read("Brain/Volvo.md"), "Rewritten\n");
+
+        // Elsewhere in the same run, `Brainstorm/` and `Brain.md` included:
+        // staged as without a brain.
+        for slug in ["Journal", "Ideas", "Brain"] {
+            let output = edit.call(ctx, edit_args(slug)).await.unwrap();
+            assert!(output.staged, "{slug}");
+        }
+        let output = append
+            .call(
+                ctx,
+                AppendNoteArgs {
+                    slug: Some("Journal".to_string()),
+                    text: "- more".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(output.staged);
+        assert_eq!(read("Journal.md"), "Body\n");
+        assert_eq!(read("Brainstorm/Ideas.md"), "Body\n");
+        assert_eq!(read("Brain.md"), "Body\n");
+        let pending = pending_of(&cave);
+        assert_eq!(
+            pending.lock().staged_body("Journal").as_deref(),
+            Some("Edited\n\n- more\n")
+        );
+        assert!(!pending.lock().contains("Volvo"));
+        assert!(!pending.lock().contains("Platform"));
+    }
+
+    #[tokio::test]
+    async fn a_staged_note_stays_staged_in_the_brain() {
+        let (dir, cave, review) = brain_cave(&["Volvo.md"]);
+        // Staged while outside the brain…
+        let staging = EditNoteTool {
+            cave: cave.clone(),
+            review: review.clone(),
+        };
+        staging
+            .call(
+                &mut ToolContext::default(),
+                EditNoteArgs {
+                    slug: Some("Volvo".to_string()),
+                    old_text: "Body".to_string(),
+                    new_text: "One".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        // …then moved into it: the next edits still merge into the staged
+        // body instead of writing.
+        std::fs::create_dir_all(dir.path().join("Brain")).unwrap();
+        cave.lock()
+            .as_mut()
+            .unwrap()
+            .relocate_note("Volvo", None, Some(std::path::Path::new("Brain")))
+            .unwrap();
+        let output = staging
+            .call(
+                &mut ToolContext::default(),
+                EditNoteArgs {
+                    slug: Some("Volvo".to_string()),
+                    old_text: "One".to_string(),
+                    new_text: "Two".to_string(),
+                },
+            )
+            .await
+            .unwrap();
+        assert!(output.staged);
+        let output = UpdateNoteTool {
+            cave: cave.clone(),
+            review,
+        }
+        .call(
+            &mut ToolContext::default(),
+            UpdateNoteArgs {
+                slug: "Volvo".to_string(),
+                content: Some("Three\n".to_string()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        assert!(output.staged);
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Brain/Volvo.md")).unwrap(),
+            "Body\n"
+        );
+        let pending = pending_of(&cave);
+        assert_eq!(pending.lock().base("Volvo").as_deref(), Some("Body\n"));
+        assert_eq!(
+            pending.lock().staged_body("Volvo").as_deref(),
+            Some("Three\n")
+        );
+    }
+
+    #[tokio::test]
+    async fn the_descriptions_name_the_brain_folder() {
+        let (_dir, cave, review) = brain_cave(&[]);
+        let with_brain = [
+            EditNoteTool {
+                cave: cave.clone(),
+                review: review.clone(),
+            }
+            .description(),
+            AppendNoteTool {
+                cave: cave.clone(),
+                review: review.clone(),
+            }
+            .description(),
+            UpdateNoteTool {
+                cave: cave.clone(),
+                review,
+            }
+            .description(),
+        ];
+        for description in with_brain {
+            assert!(description.contains("staged for the user's review"));
+            assert!(
+                description.contains("brain folder \"Brain\""),
+                "{description}"
+            );
+        }
+        let without = EditNoteTool {
+            cave: cave.clone(),
+            review: ReviewPolicy::new(true, None),
+        }
+        .description();
+        assert!(!without.contains("brain"), "{without}");
+        // With the review off nothing is staged, so neither is said.
+        let off = EditNoteTool {
+            cave,
+            review: ReviewPolicy::new(false, Some("Brain")),
+        }
+        .description();
+        assert!(!off.contains("staged"), "{off}");
+        assert!(!off.contains("brain"), "{off}");
     }
 
     #[tokio::test]
