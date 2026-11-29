@@ -98,6 +98,8 @@ agent:
     enabled: true
     top_n: 5
     embedding_model: null
+    min_score: 0.3
+    max_context_chars: 6000
 ```
 
 > [!NOTE]
@@ -297,8 +299,13 @@ The `rag` block configures retrieval-augmented generation over your cave. Retrie
 injected in `ask` mode. See [[agent-tools-and-rag]] for how the vector index is built and updated.
 
 - `enabled` (boolean, default `true`) — whether RAG is active (**Note context** in the settings).
-- `top_n` (number, default `5`) — number of similar notes retrieved per query (**Notes per
+- `top_n` (number, default `5`) — the most passages added to one message in `ask` mode, and
+  the number of `semantic_search` results when the agent asks for no count (**Passages per
   message**).
+- `min_score` (number, default `0.3`, 0–1) — the lowest similarity a passage needs to be added
+  (**Minimum score**). A higher value adds less, and only closer matches.
+- `max_context_chars` (number, default `6000`, 500–50000) — the most characters of note text
+  added to one message (**Max context characters**).
 - `embedding_model` (string, optional) — `fastembed` model identifier (for example
   `AllMiniLML6V2`). When omitted (or `null`), the built-in default embedding model is used.
 

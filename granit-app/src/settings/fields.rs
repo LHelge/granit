@@ -207,8 +207,50 @@ pub fn number_field(
     get: impl Fn(&App) -> f64 + 'static,
     set: impl Fn(f64, &mut App) + 'static,
 ) -> SettingField<SharedString> {
-    let key: SharedString = key.into();
-    let label: SharedString = label.into();
+    bound_number_field(key.into(), label.into(), options, None, get, set)
+}
+
+/// A [`number_field`] for a fraction: it shows `decimals` decimals, and an
+/// edit is rounded to them before it is clamped and set.
+pub fn decimal_field(
+    key: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    options: NumberFieldOptions,
+    decimals: usize,
+    get: impl Fn(&App) -> f64 + 'static,
+    set: impl Fn(f64, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    bound_number_field(key.into(), label.into(), options, Some(decimals), get, set)
+}
+
+/// `value` as a number field shows it: with `decimals` decimals, else as
+/// Rust prints it (`5`, `0.5`).
+fn format_number(value: f64, decimals: Option<usize>) -> String {
+    match decimals {
+        Some(decimals) => format!("{value:.decimals$}"),
+        None => value.to_string(),
+    }
+}
+
+/// `value` rounded to `decimals` decimals (unchanged for `None`).
+fn round_number(value: f64, decimals: Option<usize>) -> f64 {
+    match decimals {
+        Some(decimals) => {
+            let factor = 10f64.powi(decimals as i32);
+            (value * factor).round() / factor
+        }
+        None => value,
+    }
+}
+
+fn bound_number_field(
+    key: SharedString,
+    label: SharedString,
+    options: NumberFieldOptions,
+    decimals: Option<usize>,
+    get: impl Fn(&App) -> f64 + 'static,
+    set: impl Fn(f64, &mut App) + 'static,
+) -> SettingField<SharedString> {
     let get = Rc::new(get);
     let set = Rc::new(set);
     SettingField::render(move |render, window, cx| {
@@ -223,7 +265,7 @@ pub fn number_field(
                 // and Up/Down step, and out-of-range text is clamped on blur.
                 let input = cx.new(|cx| {
                     InputState::new(window, cx)
-                        .default_value(value.to_string())
+                        .default_value(format_number(value, decimals))
                         .step(options.step)
                         .min(options.min)
                         .max(options.max)
@@ -240,7 +282,8 @@ pub fn number_field(
                             let Ok(parsed) = text.parse::<f64>() else {
                                 return;
                             };
-                            let clamped = parsed.clamp(options.min, options.max);
+                            let clamped =
+                                round_number(parsed, decimals).clamp(options.min, options.max);
                             if clamped != state.value {
                                 state.value = clamped;
                                 set(clamped, cx);
@@ -264,7 +307,11 @@ pub fn number_field(
             state.update(cx, |state, cx| {
                 state.value = value;
                 state.input.update(cx, |input, cx| {
-                    input.set_value(SharedString::from(value.to_string()), window, cx)
+                    input.set_value(
+                        SharedString::from(format_number(value, decimals)),
+                        window,
+                        cx,
+                    )
                 });
             });
         }

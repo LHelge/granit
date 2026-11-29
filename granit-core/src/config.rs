@@ -31,8 +31,9 @@ pub fn rag_index_action(old: &RagConfig, new: &RagConfig) -> RagIndexAction {
     } else if old.enabled && !new.enabled {
         RagIndexAction::Disable
     } else {
-        // A `top_n`-only change needs no rebuild: top_n is baked into the
-        // agent at build time and the caller resets the agent anyway.
+        // A change of only `top_n`, `min_score` or `max_context_chars`
+        // needs no rebuild: they are baked into the agent at build time,
+        // and the caller resets the agent anyway.
         RagIndexAction::None
     }
 }
@@ -123,7 +124,50 @@ mod tests {
             enabled,
             top_n,
             embedding_model: model.map(str::to_string),
+            ..RagConfig::default()
         }
+    }
+
+    #[test]
+    fn rag_index_action_context_limit_changes_are_none() {
+        let old = rag(true, 5, None);
+        for new in [
+            RagConfig {
+                min_score: 0.45,
+                ..old.clone()
+            },
+            RagConfig {
+                max_context_chars: 2_000,
+                ..old.clone()
+            },
+        ] {
+            assert_eq!(rag_index_action(&old, &new), RagIndexAction::None);
+        }
+    }
+
+    #[test]
+    fn a_context_limit_change_resets_the_agent_without_touching_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+        let generation = state.agent_generation();
+
+        let change = state
+            .update_config(|config| config.agent.rag.min_score = 0.4)
+            .unwrap()
+            .expect("a change");
+        assert!(change.agent);
+        assert_eq!(change.rag, RagIndexAction::None);
+        assert_eq!(state.agent_generation(), generation + 1);
+
+        let change = state
+            .update_config(|config| config.agent.rag.max_context_chars = 3_000)
+            .unwrap()
+            .expect("a change");
+        assert!(change.agent);
+        assert_eq!(change.rag, RagIndexAction::None);
+        let yaml = saved_yaml(&dir);
+        assert!(yaml.contains("min_score: 0.4"), "{yaml}");
+        assert!(yaml.contains("max_context_chars: 3000"), "{yaml}");
     }
 
     #[test]

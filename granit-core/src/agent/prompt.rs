@@ -263,7 +263,11 @@ mod tests {
         context.rag = true;
         let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(prompt.contains("modify notes.\n\n"), "got: {prompt}");
-        assert!(prompt.contains("\nExcerpts from"), "got: {prompt}");
+        assert!(
+            prompt.contains("\nPassages of the user's notes"),
+            "got: {prompt}"
+        );
+        assert!(prompt.contains("call read_note to read the whole note"));
     }
 
     #[test]

@@ -17,11 +17,11 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Side, Sizable as _,
 };
 use granit_types::{
-    AppConfig, ProviderConfig, ProviderEntry, ReasoningEffort, ToolInfo,
+    AppConfig, ProviderConfig, ProviderEntry, RagConfig, ReasoningEffort, ToolInfo,
     DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
 };
 
-use super::fields::{number_field, reasoning_field, text_field, TextFieldOptions};
+use super::fields::{decimal_field, number_field, reasoning_field, text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
 use crate::assets::{provider_icon, AppIcon};
 use crate::config_ops;
@@ -166,6 +166,8 @@ fn prompt_group(ctx: &SettingsCtx, prompt: &Entity<TextareaState>) -> SettingGro
 
 fn rag_group(ctx: &SettingsCtx, config: &AppConfig) -> SettingGroup {
     let disabled = !config.agent.rag.enabled;
+    let min_score = RagConfig::MIN_SCORE_RANGE;
+    let max_chars = RagConfig::MAX_CONTEXT_CHARS_RANGE;
     let models = EMBEDDING_MODELS
         .iter()
         .map(|(id, label)| (SharedString::from(*id), SharedString::from(*label)))
@@ -180,19 +182,51 @@ fn rag_group(ctx: &SettingsCtx, config: &AppConfig) -> SettingGroup {
                     ctx.setter(|config, value: bool| config.agent.rag.enabled = value),
                 ),
             )
-            .description("In Ask mode, add the most relevant notes to every message."),
+            .description("In Ask mode, add the passages of your notes that match each message."),
         )
         .item(
             SettingItem::new(
-                "Notes per message",
+                "Passages per message",
                 number_field(
                     "rag-top-n",
-                    "Notes per message",
+                    "Passages per message",
                     number(1., 20., 1.),
                     getter(|config| config.agent.rag.top_n as f64),
                     ctx.typed_setter(|config, value: f64| config.agent.rag.top_n = value as usize),
                 ),
             )
+            .description("The most passages added to one message.")
+            .disabled(disabled),
+        )
+        .item(
+            SettingItem::new(
+                "Minimum score",
+                decimal_field(
+                    "rag-min-score",
+                    "Minimum score",
+                    number(min_score.0, min_score.1, 0.05),
+                    2,
+                    getter(|config| config.agent.rag.min_score()),
+                    ctx.typed_setter(|config, value: f64| config.agent.rag.min_score = value),
+                ),
+            )
+            .description("Passages scoring below this are left out (0–1).")
+            .disabled(disabled),
+        )
+        .item(
+            SettingItem::new(
+                "Max context characters",
+                number_field(
+                    "rag-max-context-chars",
+                    "Max context characters",
+                    number(max_chars.0 as f64, max_chars.1 as f64, 500.),
+                    getter(|config| config.agent.rag.max_context_chars() as f64),
+                    ctx.typed_setter(|config, value: f64| {
+                        config.agent.rag.max_context_chars = value as usize
+                    }),
+                ),
+            )
+            .description("The most note text added to one message.")
             .disabled(disabled),
         )
         .item(
