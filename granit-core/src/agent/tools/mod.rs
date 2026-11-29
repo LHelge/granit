@@ -13,7 +13,8 @@ use crate::agent::vectordb::CaveVectorIndex;
 use crate::state::{with_shared_cave, SharedCave};
 use granit_types::{AgentConfig, AgentMode};
 pub use navigation::{
-    ListFoldersTool, ListNotesTool, ListTagsTool, ListTemplatesTool, SearchContentTool,
+    ListBrokenLinksTool, ListFoldersTool, ListNotesTool, ListTagsTool, ListTemplatesTool,
+    SearchContentTool,
 };
 pub use organization::{
     CreateFolderTool, DeleteFolderTool, DeleteNoteTool, MoveFolderTool, MoveNoteTool,
@@ -62,7 +63,7 @@ struct ToolMeta {
 const TOOL_CATALOGUE: &[ToolMeta] = &[
     ToolMeta {
         name: "read_note",
-        description: "Read a note's content and backlinks by slug (or the currently active note)",
+        description: "Read a note (or the active one), in parts if long: body, tags, dates, headings and backlinks",
     },
     ToolMeta {
         name: "list_notes",
@@ -123,6 +124,10 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     ToolMeta {
         name: "list_tags",
         description: "List all note tags with the number of notes carrying each tag",
+    },
+    ToolMeta {
+        name: "list_broken_links",
+        description: "List wiki-links that point to no note and no heading anchor, with the notes containing them",
     },
     ToolMeta {
         name: "list_todos",
@@ -251,6 +256,9 @@ pub fn build_toolset(
             s.tool(ListTemplatesTool { cave: c })
         }),
         ("list_tags", |s, c| s.tool(ListTagsTool { cave: c })),
+        ("list_broken_links", |s, c| {
+            s.tool(ListBrokenLinksTool { cave: c })
+        }),
         ("list_todos", |s, c| s.tool(ListTodosTool { cave: c })),
         ("toggle_todo", |s, c| s.tool(ToggleTodoTool { cave: c })),
         ("use_skill", |s, c| s.tool(UseSkillTool { cave: c })),

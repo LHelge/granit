@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::render::base_options;
 use super::Markdown;
@@ -43,6 +43,17 @@ pub struct WikiLinkSpan {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AnchorHeading {
     pub id: String,
+    /// The whole heading; a setext heading's starts at its text line.
+    pub range: Range<usize>,
+}
+
+/// A heading of a body, ATX or setext, with or without an anchor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Heading {
+    /// 1 to 6.
+    pub level: u8,
+    /// The heading's text without its markers or `{#id}` attribute.
+    pub text: String,
     /// The whole heading; a setext heading's starts at its text line.
     pub range: Range<usize>,
 }
@@ -127,6 +138,43 @@ impl Markdown<'_> {
             }
         }
         spans
+    }
+
+    /// The headings of `text` in document order, from the same parse as
+    /// [`Markdown::link_spans`]: a `#` line inside a code block or raw HTML
+    /// is no heading. Offsets are into `text`.
+    pub fn headings(text: &str) -> Vec<Heading> {
+        let mut headings = Vec::new();
+        let mut open: Option<Heading> = None;
+        for (event, range) in Parser::new_ext(text, link_options()).into_offset_iter() {
+            match event {
+                Event::Start(Tag::Heading { level, .. }) => {
+                    open = Some(Heading {
+                        level: level as u8,
+                        text: String::new(),
+                        range,
+                    });
+                }
+                Event::End(TagEnd::Heading(_)) => {
+                    if let Some(mut heading) = open.take() {
+                        heading.text = heading.text.trim().to_string();
+                        headings.push(heading);
+                    }
+                }
+                Event::Text(part) | Event::Code(part) => {
+                    if let Some(heading) = open.as_mut() {
+                        heading.text.push_str(&part);
+                    }
+                }
+                Event::SoftBreak | Event::HardBreak => {
+                    if let Some(heading) = open.as_mut() {
+                        heading.text.push(' ');
+                    }
+                }
+                _ => {}
+            }
+        }
+        headings
     }
 
     /// Which lines of `text` (0-based, split on `\n`) belong to a code block
@@ -281,6 +329,29 @@ mod tests {
             Markdown::link_spans("x\n\n# Ö {#ö}\n").anchor_offset("Ö"),
             Some(3)
         );
+    }
+
+    #[test]
+    fn headings_are_atx_and_setext_outside_code() {
+        let text = "Intro\n\n## Volvo {#volvo}\n\nSaab `V8` [[cars|bilar]]\n----\n\n\
+                    ```\n# Code\n```\n\n<div>\n# Html\n</div>\n\n> # Quoted\n\n    # indented\n";
+        let headings = Markdown::headings(text);
+        let found: Vec<(u8, &str, &str)> = headings
+            .iter()
+            .map(|h| {
+                let line = text[h.range.start..].lines().next().unwrap();
+                (h.level, h.text.as_str(), line)
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (2, "Volvo", "## Volvo {#volvo}"),
+                (2, "Saab V8 bilar", "Saab `V8` [[cars|bilar]]"),
+                (1, "Quoted", "# Quoted"),
+            ]
+        );
+        assert!(Markdown::headings("").is_empty());
     }
 
     #[test]

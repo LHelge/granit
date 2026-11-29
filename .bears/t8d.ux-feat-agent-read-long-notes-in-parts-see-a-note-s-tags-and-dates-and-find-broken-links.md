@@ -1,15 +1,16 @@
 ---
 id: t8d.ux
 title: "feat(agent): read long notes in parts, see a note's tags and dates, and find broken links"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:58:54.120356570Z"
-updated: "2026-11-29T00:58:54.120356570Z"
+updated: "2026-11-29T02:22:56.957117912Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.57
+attempts: 1
 ---
 
 ## Summary

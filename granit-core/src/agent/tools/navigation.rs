@@ -353,6 +353,94 @@ impl Tool for ListTagsTool {
     }
 }
 
+// ── list_broken_links ──────────────────────────────────────────────
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ListBrokenLinksArgs {
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListBrokenLinksOutput {
+    links: Vec<BrokenLinkEntry>,
+    /// How many broken targets there are, of which `links` are the first.
+    total: usize,
+    /// More broken targets exist than are listed.
+    truncated: bool,
+}
+
+#[derive(Debug, Serialize)]
+struct BrokenLinkEntry {
+    /// The `[[target]]` that resolves to no note or heading anchor.
+    target: String,
+    /// The notes containing it.
+    notes: Vec<String>,
+}
+
+pub struct ListBrokenLinksTool {
+    pub cave: SharedCave,
+}
+
+impl Tool for ListBrokenLinksTool {
+    const NAME: &'static str = "list_broken_links";
+    type Error = CaveError;
+    type Args = ListBrokenLinksArgs;
+    type Output = ListBrokenLinksOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
+    fn description(&self) -> String {
+        format!(
+            "List the wiki-link targets ([[target]]) that resolve to no note and no heading \
+             anchor, by target, each with the slugs of the notes containing it. Targets differing \
+             only in case count as one. At most limit targets are listed (default \
+             {LIST_NOTES_LIMIT}); total says how many there are and truncated whether some were \
+             left out. Fix one by creating the missing note or editing the links."
+        )
+    }
+
+    fn parameters(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LIMIT,
+                    "description": format!("The most targets to list (default {LIST_NOTES_LIMIT})")
+                }
+            },
+            "required": []
+        })
+    }
+
+    async fn call(
+        &self,
+        _context: &mut ToolContext,
+        args: Self::Args,
+    ) -> Result<Self::Output, Self::Error> {
+        let limit = bounded(args.limit, LIST_NOTES_LIMIT);
+        with_shared_cave(&self.cave, |cave| {
+            let broken = cave.broken_links();
+            Ok(ListBrokenLinksOutput {
+                total: broken.len(),
+                truncated: broken.len() > limit,
+                links: broken
+                    .iter()
+                    .take(limit)
+                    .map(|link| BrokenLinkEntry {
+                        target: link.target.clone(),
+                        notes: link.sources.clone(),
+                    })
+                    .collect(),
+            })
+        })
+    }
+}
+
 // ── list_templates ─────────────────────────────────────────────────
 
 #[derive(Deserialize)]
@@ -566,6 +654,40 @@ mod tests {
         let output = list(&cave, json!({ "limit": 5000 })).await;
         assert_eq!(output["notes"].as_array().unwrap().len(), 250);
         assert_eq!(output["truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn list_broken_links_names_the_notes_using_each_target() {
+        let (_dir, cave) = cave_with(&[
+            ("a.md", "[[Gone]] [[b]] `[[in code]]`\n"),
+            ("b.md", "[[gone|label]] [[Nowhere]] [[Nowhere]]\n"),
+            ("c.md", "```\n[[fenced]]\n```\n"),
+        ]);
+        let tool = ListBrokenLinksTool { cave };
+        let call = |args: serde_json::Value| {
+            let args = serde_json::from_value(args).unwrap();
+            let tool = &tool;
+            async move {
+                let output = tool.call(&mut ToolContext::default(), args).await;
+                serde_json::to_value(output.unwrap()).unwrap()
+            }
+        };
+
+        assert_eq!(
+            call(json!({})).await,
+            json!({
+                "links": [
+                    { "target": "Gone", "notes": ["a", "b"] },
+                    { "target": "Nowhere", "notes": ["b"] },
+                ],
+                "total": 2,
+                "truncated": false,
+            })
+        );
+        let output = call(json!({ "limit": 1 })).await;
+        assert_eq!(output["links"].as_array().unwrap().len(), 1);
+        assert_eq!(output["total"], 2);
+        assert_eq!(output["truncated"], true);
     }
 
     #[tokio::test]
