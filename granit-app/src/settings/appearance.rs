@@ -127,6 +127,29 @@ pub fn page(ctx: &SettingsCtx, fonts: &[SharedString]) -> SettingPage {
             |config| &config.reading_font,
             |config| &mut config.reading_font,
         ))
+        .group(
+            SettingGroup::new()
+                .title("Code font")
+                .description(
+                    "Inline code and code blocks, in notes and in the chat, and other \
+                     monospaced text.",
+                )
+                .item(SettingItem::new(
+                    "Family",
+                    font_field(
+                        "font-family-Code font",
+                        "Code font family",
+                        fonts.to_vec(),
+                        getter(|config| FontConfig {
+                            font_family: config.code_font_family.clone(),
+                            font_size: 14,
+                        }),
+                        ctx.setter(|config, value: SharedString| {
+                            config.code_font_family = value.to_string();
+                        }),
+                    ),
+                )),
+        )
         .group(font_group(
             ctx,
             fonts,

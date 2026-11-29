@@ -989,3 +989,37 @@ fn the_size_sliders_resize_as_dragged_and_save_on_release(cx: &mut TestAppContex
     assert_eq!(drawn(), (px(16.), px(16.), px(13.)));
     app.draw(cx);
 }
+
+#[gpui::test]
+fn the_code_font_is_the_themes_monospace_font(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let mono = |cx: &mut TestAppContext| cx.update(|cx| cx.theme().mono_font_family.clone());
+    let own = mono(cx);
+
+    // A chosen family replaces the theme's monospace font, which the
+    // editor's code, the chat and the review draw with.
+    update(cx, |config| config.code_font_family = "Courier Test".into());
+    assert_eq!(mono(cx).as_ref(), "Courier Test");
+    assert!(saved_config(&dir).contains("code_font_family: Courier Test"));
+    app.draw(cx);
+
+    // A theme change keeps it.
+    update(cx, |config| {
+        config.set_theme_choice(granit_types::ThemeChoice::Light)
+    });
+    assert_eq!(mono(cx).as_ref(), "Courier Test");
+
+    // `monospace` is the theme's own again.
+    update(cx, |config| config.code_font_family = "monospace".into());
+    assert_eq!(mono(cx), own);
+
+    // A cave without the setting opens with the theme's own.
+    update(cx, |config| config.code_font_family = "Courier Test".into());
+    let other = fixture_cave();
+    let path = other.path().to_path_buf();
+    app.update_workspace(cx, |workspace, cx| workspace.open_cave(path, cx));
+    assert_eq!(mono(cx), own);
+}
