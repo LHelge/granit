@@ -113,7 +113,7 @@ A brain folder is a folder of the cave that belongs to the agent: its own knowle
 - The folder is matched by name, ignoring case: `Brain` holds `Brain/Alex Morgan.md` and `brain/projects/Garden.md`, but not `Brainstorm/Ideas.md`.
 - A note that already has a change waiting for review keeps being reviewed, even if it is moved into the brain folder or the setting changes meanwhile. A note moved out of the folder is yours again: the agent's next change to it waits for review.
 - Deleting a note or folder in the brain still asks first (see [[#approving-deletes]]).
-- The brain folder is an ordinary folder: it shows in the explorer, and links, backlinks, tags and search work across it and your notes. A note can only be created in a folder that exists, so if the brain folder is deleted (or a subfolder of it is needed), the agent creates it first (with `create_folder`).
+- The brain folder is an ordinary folder: it shows in the explorer, with a brain icon instead of the folder icon (see [[explorer#notes]]), and links, backlinks, tags and search work across it and your notes. A note can only be created in a folder that exists, so if the brain folder is deleted (or a subfolder of it is needed), the agent creates it first (with `create_folder`).
 - The setting is a name, not a link to the folder: if you rename or move the folder, change the setting too.
 - Note names are unique across the whole cave, so a brain page cannot share a name with one of your notes. The agent is told that a name already taken outside the folder is your page for that subject, which it links to instead of making a second page.
 

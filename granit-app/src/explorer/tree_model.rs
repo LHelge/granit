@@ -8,7 +8,7 @@
 use std::collections::HashSet;
 
 use gpui_kit::component::tree::TreeItem;
-use granit_core::cave::DocumentMeta;
+use granit_core::cave::{same_folder, DocumentMeta};
 
 const FOLDER_ID_PREFIX: &str = "folder:";
 const NOTE_ID_PREFIX: &str = "note:";
@@ -201,9 +201,104 @@ pub fn ancestor_folders(relative_path: &str) -> Vec<String> {
     folders
 }
 
+/// The role a folder has in the cave's settings, which decides its icon.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FolderRole {
+    /// An ordinary folder.
+    #[default]
+    Plain,
+    /// The agent's brain folder (`AgentConfig::brain_folder`).
+    Brain,
+    /// The daily-note folder (`daily_note_folder`).
+    Daily,
+}
+
+impl FolderRole {
+    /// The role's name, as the row's debug selector spells it.
+    pub fn name(self) -> &'static str {
+        match self {
+            FolderRole::Plain => "plain",
+            FolderRole::Brain => "brain",
+            FolderRole::Daily => "daily",
+        }
+    }
+}
+
+/// The two configured folders with a role, read once per explorer refresh.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpecialFolders {
+    brain: Option<String>,
+    daily: String,
+}
+
+impl SpecialFolders {
+    /// The roles of the brain folder (`AgentConfig::brain_folder()`, the
+    /// normalized setting) and the daily-note folder (`daily_note_folder`
+    /// as stored).
+    pub fn new(brain: Option<&str>, daily: &str) -> Self {
+        Self {
+            brain: brain.map(str::to_string),
+            daily: daily.to_string(),
+        }
+    }
+
+    /// The role of the folder at the cave-relative `path`: the whole path
+    /// must be the configured one ([`granit_core::cave::same_folder`], the
+    /// rule the brain's review check uses), so neither a subfolder nor a
+    /// nested folder of the same name matches, and blank or the cave root
+    /// names none. The brain wins when both settings name the same folder.
+    pub fn role(&self, path: &str) -> FolderRole {
+        if self
+            .brain
+            .as_deref()
+            .is_some_and(|brain| same_folder(path, brain))
+        {
+            FolderRole::Brain
+        } else if same_folder(path, &self.daily) {
+            FolderRole::Daily
+        } else {
+            FolderRole::Plain
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn special_folders_match_the_whole_normalized_path() {
+        let folders = SpecialFolders::new(Some("./Brain/"), "/Journal\\2026/");
+        assert_eq!(folders.role("Brain"), FolderRole::Brain);
+        assert_eq!(folders.role("brain"), FolderRole::Brain, "any case");
+        assert_eq!(folders.role("journal/2026"), FolderRole::Daily);
+        assert_eq!(folders.role("Brain/sub"), FolderRole::Plain, "a subfolder");
+        assert_eq!(folders.role("work/Brain"), FolderRole::Plain, "nested");
+        assert_eq!(folders.role("Brainstorm"), FolderRole::Plain);
+        assert_eq!(folders.role("Journal"), FolderRole::Plain, "a parent");
+        assert_eq!(
+            folders.role(" Brain"),
+            FolderRole::Plain,
+            "a folder name is not trimmed, as in the review check"
+        );
+
+        let nested = SpecialFolders::new(Some("work/brain"), "Daily");
+        assert_eq!(nested.role("work/brain"), FolderRole::Brain);
+        assert_eq!(nested.role("brain"), FolderRole::Plain);
+    }
+
+    #[test]
+    fn the_brain_wins_and_the_root_is_never_special() {
+        let same = SpecialFolders::new(Some("notes"), "Notes/");
+        assert_eq!(same.role("notes"), FolderRole::Brain);
+
+        let none = SpecialFolders::new(None, "");
+        assert_eq!(none.role("Daily"), FolderRole::Plain);
+        assert_eq!(none.role(""), FolderRole::Plain);
+        let root = SpecialFolders::new(Some("/"), ".");
+        assert_eq!(root.role(""), FolderRole::Plain);
+        assert_eq!(root.role("Daily"), FolderRole::Plain);
+    }
 
     fn note(slug: &str, relative_path: &str) -> DocumentMeta {
         DocumentMeta {

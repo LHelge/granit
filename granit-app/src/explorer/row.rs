@@ -12,8 +12,11 @@ use gpui_kit::component::{
 
 use granit_core::cave::DocumentMeta;
 
-use super::{tree_model::ItemKind, ClickKind, Entry, Explorer};
-use crate::assets::note_icon_path;
+use super::{
+    tree_model::{FolderRole, ItemKind},
+    ClickKind, Entry, Explorer,
+};
+use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops::parent_of;
 use crate::ui;
 
@@ -84,15 +87,16 @@ fn render_row(
         }
         _ => false,
     };
-    let (meta, rename_input, multi_selected, dragged) = match (explorer.upgrade(), &target) {
+    let (meta, role, rename_input, multi_selected, dragged) = match (explorer.upgrade(), &target) {
         (Some(explorer), Some(target)) => {
             let explorer = explorer.read(cx);
-            let (meta, multi_selected) = match target {
+            let (meta, role, multi_selected) = match target {
                 Entry::Note(slug) => (
                     explorer.notes.get(slug).cloned(),
+                    FolderRole::Plain,
                     explorer.in_multi_selection(slug),
                 ),
-                Entry::Folder(_) => (None, false),
+                Entry::Folder(path) => (None, explorer.folder_role(path), false),
             };
             let input = explorer
                 .rename
@@ -101,12 +105,13 @@ fn render_row(
                 .map(|rename| rename.input.clone());
             (
                 meta,
+                role,
                 input,
                 multi_selected,
                 explorer.dragged_entries(target),
             )
         }
-        _ => (None, None, false, Vec::new()),
+        _ => (None, FolderRole::Plain, None, false, Vec::new()),
     };
     let theme = cx.theme();
     let is_folder = matches!(super::item_kind(&item.id), Some(ItemKind::Folder(_)));
@@ -127,14 +132,28 @@ fn render_row(
 
     let decoration = note_decoration(meta.as_ref());
     let icon = if is_folder {
-        let name = if entry.is_expanded() {
-            IconName::FolderOpen
-        } else {
-            IconName::Folder
+        // The brain and daily-note folders keep their icon open or closed
+        // (the chevron shows that); other folders open theirs.
+        let icon = match role {
+            FolderRole::Brain => Icon::new(AppIcon::Brain),
+            FolderRole::Daily => Icon::new(AppIcon::Calendar),
+            FolderRole::Plain if entry.is_expanded() => Icon::new(IconName::FolderOpen),
+            FolderRole::Plain => Icon::new(IconName::Folder),
         };
-        Icon::new(name)
-            .with_size(ui::row_icon_size())
-            .text_color(theme.muted_foreground)
+        let path = match &target {
+            Some(Entry::Folder(path)) => path.as_str(),
+            _ => "",
+        };
+        let selector = format!("explorer-folder-icon-{}-{path}", role.name());
+        // A wrapper of the icon's size, which carries the debug selector.
+        div()
+            .flex_none()
+            .debug_selector(move || selector)
+            .child(
+                icon.with_size(ui::row_icon_size())
+                    .text_color(theme.muted_foreground),
+            )
+            .into_any_element()
     } else {
         Icon::default()
             .path(decoration.icon)
@@ -145,6 +164,7 @@ fn render_row(
             } else {
                 theme.muted_foreground
             })
+            .into_any_element()
     };
     // Small, at the row's right end; the name truncates before it.
     let star = (!is_folder && decoration.favorite).then(|| {
