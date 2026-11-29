@@ -1,4 +1,5 @@
 mod agent_docs;
+pub mod conversation;
 mod error;
 mod folders;
 mod header;
@@ -12,6 +13,7 @@ mod tags;
 mod templates;
 mod todos;
 
+pub use conversation::{HeldWith, SavedConversation};
 pub use error::CaveError;
 pub use folders::FolderContents;
 use granit_types::AppConfig;

@@ -7,7 +7,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
 use super::render::base_options;
 use super::Markdown;
@@ -200,11 +200,60 @@ impl Markdown<'_> {
         }
         lines
     }
+
+    /// The start of every fenced code block of `text` whose info string's
+    /// first word is `lang`, in document order. A block inside a blockquote
+    /// or list starts at its fence.
+    pub fn fenced_block_starts(text: &str, lang: &str) -> Vec<usize> {
+        Parser::new_ext(text, link_options())
+            .into_offset_iter()
+            .filter_map(|(event, range)| match event {
+                Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
+                    if info.split_whitespace().next() == Some(lang) =>
+                {
+                    Some(range.start)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The destinations of the links of `text` that start with `scheme`,
+    /// without it, in document order: a link in code is no link.
+    pub fn link_destinations(text: &str, scheme: &str) -> Vec<String> {
+        Parser::new_ext(text, link_options())
+            .filter_map(|event| match event {
+                Event::Start(Tag::Link { dest_url, .. }) => {
+                    dest_url.strip_prefix(scheme).map(str::to_string)
+                }
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenced_blocks_are_found_by_their_language() {
+        let text = "> [!user]\n> Hi\n\n```granit-thought 4\nHm.\n```\n\nSo\n\n````granit-thought 2\n```\n````\n\n```rust\nx\n```\n";
+        let starts = Markdown::fenced_block_starts(text, "granit-thought");
+        let found: Vec<&str> = starts.iter().map(|&at| &text[at..at + 5]).collect();
+        assert_eq!(found, ["```gr", "````g"]);
+        assert_eq!(starts[0], text.find("```granit-thought 4").unwrap());
+        assert!(Markdown::fenced_block_starts(text, "granit").is_empty());
+    }
+
+    #[test]
+    fn link_destinations_of_a_scheme_leave_out_code_and_others() {
+        let text = "[a](<wiki:a>) and [the car](<wiki:Volvo>) `[x](<wiki:x>)` [w](https://x.y)\n\n> [!user]\n> [b](<wiki:b c>)\n";
+        assert_eq!(
+            Markdown::link_destinations(text, "wiki:"),
+            ["a", "Volvo", "b c"]
+        );
+    }
 
     #[test]
     fn preformatted_lines_are_code_blocks_and_tables() {

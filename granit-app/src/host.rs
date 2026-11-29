@@ -28,8 +28,8 @@ pub const APP_ID: &str = "se.lhelge.granit";
 pub const PRODUCT_NAME: &str = "Granit";
 
 /// How the host is set up; [`HostOptions::from_environment`] for the app,
-/// [`HostOptions::default`] (no persistence, no RAG index, no model
-/// listing, no updates) for tests.
+/// [`HostOptions::default`] (no persistence, no saved conversation, no RAG
+/// index, no model listing, no updates) for tests.
 #[derive(Clone, Debug, Default)]
 pub struct HostOptions {
     /// Where the last-open cave is remembered. `None` neither reads nor
@@ -52,6 +52,10 @@ pub struct HostOptions {
     /// true, a debug build or one outside an updatable install never
     /// checks; `false` never reaches the release endpoint.
     pub check_for_updates: bool,
+    /// Whether the chat saves its conversation in the cave's
+    /// `.granit/conversation.json` and restores it when the cave opens
+    /// ([`crate::chat_ops`]). `false` neither reads nor writes it.
+    pub save_conversation: bool,
 }
 
 impl HostOptions {
@@ -64,6 +68,7 @@ impl HostOptions {
             list_models: true,
             pending_update: PendingUpdateStore::in_config_dir(),
             check_for_updates: true,
+            save_conversation: true,
         }
     }
 }
@@ -150,6 +155,12 @@ impl Host {
     /// ([`HostOptions::list_models`]).
     pub fn lists_models(cx: &App) -> bool {
         Self::get(cx).options.list_models
+    }
+
+    /// Whether the chat's conversation is saved in the cave
+    /// ([`HostOptions::save_conversation`]).
+    pub fn saves_conversation(cx: &App) -> bool {
+        Self::get(cx).options.save_conversation
     }
 
     /// The path of the open cave.

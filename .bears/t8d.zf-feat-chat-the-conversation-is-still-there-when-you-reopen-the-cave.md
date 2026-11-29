@@ -1,16 +1,17 @@
 ---
 id: t8d.zf
 title: "feat(chat): the conversation is still there when you reopen the cave"
-status: open
+status: done
 priority: P3
 created: "2026-11-29T01:00:50.825888624Z"
-updated: "2026-11-29T01:00:50.825888624Z"
+updated: "2026-11-29T07:52:48.378674024Z"
 tags:
   - agent
   - frontend
   - backend
 depends_on:
   - t8d.wd
+attempts: 1
 ---
 
 ## Summary

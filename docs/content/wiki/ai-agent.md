@@ -18,7 +18,15 @@ Changing the provider, the model, or the mode stops a reply that is still runnin
 
 Within a conversation the agent remembers not only what was said but also what it did: the notes it read, the searches it ran and the results it got, and the changes it made. A follow-up question can build on that without the agent reading the same notes again. A reply you stop is remembered as the text that had arrived, without its tool calls; a reply that fails is not remembered.
 
-How much is kept is set by **Max history** on the **Agent** page of the settings (`agent.max_history`, see [[configuration]]), counted in messages, where every tool call and tool result counts as one. When the limit is reached, the oldest exchanges are forgotten whole. The memory lasts until **New conversation**, a change of provider, model or mode, another cave, or quitting Granit.
+How much is kept is set by **Max history** on the **Agent** page of the settings (`agent.max_history`, see [[configuration]]), counted in messages, where every tool call and tool result counts as one. When the limit is reached, the oldest exchanges are forgotten whole. The memory lasts until **New conversation** or a change of provider, model or mode; see [[#saved-conversation]] for what happens when you open another cave or quit Granit.
+
+## The conversation is saved with the cave {#saved-conversation}
+
+Each cave keeps its current conversation. When you open the cave again, after opening another one or restarting Granit, the chat is back as you left it: the messages, tool calls, errors and thoughts (folded), scrolled to the bottom, with links pointing at the notes as they are now; the agent remembers what was said and done, and the context meter goes on from where it was. There is one conversation per cave and no list of earlier ones.
+
+It is saved after every reply that finishes, is stopped or fails, in `.granit/conversation.json` inside the cave. Opening another cave, closing the window or quitting while a reply is running stops it and keeps what had arrived. **New conversation** deletes the file, and so does anything else that clears the chat: a change of provider, model or mode, or of another agent setting. A conversation comes back only when the cave's selected provider type, model and mode are the ones it was held with; if they changed (for example by editing `config.yml` by hand), it is dropped and the file deleted. A file Granit cannot read back (damaged, or from another version) is ignored and removed; the cave opens as usual.
+
+What does not come back: a reply that was still running, changes waiting for [[#reviewing-edits|review]], attached notes, and a delete question that was waiting for an answer. The file is limited to 2 MB: a very long conversation is saved whole as you see it, but the agent's memory of it is shortened, the oldest exchanges first. The file is part of the cave, so it is included in [[backups]] and in anything else that copies the cave (a sync service, git) — the conversation can quote whole notes, including ones you later deleted. There is no setting to turn saving off.
 
 ## Context meter {#context-meter}
 
