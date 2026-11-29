@@ -418,6 +418,20 @@ pub struct AppConfig {
     /// The accent colour of every flavour (default Mauve).
     #[serde(default)]
     pub accent: Accent,
+    /// The size in px of the icons of the icon buttons (the sidebar's and
+    /// the note's headers, the panels' own buttons), within [`ICON_SIZE`];
+    /// read it through [`AppConfig::icon_size`].
+    #[serde(default = "default_icon_size")]
+    pub icon_size: u8,
+    /// The size in px of the icons of the rail at the window's edge, within
+    /// [`RAIL_ICON_SIZE`]; read it through [`AppConfig::rail_icon_size`].
+    #[serde(default = "default_rail_icon_size")]
+    pub rail_icon_size: u8,
+    /// The text size in px of the sidebar's rows (the note tree, templates,
+    /// favorites, …), within [`SIDEBAR_ITEM_SIZE`]; a row's icon and height
+    /// follow it. Read it through [`AppConfig::sidebar_item_size`].
+    #[serde(default = "default_sidebar_item_size")]
+    pub sidebar_item_size: u8,
     /// Folder name/path (relative to cave root) where daily notes are stored.
     #[serde(default = "default_daily_note_folder")]
     pub daily_note_folder: String,
@@ -432,6 +446,70 @@ pub struct AppConfig {
     pub active_cave: Option<String>,
 }
 
+/// The sizes a size setting can take, in px.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SizeRange {
+    pub min: u8,
+    pub default: u8,
+    pub max: u8,
+}
+
+impl SizeRange {
+    /// `size` within the range (a hand-edited value outside it reads as
+    /// the nearest end).
+    pub fn clamp(self, size: u8) -> u8 {
+        size.clamp(self.min, self.max)
+    }
+}
+
+/// The range of [`AppConfig::icon_size`].
+pub const ICON_SIZE: SizeRange = SizeRange {
+    min: 14,
+    default: 16,
+    max: 24,
+};
+/// The range of [`AppConfig::rail_icon_size`].
+pub const RAIL_ICON_SIZE: SizeRange = SizeRange {
+    min: 14,
+    default: 16,
+    max: 28,
+};
+/// The range of [`AppConfig::sidebar_item_size`].
+pub const SIDEBAR_ITEM_SIZE: SizeRange = SizeRange {
+    min: 11,
+    default: 13,
+    max: 18,
+};
+
+fn default_icon_size() -> u8 {
+    ICON_SIZE.default
+}
+
+fn default_rail_icon_size() -> u8 {
+    RAIL_ICON_SIZE.default
+}
+
+fn default_sidebar_item_size() -> u8 {
+    SIDEBAR_ITEM_SIZE.default
+}
+
+impl AppConfig {
+    /// The icon size of the icon buttons in px, within its range.
+    pub fn icon_size(&self) -> u8 {
+        ICON_SIZE.clamp(self.icon_size)
+    }
+
+    /// The icon size of the rail in px, within its range.
+    pub fn rail_icon_size(&self) -> u8 {
+        RAIL_ICON_SIZE.clamp(self.rail_icon_size)
+    }
+
+    /// The text size of the sidebar's rows in px, within its range.
+    pub fn sidebar_item_size(&self) -> u8 {
+        SIDEBAR_ITEM_SIZE.clamp(self.sidebar_item_size)
+    }
+}
+
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
@@ -444,6 +522,9 @@ impl Default for AppConfig {
             theme: default_theme(),
             dark_flavour: DarkFlavour::default(),
             accent: Accent::default(),
+            icon_size: ICON_SIZE.default,
+            rail_icon_size: RAIL_ICON_SIZE.default,
+            sidebar_item_size: SIDEBAR_ITEM_SIZE.default,
             daily_note_folder: "Daily".to_string(),
             daily_note_template_slug: None,
             backup: crate::BackupConfig::default(),
@@ -471,6 +552,47 @@ impl AppConfig {
 mod tests {
     use super::*;
     use crate::ProviderConfig;
+
+    #[test]
+    fn the_size_settings_default_and_stay_in_range() {
+        let config = AppConfig::default();
+        assert_eq!(config.icon_size(), 16);
+        assert_eq!(config.rail_icon_size(), 16);
+        assert_eq!(config.sidebar_item_size(), 13);
+        // A cave written before the settings existed.
+        let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
+        assert_eq!(
+            (
+                config.icon_size(),
+                config.rail_icon_size(),
+                config.sidebar_item_size()
+            ),
+            (16, 16, 13)
+        );
+        let config: AppConfig =
+            serde_yml::from_str("icon_size: 20\nrail_icon_size: 24\nsidebar_item_size: 15\n")
+                .unwrap();
+        assert_eq!(
+            (
+                config.icon_size(),
+                config.rail_icon_size(),
+                config.sidebar_item_size()
+            ),
+            (20, 24, 15)
+        );
+        // A hand-edited size outside its range reads as the nearest end.
+        let config: AppConfig =
+            serde_yml::from_str("icon_size: 200\nrail_icon_size: 2\nsidebar_item_size: 99\n")
+                .unwrap();
+        assert_eq!(
+            (
+                config.icon_size(),
+                config.rail_icon_size(),
+                config.sidebar_item_size()
+            ),
+            (ICON_SIZE.max, RAIL_ICON_SIZE.min, SIDEBAR_ITEM_SIZE.max)
+        );
+    }
 
     #[test]
     fn test_default_has_ollama_provider() {

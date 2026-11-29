@@ -236,7 +236,7 @@ impl TemplatesPanel {
             .map(|rename| rename.input.clone());
         let icon = Icon::default()
             .path(note_icon_path(meta.icon.as_deref()))
-            .with_size(ui::ICON)
+            .with_size(ui::row_icon_size())
             .text_color(if active {
                 theme.primary
             } else {
@@ -277,7 +277,7 @@ impl TemplatesPanel {
                             AppIcon::Pencil,
                             "Rename template",
                         )
-                        .size(ui::ROW_ACTION)
+                        .size(ui::row_action_size())
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -287,7 +287,7 @@ impl TemplatesPanel {
                     )
                     .child(
                         ui::icon_button(("delete-template", ix), AppIcon::Trash, "Delete template")
-                            .size(ui::ROW_ACTION)
+                            .size(ui::row_action_size())
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 cx.stop_propagation();
                                 this.delete(&delete_slug, cx)

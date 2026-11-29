@@ -172,7 +172,7 @@ impl ChatPanel {
                         .p_1()
                         .gap(px(1.))
                         // About five rows, then the list scrolls.
-                        .max_h(ui::ROW_HEIGHT * VISIBLE_ROWS + px(12.))
+                        .max_h(ui::row_height() * VISIBLE_ROWS + px(12.))
                         .overflow_y_scroll()
                         .children(rows),
                 )

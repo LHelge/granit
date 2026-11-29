@@ -131,7 +131,7 @@ impl FavoritesPanel {
             .child(
                 Icon::default()
                     .path(note_icon_path(meta.icon.as_deref()))
-                    .with_size(ui::ICON)
+                    .with_size(ui::row_icon_size())
                     .text_color(if active {
                         theme.primary
                     } else {
@@ -153,7 +153,7 @@ impl FavoritesPanel {
             })
             .child(
                 Icon::new(IconName::Star)
-                    .with_size(gpui::px(12.))
+                    .with_size(ui::row_mark_size())
                     .text_color(theme.warning),
             )
             .on_click(cx.listener(move |this, _, _, cx| this.open(open_slug.clone(), cx)))

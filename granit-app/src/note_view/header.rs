@@ -889,7 +889,7 @@ impl NoteView {
                     .child(
                         Icon::default()
                             .path(note_icon_path(Some(id)))
-                            .with_size(ui::ICON),
+                            .with_size(ui::icon_size()),
                     )
             });
             let remove = current.is_some().then(|| {
@@ -1117,7 +1117,7 @@ impl NoteView {
                     .child(
                         Icon::default()
                             .path(note_icon_path(meta.icon.as_deref()))
-                            .with_size(ui::ICON)
+                            .with_size(ui::icon_size())
                             .text_color(theme.muted_foreground),
                     )
                     .child(

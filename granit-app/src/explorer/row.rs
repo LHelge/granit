@@ -18,8 +18,6 @@ use crate::cave_ops::parent_of;
 use crate::ui;
 
 const INDENT: f32 = 16.;
-/// The width the chevron takes, kept free on note rows.
-const CHEVRON_WIDTH: f32 = 12.;
 
 /// The payload of a row being dragged: its entry, or every note of the
 /// multi-selection it belongs to.
@@ -120,11 +118,11 @@ fn render_row(
             IconName::ChevronRight
         };
         Icon::new(name)
-            .xsmall()
+            .with_size(ui::row_mark_size())
             .text_color(theme.muted_foreground)
             .into_any_element()
     } else {
-        div().w(px(CHEVRON_WIDTH)).flex_none().into_any_element()
+        div().w(ui::row_mark_size()).flex_none().into_any_element()
     };
 
     let decoration = note_decoration(meta.as_ref());
@@ -135,12 +133,12 @@ fn render_row(
             IconName::Folder
         };
         Icon::new(name)
-            .with_size(ui::ICON)
+            .with_size(ui::row_icon_size())
             .text_color(theme.muted_foreground)
     } else {
         Icon::default()
             .path(decoration.icon)
-            .with_size(ui::ICON)
+            .with_size(ui::row_icon_size())
             // The open note's icon takes the accent with its name.
             .text_color(if selected {
                 theme.primary
@@ -151,7 +149,7 @@ fn render_row(
     // Small, at the row's right end; the name truncates before it.
     let star = (!is_folder && decoration.favorite).then(|| {
         Icon::new(IconName::Star)
-            .with_size(px(12.))
+            .with_size(ui::row_mark_size())
             .text_color(theme.warning)
     });
 

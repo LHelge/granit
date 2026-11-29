@@ -27,7 +27,7 @@ use granit_core::cave::CaveError;
 use granit_types::AgentDocInfo;
 use log::warn;
 
-use super::{error_line, PanelEvent, ROW_HEIGHT};
+use super::{error_line, PanelEvent};
 use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
@@ -355,7 +355,7 @@ impl AgentFilesPanel {
             .filter(|rename| rename.kind == kind && rename.name == name)
             .map(|rename| rename.input.clone());
         let icon = Icon::new(section.icon)
-            .with_size(ui::ICON)
+            .with_size(ui::row_icon_size())
             .text_color(if active {
                 theme.primary
             } else {
@@ -366,7 +366,7 @@ impl AgentFilesPanel {
         let row = ui::list_row((section.row_id, ix), active, cx)
             .group(section.group)
             .h_auto()
-            .min_h(ROW_HEIGHT)
+            .min_h(ui::row_height())
             .py_1()
             .child(icon);
         if let Some(input) = rename_input {
@@ -408,7 +408,7 @@ impl AgentFilesPanel {
                             AppIcon::Pencil,
                             format!("Rename {}", kind.noun()),
                         )
-                        .size(ui::ROW_ACTION)
+                        .size(ui::row_action_size())
                         .on_click(cx.listener(
                             move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -422,7 +422,7 @@ impl AgentFilesPanel {
                             AppIcon::Trash,
                             format!("Delete {}", kind.noun()),
                         )
-                        .size(ui::ROW_ACTION)
+                        .size(ui::row_action_size())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.delete(kind, &delete_name, cx)

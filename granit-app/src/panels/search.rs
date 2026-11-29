@@ -158,7 +158,7 @@ impl ListDelegate for SearchRows {
                     .gap_1p5()
                     .child(
                         Icon::new(IconName::FileText)
-                            .with_size(ui::ICON)
+                            .with_size(ui::row_icon_size())
                             .text_color(muted),
                     )
                     .child(

@@ -1146,7 +1146,7 @@ impl NoteView {
             ui::list_row(id, false, cx)
                 .debug_selector(move || id.to_string())
                 .gap_2()
-                .child(icon.with_size(ui::ICON).text_color(muted))
+                .child(icon.with_size(ui::row_icon_size()).text_color(muted))
                 .child(div().flex_1().child(label))
                 .children(key.map(|key| Kbd::new(key).outline()))
                 .on_click(cx.listener(move |_, _, _, cx| cx.emit(event.clone())))

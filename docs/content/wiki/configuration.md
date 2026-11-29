@@ -47,6 +47,9 @@ reading_font:
 agent_font:
   font_family: "Inter"
   font_size: 14
+icon_size: 18
+rail_icon_size: 20
+sidebar_item_size: 14
 
 # Sidebar panels
 sidebar:
@@ -126,6 +129,14 @@ The note editor and the chat panel each have their own font. A font block has tw
 | --- | --- | --- | --- |
 | `reading_font` | Note editor | `sans-serif` | `16` |
 | `agent_font` | Agent chat panel | `sans-serif` | `14` |
+
+Three sizes in pixels, each changed with a slider on the Appearance page (see [[themes#sizes]]); a
+value outside its range reads as the nearest end:
+
+- `rail_icon_size` (default `16`, `14`–`28`) — the icons of the rail at the window's edge.
+- `icon_size` (default `16`, `14`–`24`) — the icons of the icon buttons.
+- `sidebar_item_size` (default `13`, `11`–`18`) — the text of the sidebar's rows; a row's icon and
+  height follow it.
 
 A `markdown_font` block from earlier versions is kept but not used. Fonts are also covered on the
 [[themes]] page.

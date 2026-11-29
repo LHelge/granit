@@ -36,8 +36,6 @@ use crate::assets::AppIcon;
 use crate::events::AgentDocKind;
 use crate::note_view::Reveal;
 use crate::ui;
-/// The height of every list row: GPUI Kit's list needs rows of one height.
-pub(crate) use crate::ui::ROW_HEIGHT;
 
 pub use agent_files::AgentFilesPanel;
 pub use calendar::CalendarPanel;

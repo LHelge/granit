@@ -21,10 +21,11 @@ use gpui_kit::component::{
     searchable_list::{SearchableListItem, SearchableVec},
     select::{Select, SelectEvent, SelectState},
     setting::{NumberFieldOptions, SettingField},
+    slider::{Slider, SliderEvent, SliderState},
     tooltip::Tooltip,
     v_flex, ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Theme,
 };
-use granit_types::{Accent, DarkFlavour, FontConfig, ThemeChoice};
+use granit_types::{Accent, DarkFlavour, FontConfig, SizeRange, ThemeChoice};
 
 /// The inputs [`text_field`] created on this thread, by key, for tests.
 #[cfg(test)]
@@ -51,6 +52,28 @@ pub mod probe {
                 .rev()
                 .find(|(k, _)| k.as_ref() == key)
                 .map(|(_, input)| input.clone())
+        })
+    }
+
+    type Slider = Entity<gpui_kit::component::slider::SliderState>;
+
+    thread_local! {
+        static SLIDERS: RefCell<Vec<(&'static str, Slider)>> = const { RefCell::new(Vec::new()) };
+    }
+
+    pub(super) fn record_slider(key: &'static str, slider: Slider) {
+        SLIDERS.with(|sliders| sliders.borrow_mut().push((key, slider)));
+    }
+
+    /// The last size slider created for `key`.
+    pub fn slider(key: &str) -> Option<Slider> {
+        SLIDERS.with(|sliders| {
+            sliders
+                .borrow()
+                .iter()
+                .rev()
+                .find(|(k, _)| *k == key)
+                .map(|(_, slider)| slider.clone())
         })
     }
 
@@ -500,6 +523,102 @@ fn choice(
                 cx.stop_propagation();
             }
         })
+}
+
+/// The slider of a [`size_field`] and the size it shows.
+struct BoundSlider {
+    slider: Entity<SliderState>,
+    /// The size the thumb is at.
+    value: u8,
+    /// The config's size when last looked at.
+    saved: u8,
+    _subscription: Subscription,
+}
+
+/// A size setting as a slider over `range` px, with the size beside it.
+/// What it sizes follows the thumb while it is dragged (`preview` puts the
+/// size into the [`ui::Sizes`] drawn); `set` saves it once, when the thumb
+/// is released (or a key moved it).
+pub fn size_field(
+    key: &'static str,
+    label: &'static str,
+    range: SizeRange,
+    get: impl Fn(&App) -> u8 + 'static,
+    preview: fn(&mut ui::Sizes, f32),
+    set: impl Fn(u8, &mut App) + 'static,
+) -> SettingField<SharedString> {
+    let set = Rc::new(set);
+    SettingField::render(move |render, window, cx| {
+        let value = get(cx);
+        let state = window.use_keyed_state(key, cx, {
+            let set = set.clone();
+            move |_, cx| {
+                let slider = cx.new(|_| {
+                    SliderState::new()
+                        .min(f32::from(range.min))
+                        .max(f32::from(range.max))
+                        .step(1.)
+                        .default_value(f32::from(value))
+                });
+                #[cfg(test)]
+                probe::record_slider(key, slider.clone());
+                let _subscription = cx.subscribe(
+                    &slider,
+                    move |bound: &mut BoundSlider, _, event: &SliderEvent, cx| match event {
+                        SliderEvent::Change(size) => {
+                            bound.value = size.start().round() as u8;
+                            let mut sizes = ui::sizes();
+                            preview(&mut sizes, f32::from(bound.value));
+                            ui::set_sizes(sizes, cx);
+                            cx.notify();
+                        }
+                        SliderEvent::Release(size) => set(size.start().round() as u8, cx),
+                    },
+                );
+                BoundSlider {
+                    slider,
+                    value,
+                    saved: value,
+                    _subscription,
+                }
+            }
+        });
+        // The config changed (not by a drag, which saves only when it
+        // ends): the thumb follows.
+        if state.read(cx).saved != value {
+            state.update(cx, |bound, cx| {
+                bound.saved = value;
+                bound.value = value;
+                bound.slider.update(cx, |slider, cx| {
+                    slider.set_value(f32::from(value), window, cx)
+                });
+            });
+        }
+        let bound = state.read(cx);
+        h_flex()
+            .gap_3()
+            .map(|this| {
+                if render.layout() == Axis::Horizontal {
+                    this.w_64()
+                } else {
+                    this.w_full()
+                }
+            })
+            .child(
+                Slider::new(&bound.slider)
+                    .accessibility_label(label)
+                    .disabled(render.is_disabled())
+                    .flex_1(),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(36.))
+                    .text_size(ui::TEXT_META)
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("{} px", bound.value)),
+            )
+    })
 }
 
 /// The theme mode as a three-segment control: System, Light, Dark.

@@ -105,8 +105,6 @@ pub(crate) const SIDEBAR_CHROME_HEIGHT: gpui::Pixels = px(44. + 32.);
 /// The least height the sidebar's panel keeps above the calendar; it
 /// scrolls inside it.
 pub(crate) const MIN_PANEL_HEIGHT: gpui::Pixels = px(120.);
-/// The side of a rail button.
-const RAIL_BUTTON: gpui::Pixels = px(32.);
 
 /// Why the editor is locked while a restore replaces the open cave.
 pub const RESTORE_LOCK_REASON: &str =
@@ -293,6 +291,7 @@ impl Workspace {
                     if event.theme {
                         theme::sync(window, cx);
                     }
+                    ui::sync_sizes(cx);
                 },
             ),
             cx.subscribe_in(
@@ -301,6 +300,8 @@ impl Workspace {
                 |_, _, event: &CaveEvent, window, cx| {
                     if *event == CaveEvent::Opened {
                         theme::sync(window, cx);
+                        // The icon and row sizes are the cave's too.
+                        ui::sync_sizes(cx);
                     }
                 },
             ),
@@ -1613,7 +1614,8 @@ fn rail_button(
     let button = div()
         .id(id)
         .debug_selector(move || format!("rail-{id}"))
-        .size(RAIL_BUTTON)
+        // 8 px around the icon: 32 px by default.
+        .size(ui::rail_icon_size() + gpui::px(16.))
         .flex_none()
         .flex()
         .items_center()
@@ -1621,7 +1623,7 @@ fn rail_button(
         .rounded(ui::RADIUS_CONTROL)
         .cursor_pointer()
         .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-        .child(icon.with_size(ui::ICON));
+        .child(icon.with_size(ui::rail_icon_size()));
     if selected {
         button.bg(ui::accent_tint(theme)).text_color(theme.primary)
     } else {

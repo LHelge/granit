@@ -895,7 +895,7 @@ impl ChatPanel {
                     .rounded(ui::RADIUS_CARD)
                     .bg(theme.danger.opacity(0.12))
                     .text_color(theme.danger)
-                    .child(Icon::new(AppIcon::CircleAlert).with_size(ui::ICON))
+                    .child(Icon::new(AppIcon::CircleAlert).with_size(ui::icon_size()))
             });
         #[cfg(test)]
         let extensions = {
@@ -1236,7 +1236,7 @@ impl ChatPanel {
             Button::new("chat-stop")
                 .primary()
                 .icon(AppIcon::Square)
-                .size(ui::ICON_BUTTON)
+                .size(ui::icon_button_size())
                 .rounded(ui::RADIUS_CONTROL)
                 .tooltip("Stop the reply")
                 .on_click(cx.listener(|this, _, _, cx| this.stop_by_user(cx)))
@@ -1244,7 +1244,7 @@ impl ChatPanel {
             Button::new("chat-send")
                 .primary()
                 .icon(AppIcon::ArrowUp)
-                .size(ui::ICON_BUTTON)
+                .size(ui::icon_button_size())
                 .rounded(ui::RADIUS_CONTROL)
                 .tooltip("Send message")
                 .disabled(!self.can_send(cx))
