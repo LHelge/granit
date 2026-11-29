@@ -1,15 +1,16 @@
 ---
 id: t8d.bh
 title: "feat(agent): the agent remembers the notes it read and the tools it ran earlier in a conversation"
-status: open
+status: done
 priority: P1
 created: "2026-11-29T00:58:01.965264077Z"
-updated: "2026-11-29T00:58:01.965264077Z"
+updated: "2026-11-29T01:27:07.784289349Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.mv
+attempts: 1
 ---
 
 ## Summary

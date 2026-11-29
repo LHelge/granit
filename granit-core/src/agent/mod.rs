@@ -13,7 +13,8 @@ use std::collections::{HashSet, VecDeque};
 
 use granit_types::{AgentConfig, AgentMode, ProviderConfig, ToolCallInfo};
 use rig_agent::tool::server::ToolServer;
-use rig_core::completion::message::Message;
+/// A conversation message, as the history and [`FinishedTurn`] hold it.
+pub use rig_core::completion::message::Message;
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{self, Anthropic};
 use rig_core::providers::mistral;
@@ -35,10 +36,18 @@ const ANTHROPIC_FALLBACK_MAX_TOKENS: u64 = 64_000;
 /// The rig agent runtime takes the provider's model erased
 /// (`DynModel<Completion>`), so a single `rig_agent::Agent` covers every
 /// provider; [`completion_model`] builds that model per provider.
+///
+/// The history is kept in whole turns, each the messages one run committed
+/// (the prompt, the assistant messages with their tool calls and reasoning,
+/// the tool results), so trimming it never separates a tool call from its
+/// result.
 #[derive(Clone)]
 pub struct Agent {
     inner: rig_agent::Agent,
-    pub history: VecDeque<Message>,
+    /// The conversation so far, oldest turn first.
+    turns: VecDeque<Vec<Message>>,
+    /// The number of messages in `turns`.
+    history_len: usize,
     max_history: usize,
     max_turns: usize,
 }
@@ -46,7 +55,7 @@ pub struct Agent {
 impl std::fmt::Debug for Agent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Agent")
-            .field("history_len", &self.history.len())
+            .field("history_len", &self.history_len)
             .field("max_history", &self.max_history)
             .field("max_turns", &self.max_turns)
             .finish_non_exhaustive()
@@ -127,39 +136,59 @@ impl Agent {
             rag_top_n,
         );
 
-        Ok(Self {
-            inner,
-            history: VecDeque::new(),
-            max_history: config.max_history,
-            max_turns: config.max_turns,
-        })
+        Ok(Self::with_inner(inner, config))
     }
 
-    /// Push a message to the conversation history, dropping the oldest
-    /// messages if the limit is exceeded.
-    pub fn push_history(&mut self, message: Message) {
-        self.history.push_back(message);
-        while self.history.len() > self.max_history {
-            self.history.pop_front();
+    /// An agent over the built rig agent `inner`, with an empty history and
+    /// `config`'s limits.
+    fn with_inner(inner: rig_agent::Agent, config: &AgentConfig) -> Self {
+        Self {
+            inner,
+            turns: VecDeque::new(),
+            history_len: 0,
+            max_history: config.max_history,
+            max_turns: config.max_turns,
         }
     }
 
-    /// Record a finished turn, the prompt as sent and the full reply, so
-    /// the next message sees it. Hosts call this only when the agent is
-    /// still the one that streamed the reply (same generation).
-    pub fn record_exchange(&mut self, prompt: &str, reply: &str) {
-        self.push_history(Message::user(prompt));
-        self.push_history(Message::assistant(reply));
+    /// Record a turn, so the next message sees it: the messages of a
+    /// finished reply ([`FinishedTurn::messages`], unmodified, since rig
+    /// replays signed reasoning only as it came), or of a stopped one
+    /// ([`partial_turn`]). Hosts call this only when the agent is still the
+    /// one that streamed the reply (same generation). An empty turn records
+    /// nothing.
+    ///
+    /// The history holds at most `max_history` messages, trimmed by
+    /// dropping the oldest turns whole; the latest turn is kept even when it
+    /// alone is longer.
+    pub fn record_turn(&mut self, messages: Vec<Message>) {
+        if messages.is_empty() {
+            return;
+        }
+        self.history_len += messages.len();
+        self.turns.push_back(messages);
+        while self.history_len > self.max_history && self.turns.len() > 1 {
+            if let Some(dropped) = self.turns.pop_front() {
+                self.history_len -= dropped.len();
+            }
+        }
+    }
+
+    /// The number of messages in the history.
+    pub fn history_len(&self) -> usize {
+        self.history_len
     }
 
     /// Clear all conversation history.
     pub fn clear_history(&mut self) {
-        self.history.clear();
+        self.turns.clear();
+        self.history_len = 0;
     }
 
-    /// Clone the agent and snapshot the current history for use across await points.
+    /// Clone the agent and snapshot the current history, its turns' messages
+    /// in order, for use across await points.
     pub fn snapshot(&self) -> (Self, Vec<Message>) {
-        (self.clone(), self.history.iter().cloned().collect())
+        (self.clone(), self.turns.iter().flatten().cloned().collect())
     }
 
     /// Stream a prompt through the underlying provider agent.
@@ -209,9 +238,22 @@ fn map_item(item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
             AgentStreamItem::ToolCall(build_tool_call_info(tool_call))
         }
         MultiTurnStreamItem::ToolResult { .. } => AgentStreamItem::ToolResult,
-        MultiTurnStreamItem::FinalResponse(_) => AgentStreamItem::Done,
+        MultiTurnStreamItem::FinalResponse(response) => AgentStreamItem::Done(FinishedTurn {
+            messages: response.messages,
+        }),
         _ => AgentStreamItem::Other,
     }
+}
+
+/// The messages of a reply that was stopped before it finished, for
+/// [`Agent::record_turn`]: the prompt as sent and the reply text that
+/// arrived. Its tool calls are left out, since rig hands out no complete
+/// message list for a run that did not finish. Empty when no text arrived.
+pub fn partial_turn(prompt: &str, reply: &str) -> Vec<Message> {
+    if reply.is_empty() {
+        return Vec::new();
+    }
+    vec![Message::user(prompt), Message::assistant(reply)]
 }
 
 /// The erased completion model of `provider` for `model`, on rig's shared
@@ -356,8 +398,20 @@ pub enum AgentStreamItem {
     ToolCall(ToolCallInfo),
     /// A tool has finished executing (used to trigger cave refresh).
     ToolResult,
-    Done,
+    /// The run finished; the last item of a successful stream.
+    Done(FinishedTurn),
     Other,
+}
+
+/// What a finished run hands back with [`AgentStreamItem::Done`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FinishedTurn {
+    /// The messages the run committed, as rig returns them
+    /// (`PromptResponse::messages`): the prompt as sent, every assistant
+    /// message with its text, reasoning and tool calls, and every tool
+    /// result, without the history the run started from. What a host hands
+    /// to [`Agent::record_turn`], unmodified.
+    pub messages: Vec<Message>,
 }
 
 /// A type-erased stream over agent responses.
@@ -417,7 +471,7 @@ impl AgentStream {
                 | Some(Ok(item @ AgentStreamItem::ToolResult)) => {
                     on_tool(item);
                 }
-                Some(Ok(AgentStreamItem::Done)) | None => break,
+                Some(Ok(AgentStreamItem::Done(_))) | None => break,
                 Some(Err(e)) => return Err(e),
                 Some(Ok(AgentStreamItem::Other)) => {}
             }
@@ -757,6 +811,14 @@ mod tests {
             tool_result: call.result(Vec::new()),
         });
         assert!(matches!(result, AgentStreamItem::ToolResult));
+
+        let mut response = rig_agent::agent::PromptResponse::new("Hi", Default::default());
+        response.messages = vec![Message::user("Hello"), Message::assistant("Hi")];
+        let done = map_item(MultiTurnStreamItem::FinalResponse(response.clone()));
+        assert!(matches!(
+            done,
+            AgentStreamItem::Done(FinishedTurn { ref messages }) if *messages == response.messages
+        ));
     }
 
     #[test]
@@ -791,7 +853,7 @@ mod tests {
             Ok(AgentStreamItem::Text("Hel".into())),
             Ok(AgentStreamItem::ToolResult),
             Ok(AgentStreamItem::Text("lo".into())),
-            Ok(AgentStreamItem::Done),
+            Ok(AgentStreamItem::Done(FinishedTurn::default())),
         ]);
         let mut tools = 0;
         let reply = stream.collect_with(|_| {}, |_| tools += 1).await.unwrap();
@@ -801,12 +863,162 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn record_exchange_adds_both_sides_to_the_history() {
+    async fn a_stopped_reply_records_the_prompt_and_the_text_that_arrived() {
         let mut agent = Agent::from_config(&AgentConfig::default(), empty_cave(), None).unwrap();
-        agent.record_exchange("question", "answer");
-        assert_eq!(agent.history.len(), 2);
+        agent.record_turn(partial_turn("question", "answ"));
+        let (_, history) = agent.snapshot();
+        assert_eq!(
+            history,
+            vec![Message::user("question"), Message::assistant("answ")]
+        );
+        // A reply stopped before any text arrived records nothing.
+        agent.record_turn(partial_turn("again", ""));
+        assert_eq!(agent.history_len(), 2);
         agent.clear_history();
-        assert!(agent.history.is_empty());
+        assert_eq!(agent.history_len(), 0);
+        assert!(agent.snapshot().1.is_empty());
+    }
+
+    /// A turn of `len` messages: the prompt `name`, then tool calls and
+    /// results, then the answer.
+    fn turn(name: &str, len: usize) -> Vec<Message> {
+        let mut messages = vec![Message::user(name)];
+        messages.extend((1..len).map(|i| Message::assistant(format!("{name} {i}"))));
+        messages
+    }
+
+    #[tokio::test]
+    async fn the_history_is_trimmed_in_whole_turns() {
+        let config = AgentConfig {
+            max_history: 6,
+            ..AgentConfig::default()
+        };
+        let mut agent = Agent::from_config(&config, empty_cave(), None).unwrap();
+
+        agent.record_turn(turn("first", 2));
+        agent.record_turn(turn("second", 4));
+        assert_eq!(agent.history_len(), 6, "exactly at the limit, nothing goes");
+
+        // One message over: the whole first turn goes, not just its prompt.
+        agent.record_turn(turn("third", 1));
+        assert_eq!(agent.history_len(), 5);
+        let (_, history) = agent.snapshot();
+        assert_eq!(history[0], Message::user("second"));
+        assert_eq!(history[4], Message::user("third"));
+
+        // Over again: the oldest turns go until the history fits.
+        agent.record_turn(turn("fourth", 3));
+        let (_, history) = agent.snapshot();
+        assert_eq!(history.len(), 4);
+        assert_eq!(history[0], Message::user("third"));
+        assert_eq!(history[1], Message::user("fourth"));
+
+        // A turn longer than the limit is still kept, alone.
+        agent.record_turn(turn("long", 9));
+        let (_, history) = agent.snapshot();
+        assert_eq!(agent.history_len(), 9);
+        assert_eq!(history, turn("long", 9));
+
+        // An empty turn changes nothing.
+        agent.record_turn(Vec::new());
+        assert_eq!(agent.history_len(), 9);
+    }
+
+    #[tokio::test]
+    async fn a_later_turn_sees_the_tool_calls_and_results_of_an_earlier_one() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+        use rig_core::message::{AssistantContent, UserContent};
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.md"), "The secret is 42.\n").unwrap();
+        let cave: SharedCave = std::sync::Arc::new(parking_lot::Mutex::new(Some(
+            crate::cave::Cave::open(dir.path().to_path_buf()).unwrap(),
+        )));
+        // The first reply reads the note, then answers; the second answers.
+        let model = MockCompletionModel::from_stream_turns([
+            vec![
+                MockStreamEvent::tool_call(
+                    "t1",
+                    "read_note",
+                    serde_json::json!({"slug": "target"}),
+                ),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+            vec![
+                MockStreamEvent::text("It says 42."),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+            vec![
+                MockStreamEvent::text("Yes, 42."),
+                MockStreamEvent::final_response_with_default_usage(),
+            ],
+        ]);
+        let config = AgentConfig::default();
+        let inner = configure_agent(
+            model.clone().into(),
+            tools::build_toolset(cave, &config, None),
+            "You are a test.",
+            None,
+            0,
+        );
+        let mut agent = Agent::with_inner(inner, &config);
+
+        let (running, history) = agent.snapshot();
+        let mut stream = running
+            .stream_with_history("What does target say?", history)
+            .await
+            .unwrap();
+        let mut finished = None;
+        while let Some(item) = stream.next_item().await {
+            if let AgentStreamItem::Done(turn) = item.unwrap() {
+                finished = Some(turn);
+            }
+        }
+        let finished = finished.expect("the run finishes");
+        // The prompt, the tool call, its result and the answer.
+        assert_eq!(finished.messages.len(), 4, "{:?}", finished.messages);
+        assert!(matches!(
+            &finished.messages[0],
+            Message::User { content } if matches!(
+                content.first(),
+                Some(UserContent::Text(text)) if text.text == "What does target say?"
+            )
+        ));
+        agent.record_turn(finished.messages.clone());
+
+        let (running, history) = agent.snapshot();
+        assert_eq!(history, finished.messages, "recorded unmodified");
+        let reply = running
+            .stream_with_history("Are you sure?", history)
+            .await
+            .unwrap()
+            .collect_with(|_| {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(reply, "Yes, 42.");
+
+        // The second message's request carries the first turn's tool call
+        // and the note's text from its result.
+        let requests = model.requests();
+        let sent = &requests.last().unwrap().chat_history;
+        let has_call = sent.iter().any(|message| match &**message {
+            Message::Assistant(turn) => turn.content.iter().any(|part| {
+                matches!(part, AssistantContent::ToolCall(call)
+                    if call.function.name.as_str() == "read_note")
+            }),
+            _ => false,
+        });
+        let has_result = sent.iter().any(|message| match &**message {
+            Message::User { content } => content.iter().any(|part| {
+                matches!(part, UserContent::ToolResult(_))
+                    && serde_json::to_string(part)
+                        .unwrap()
+                        .contains("The secret is 42.")
+            }),
+            _ => false,
+        });
+        assert!(has_call, "{sent:?}");
+        assert!(has_result, "{sent:?}");
     }
 
     #[test]

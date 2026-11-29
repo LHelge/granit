@@ -236,8 +236,11 @@ when the list is not valid.
 - `mode` (`agent` | `ask`, default `agent`) — operating mode. `agent` gives the assistant full tool
   access; `ask` is a read-only Q&A mode that injects RAG context. See [[ai-agent]] for the
   difference.
-- `max_history` (number, default `100`) — maximum number of chat messages retained. The oldest
-  messages are dropped once the limit is exceeded. Must be greater than 0.
+- `max_history` (number, default `100`) — maximum number of messages the agent remembers of the
+  conversation, counting your messages, its replies, and each tool call and tool result. Once
+  the limit is exceeded, the oldest exchanges are dropped whole (a message together with
+  everything the agent did to answer it); the latest exchange is always kept, even when it
+  alone is longer. Must be greater than 0. See [[ai-agent#conversation-memory]].
 - `max_turns` (number, default `10`) — maximum number of multi-turn tool-call rounds per prompt.
   Must be greater than 0.
 

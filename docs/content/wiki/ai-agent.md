@@ -14,6 +14,12 @@ Type a message in the box at the bottom and press Enter (or the send button) to 
 
 Changing the provider, the model, or the mode stops a reply that is still running and clears the conversation, because the agent starts fresh with the new setup.
 
+## Conversation memory {#conversation-memory}
+
+Within a conversation the agent remembers not only what was said but also what it did: the notes it read, the searches it ran and the results it got, and the changes it made. A follow-up question can build on that without the agent reading the same notes again. A reply you stop is remembered as the text that had arrived, without its tool calls; a reply that fails is not remembered.
+
+How much is kept is set by **Max history** on the **Agent** page of the settings (`agent.max_history`, see [[configuration]]), counted in messages, where every tool call and tool result counts as one. When the limit is reached, the oldest exchanges are forgotten whole. The memory lasts until **New conversation**, a change of provider, model or mode, another cave, or quitting Granit.
+
 ## Attaching notes
 
 Above the input, the open note is offered as a chip with a `+` button. Attaching it adds the note's current text — including edits not yet saved — and the text selected in the editor at that moment to every message you send, so the agent can work with exactly what you are looking at without being asked to read it. The conversation shows only what you typed.
