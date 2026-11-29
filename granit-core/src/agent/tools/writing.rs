@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── create_note ────────────────────────────────────────────────────
@@ -37,6 +37,10 @@ impl Tool for CreateNoteTool {
     type Error = CaveError;
     type Args = CreateNoteArgs;
     type Output = CreateNoteOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Create a new markdown note in the cave, optionally seeding its body from a template (use list_templates to see what is available)".to_string()
@@ -135,6 +139,10 @@ impl Tool for UpdateNoteTool {
     type Error = CaveError;
     type Args = UpdateNoteArgs;
     type Output = UpdateNoteOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         let mut description = "Update the content of an existing note by slug. Overwrites the note body. Frontmatter is managed automatically — do not include it.".to_string();
@@ -255,6 +263,10 @@ impl Tool for EditNoteTool {
     type Args = EditNoteArgs;
     type Output = EditNoteOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         let mut description = "Replace text in a note (find and replace on the body only, excluding frontmatter). Pass a slug to target a specific note, or omit it to edit the note currently open in the editor. Fails if the text is not found.".to_string();
         if self.review_edits {
@@ -349,6 +361,10 @@ impl Tool for OpenDailyNoteTool {
     type Error = CaveError;
     type Args = OpenDailyNoteArgs;
     type Output = OpenDailyNoteOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Open or create a daily note in the configured daily note folder. Pass a date (YYYY-MM-DD) to open that day's note — past, present, or future — or omit it for today. Creates the folder and note if they don't exist."

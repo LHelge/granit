@@ -1,7 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::model_error;
 use crate::agent::vectordb::CaveVectorIndex;
 use crate::agent::AgentError;
 
@@ -37,6 +38,10 @@ impl Tool for SemanticSearchTool {
     type Error = AgentError;
     type Args = SemanticSearchArgs;
     type Output = SemanticSearchOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Find notes semantically related to a query using vector embeddings, ranked by similarity. Use this to locate notes by meaning when keyword search (search_notes/search_content) is too literal; read promising results with read_note. Results may be incomplete while the cave is still being indexed."

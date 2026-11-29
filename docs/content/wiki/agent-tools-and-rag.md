@@ -41,6 +41,8 @@ The agent has access to the following tools. Read-only tools are available in bo
 
 `create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
+When a tool call fails, the agent is told why, for example "Note not found: meeting" or "Text to replace not found in note", so it can correct the call and try again. These messages name notes and folders, never your API keys.
+
 > [!WARNING]
 > In Agent mode the agent can create, edit, move, and delete notes and folders. These actions write to your files. Review what the agent proposes, and keep your cave under version control or backed up if you let the agent make changes unattended.
 

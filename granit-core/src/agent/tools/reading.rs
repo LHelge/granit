@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── read_note ──────────────────────────────────────────────────────
@@ -39,6 +39,10 @@ impl Tool for ReadNoteTool {
     type Error = CaveError;
     type Args = ReadNoteArgs;
     type Output = ReadNoteOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Read the body of a note (markdown without frontmatter) and the slugs of notes linking to it. Pass a slug (filename without .md) to read a specific note, or omit it to read the note currently open in the editor."

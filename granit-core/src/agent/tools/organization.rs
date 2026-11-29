@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── move_note ──────────────────────────────────────────────────────
@@ -30,6 +30,10 @@ impl Tool for MoveNoteTool {
     type Error = CaveError;
     type Args = MoveNoteArgs;
     type Output = MoveNoteOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Move a note to a different folder within the cave".to_string()
@@ -100,6 +104,10 @@ impl Tool for RenameNoteTool {
     type Args = RenameNoteArgs;
     type Output = RenameNoteOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "Rename a note in-place (same folder, new filename/slug)".to_string()
     }
@@ -161,6 +169,10 @@ impl Tool for DeleteNoteTool {
     type Args = DeleteNoteArgs;
     type Output = DeleteNoteOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "Delete a note from the cave by its slug".to_string()
     }
@@ -213,6 +225,10 @@ impl Tool for CreateFolderTool {
     type Error = CaveError;
     type Args = CreateFolderArgs;
     type Output = CreateFolderOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Create a new folder (subdirectory) in the cave".to_string()
@@ -270,6 +286,10 @@ impl Tool for RenameFolderTool {
     type Error = CaveError;
     type Args = RenameFolderArgs;
     type Output = RenameFolderOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Rename a folder in-place (same parent, new name)".to_string()
@@ -332,6 +352,10 @@ impl Tool for MoveFolderTool {
     type Error = CaveError;
     type Args = MoveFolderArgs;
     type Output = MoveFolderOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Move a folder under a new parent directory within the cave".to_string()
@@ -396,6 +420,10 @@ impl Tool for DeleteFolderTool {
     type Error = CaveError;
     type Args = DeleteFolderArgs;
     type Output = DeleteFolderOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Delete a folder and all notes within it from the cave".to_string()
