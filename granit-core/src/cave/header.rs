@@ -49,9 +49,10 @@ pub(super) struct FieldChanges {
     pub favorite: Option<bool>,
 }
 
-/// A typed tag as it is stored: trimmed and lowercased; `None` when blank.
+/// A typed tag as it is stored: trimmed, without leading `#`s (`#work` and
+/// `work` are one tag) and lowercased; `None` when nothing is left.
 pub fn normalize_tag(raw: &str) -> Option<String> {
-    let tag = raw.trim().to_lowercase();
+    let tag = raw.trim().trim_start_matches('#').trim().to_lowercase();
     (!tag.is_empty()).then_some(tag)
 }
 
@@ -142,6 +143,9 @@ mod tests {
     fn tags_are_trimmed_and_lowercased() {
         assert_eq!(normalize_tag("  Work Log "), Some("work log".into()));
         assert_eq!(normalize_tag(" \t "), None);
+        assert_eq!(normalize_tag("#Work"), Some("work".into()));
+        assert_eq!(normalize_tag(" ## x "), Some("x".into()));
+        assert_eq!(normalize_tag("#"), None);
     }
 
     #[test]

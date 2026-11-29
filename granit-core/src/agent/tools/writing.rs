@@ -69,7 +69,7 @@ fn slug_or_active(cave: &Cave, slug: Option<&str>) -> Result<String, CaveError> 
     }
 }
 
-const TAGS_DESCRIPTION: &str = "Optional full list of the note's tags (replaces the existing ones; stored trimmed, lowercased and without duplicates). An empty list removes every tag. Omit to keep the tags.";
+const TAGS_DESCRIPTION: &str = "Optional full list of the note's frontmatter tags (replaces the existing ones; stored trimmed, lowercased and without duplicates). An empty list removes every frontmatter tag. #tags written in the body are tags too but are not part of this list: change them by editing the text. Omit to keep the tags.";
 const FAVORITE_DESCRIPTION: &str =
     "Optional: true marks the note as a favorite, false unmarks it. Omit to keep it as it is.";
 
@@ -101,7 +101,7 @@ pub struct CreateNoteArgs {
 pub struct CreateNoteOutput {
     slug: String,
     relative_path: String,
-    /// The note's tags as stored.
+    /// The note's frontmatter tags as stored.
     tags: Vec<String>,
     favorite: bool,
 }
@@ -151,7 +151,7 @@ impl Tool for CreateNoteTool {
                 "tags": {
                     "type": "array",
                     "items": { "type": "string" },
-                    "description": "Optional tags of the new note (stored trimmed, lowercased and without duplicates)."
+                    "description": "Optional frontmatter tags of the new note (stored trimmed, lowercased and without duplicates). #tags written in the body count as tags too."
                 },
                 "favorite": {
                     "type": "boolean",
@@ -225,7 +225,7 @@ pub struct UpdateNoteOutput {
     /// This call's body change awaits the user's review instead of being
     /// written.
     staged: bool,
-    /// The note's tags as stored.
+    /// The note's frontmatter tags as stored.
     tags: Vec<String>,
     favorite: bool,
 }
@@ -251,7 +251,7 @@ impl Tool for UpdateNoteTool {
     }
 
     fn description(&self) -> String {
-        let mut description = "Update an existing note by slug: replace its whole body with content, and/or set its tags, favorite flag, icon or presentation (pass only what changes; at least one). Use it to rewrite a note or to change its tags or favorite without resending the body; to change part of the body use edit_note, to add to its end use append_note. Frontmatter is managed automatically — never put it in content.".to_string();
+        let mut description = "Update an existing note by slug: replace its whole body with content, and/or set its frontmatter tags, favorite flag, icon or presentation (pass only what changes; at least one; #tags in the body are changed through the body). Use it to rewrite a note or to change its tags or favorite without resending the body; to change part of the body use edit_note, to add to its end use append_note. Frontmatter is managed automatically — never put it in content.".to_string();
         if self.review_edits {
             description.push_str(STAGED_NOTE);
             description.push_str(" Tags, favorite, icon and presentation are applied at once.");

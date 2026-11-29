@@ -1,14 +1,15 @@
 ---
 id: p4x.nc
 title: "feat(tags): #tags in a note's text count as its tags"
-status: open
+status: done
 priority: P1
 created: "2026-11-29T10:12:06.789170345Z"
-updated: "2026-11-29T10:12:06.789170345Z"
+updated: "2026-11-29T10:29:04.007363449Z"
 tags:
   - backend
   - agent
   - docs
+attempts: 1
 ---
 
 ## Summary
