@@ -35,7 +35,7 @@ The **Todos** tab gathers the task checkboxes of the whole cave, grouped by note
 
 # Tags
 
-The **Tags** tab lists every tag in the cave, from the `tags` frontmatter field and from `#tags` written in the notes' text alike, with the number of notes carrying it. Click a tag to list its notes below it. See [[notes-and-markdown#tags]] for how to tag a note.
+The **Tags** tab lists every tag in the cave, from the `tags` frontmatter field and from `#tags` written in the notes' text alike, with the number of notes carrying it. Click a tag to list its notes below it. Clicking a `#tag` in a note, or a tag pill in its header, opens this tab on that tag. See [[notes-and-markdown#tags]] for how to tag a note.
 
 # Favorites {#favorites}
 

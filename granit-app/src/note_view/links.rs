@@ -305,10 +305,12 @@ impl NoteView {
         }
     }
 
-    /// Follow a clicked wiki-link. The editor sends the same event for
-    /// `[[links]]`, `#tags`, property pills and block refs, and also for
+    /// Follow a clicked wiki-link or `#tag`. The editor sends the same event
+    /// for `[[links]]`, `#tags`, property pills and block refs, and also for
     /// link syntax inside fenced code, so the view looks up what was under
-    /// the press and acts only on a real wiki-link.
+    /// the press in the core's spans: a tag asks the workspace to show it
+    /// ([`NoteViewEvent::OpenTag`]), a wiki-link is followed, and anything
+    /// else (a `#word` in code) does nothing.
     pub(super) fn follow_wiki_link(
         &mut self,
         payload: &SharedString,
@@ -328,6 +330,10 @@ impl NoteView {
         let Some(spans) = self.spans(cx) else {
             return;
         };
+        if let Some(tag) = offset.and_then(|offset| spans.tag_at(offset)) {
+            cx.emit(NoteViewEvent::OpenTag(tag.name.clone()));
+            return;
+        }
         let target = match offset {
             Some(offset) => spans.link_at(offset),
             None => spans

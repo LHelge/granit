@@ -6,7 +6,8 @@
 //! current note's pending edits first), [`NoteView::reveal`] (scroll to a
 //! heading anchor, a line or an offset), [`NoteView::reload`] after a cave
 //! change, and [`NoteView::flush`] before the cave is replaced. The view asks
-//! the workspace to follow a wiki-link with [`NoteViewEvent::OpenNote`].
+//! the workspace to follow a wiki-link with [`NoteViewEvent::OpenNote`], and
+//! to show a clicked `#tag` with [`NoteViewEvent::OpenTag`].
 //!
 //! Saving: an edit starts a [`save::AUTOSAVE_DELAY`] holdoff; the save key
 //! writes at once, and so do a note switch, the editor losing focus, a cave
@@ -256,6 +257,9 @@ pub enum NoteViewEvent {
         slug: String,
         reveal: Option<Reveal>,
     },
+    /// Show the Tags panel on this tag (a clicked inline `#tag` or header
+    /// pill), as written: the workspace normalizes it.
+    OpenTag(String),
     /// Show or hide the agent chat (the top bar's button).
     ToggleChat,
     /// The no-note screen's actions: a new note in the cave root, today's

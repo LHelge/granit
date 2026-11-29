@@ -2418,4 +2418,177 @@ fn a_tag_pill_shows_its_name_and_grows_its_remove_button_on_hover(cx: &mut TestA
 
     click_selector(&app, "remove-tag-0", cx);
     assert!(header_tags(&app, cx).is_empty());
+    assert_eq!(
+        sidebar_tab(&app, cx),
+        crate::panels::SidebarTab::Notes,
+        "the remove button only removes"
+    );
+}
+
+// ── Clicking a tag ──────────────────────────────────────────────────────
+
+const TAGGED: &str = "# Tagged\n\nSome #Work here.\n\n`#code` and [[b]].\n";
+
+/// A cave whose note `tagged` carries `#Work` in its text, plus `other`
+/// carrying it too.
+fn tag_cave() -> tempfile::TempDir {
+    let dir = fixture_cave();
+    std::fs::write(dir.path().join("tagged.md"), TAGGED).unwrap();
+    std::fs::write(dir.path().join("other.md"), "# Other\n\n#work\n").unwrap();
+    dir
+}
+
+fn sidebar_tab(app: &App, cx: &mut TestAppContext) -> crate::panels::SidebarTab {
+    cx.read_entity(&app.workspace, |workspace, _| workspace.sidebar_tab())
+}
+
+fn sidebar_shown(app: &App, cx: &mut TestAppContext) -> bool {
+    cx.read_entity(&app.workspace, |workspace, _| workspace.sidebar_shown())
+}
+
+fn hide_sidebar(app: &App, cx: &mut TestAppContext) {
+    let workspace = app.workspace.clone();
+    cx.update_window(app.window, |_, window, cx| {
+        workspace.update(cx, |workspace, cx| workspace.toggle_sidebar(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    app.draw(cx);
+    assert!(!sidebar_shown(app, cx));
+}
+
+/// The tags panel's expanded tag, its rows and its selected row.
+fn tags_panel(app: &App, cx: &mut TestAppContext) -> (Option<String>, Vec<String>, Option<usize>) {
+    let tags = cx.read_entity(&app.workspace, |workspace, _| workspace.tags().clone());
+    cx.read_entity(&tags, |panel, cx| {
+        (
+            panel.expanded_tag().map(str::to_string),
+            panel.visible_rows(cx),
+            panel.selected_row(cx),
+        )
+    })
+}
+
+/// The Tags tab is shown with `work` expanded and selected.
+fn assert_work_selected(app: &App, cx: &mut TestAppContext) {
+    app.draw(cx);
+    assert!(sidebar_shown(app, cx), "a hidden sidebar is shown");
+    assert_eq!(sidebar_tab(app, cx), crate::panels::SidebarTab::Tags);
+    let (expanded, rows, selected) = tags_panel(app, cx);
+    assert_eq!(expanded.as_deref(), Some("work"));
+    let row = rows
+        .iter()
+        .position(|row| row == "work (2)")
+        .unwrap_or_else(|| panic!("work is listed: {rows:?}"));
+    assert_eq!(rows[row + 1..row + 3], ["  other", "  tagged"]);
+    assert_eq!(selected, Some(row));
+}
+
+#[gpui::test]
+fn clicking_an_inline_tag_opens_the_tags_panel_on_it(cx: &mut TestAppContext) {
+    let dir = tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "tagged", cx);
+    app.draw(cx);
+    hide_sidebar(&app, cx);
+
+    click_offset(&app, offset_in(TAGGED, "#Work") + 2, cx);
+    assert_work_selected(&app, cx);
+    assert!(saved_sidebar_visible(&dir), "showing the sidebar is saved");
+    assert_eq!(
+        app.active_note(cx).as_deref(),
+        Some("tagged"),
+        "no navigation"
+    );
+}
+
+fn saved_sidebar_visible(dir: &tempfile::TempDir) -> bool {
+    granit_core::cave::Cave::open(dir.path().to_path_buf())
+        .unwrap()
+        .load_config()
+        .unwrap()
+        .sidebar
+        .visible
+}
+
+#[gpui::test]
+fn a_hash_word_in_code_and_a_wiki_link_do_not_open_the_tags_panel(cx: &mut TestAppContext) {
+    let dir = tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "tagged", cx);
+    app.draw(cx);
+
+    click_offset(&app, offset_in(TAGGED, "#code") + 2, cx);
+    assert_eq!(sidebar_tab(&app, cx), crate::panels::SidebarTab::Notes);
+    assert_eq!(tags_panel(&app, cx).0, None);
+
+    click_offset(&app, offset_in(TAGGED, "[[b]]") + 2, cx);
+    assert_eq!(
+        app.active_note(cx).as_deref(),
+        Some("b"),
+        "links still work"
+    );
+    assert_eq!(sidebar_tab(&app, cx), crate::panels::SidebarTab::Notes);
+}
+
+#[gpui::test]
+fn a_tag_typed_and_clicked_before_the_save_is_listed(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    app.draw(cx);
+    type_at_end(&app, "\nNew #fresh tag\n", cx);
+    app.draw(cx);
+
+    let body = text(&app, cx);
+    click_offset(&app, offset_in(&body, "#fresh") + 2, cx);
+    app.draw(cx);
+    let (expanded, rows, _) = tags_panel(&app, cx);
+    assert_eq!(expanded.as_deref(), Some("fresh"), "{rows:?}");
+    assert!(rows.contains(&"  a".to_string()), "{rows:?}");
+    assert!(read(dir.path(), "a.md").contains("#fresh"), "saved first");
+}
+
+#[gpui::test]
+fn clicking_a_tag_in_a_template_opens_the_tags_panel(cx: &mut TestAppContext) {
+    let dir = tag_cave();
+    std::fs::create_dir_all(dir.path().join(".granit/templates")).unwrap();
+    std::fs::write(
+        dir.path().join(".granit/templates/meeting.md"),
+        "# Meeting\n\nFiled under #work.\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open_template(&app, "meeting", cx);
+    app.draw(cx);
+
+    click_offset(&app, "# Meeting\n\nFiled under #w".len(), cx);
+    assert_work_selected(&app, cx);
+}
+
+#[gpui::test]
+fn clicking_a_tag_pill_opens_the_tags_panel_on_it(cx: &mut TestAppContext) {
+    let dir = tag_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    update_view(&app, cx, |view, window, cx| {
+        view.type_tag("work", true, window, cx)
+    });
+    app.draw(cx);
+    hide_sidebar(&app, cx);
+
+    click_selector(&app, "tag-pill-0", cx);
+    app.draw(cx);
+    assert!(sidebar_shown(&app, cx));
+    assert_eq!(sidebar_tab(&app, cx), crate::panels::SidebarTab::Tags);
+    let (expanded, rows, selected) = tags_panel(&app, cx);
+    assert_eq!(expanded.as_deref(), Some("work"));
+    let row = rows.iter().position(|row| row == "work (3)").unwrap();
+    assert_eq!(rows[row + 1..row + 4], ["  a", "  other", "  tagged"]);
+    assert_eq!(selected, Some(row));
+    assert_eq!(
+        header_tags(&app, cx),
+        ["work"],
+        "the pill's click removes nothing"
+    );
 }

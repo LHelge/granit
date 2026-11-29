@@ -281,6 +281,7 @@ impl Workspace {
                     NoteViewEvent::OpenNote { slug, reveal } => {
                         this.open_note_at(slug.clone(), reveal.clone(), cx)
                     }
+                    NoteViewEvent::OpenTag(tag) => this.open_tag(tag, window, cx),
                     NoteViewEvent::ToggleChat => this.toggle_chat(cx),
                     // The no-note screen's actions.
                     NoteViewEvent::NewNote => {
@@ -646,6 +647,19 @@ impl Workspace {
             self.set_sidebar_visible(true, window, cx);
         }
         self.show_tab(tab, cx);
+    }
+
+    /// Show the Tags panel with `tag` (as written; normalized here)
+    /// expanded and scrolled into view, showing a hidden sidebar first. The
+    /// open document's pending edits are written first, so a tag just typed
+    /// is listed; if that fails the failure shows in the note's top bar and
+    /// the panel still opens (without a selection when no note has the tag).
+    pub fn open_tag(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let _ = self.note_view.update(cx, |view, cx| view.flush(cx));
+        self.pick_tab(SidebarTab::Tags, window, cx);
+        if let Some(tag) = granit_core::cave::normalize_tag(tag) {
+            self.tags.update(cx, |tags, cx| tags.select_tag(tag, cx));
+        }
     }
 
     /// How many notes the sidebar's footer counts.

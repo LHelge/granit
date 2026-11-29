@@ -2,11 +2,12 @@
 //! on a tag lists its notes below it (one tag at a time, like the Tauri
 //! app's accordion); a click on a note opens it. The tags are the core's
 //! [`granit_core::cave::Cave::list_tags`], rerun after every cave change
-//! while the panel is shown.
+//! while the panel is shown. A clicked `#tag` or header pill opens the panel
+//! on its tag through [`TagsPanel::select_tag`].
 
 use gpui::{
     div, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement, Render,
-    SharedString, Styled, Subscription, Task, Window,
+    ScrollStrategy, SharedString, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{
     h_flex,
@@ -152,6 +153,12 @@ pub struct TagsPanel {
     visible: bool,
     /// A cave change happened while hidden: rerun the query once shown.
     stale: bool,
+    /// [`Self::select_tag`] asked for `expanded` to be revealed once the
+    /// next query has listed it.
+    reveal_pending: bool,
+    /// The row to select and scroll to at the next render, which has the
+    /// window the list's scrolling needs.
+    scroll_to: Option<usize>,
     error: Option<SharedString>,
     _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -171,6 +178,7 @@ impl TagsPanel {
             cx.subscribe(&CaveEvents::entity(cx), |this, _, event, cx| {
                 if *event == CaveEvent::Opened {
                     this.expanded = None;
+                    this.reveal_pending = false;
                     this.error = None;
                 }
                 if this.visible {
@@ -186,6 +194,8 @@ impl TagsPanel {
             expanded: None,
             visible: false,
             stale: true,
+            reveal_pending: false,
+            scroll_to: None,
             error: None,
             _refresh: None,
             _subscriptions: subscriptions,
@@ -226,9 +236,35 @@ impl TagsPanel {
                     }
                 }
                 this.rebuild_rows(cx);
+                if std::mem::take(&mut this.reveal_pending) {
+                    this.scroll_to = this.expanded_row(cx);
+                }
             })
             .ok();
         }));
+    }
+
+    /// Expand `tag` (a normalized name, as [`Cave::list_tags`] keys them),
+    /// listing its notes, and select and scroll to its row. The query is
+    /// rerun first, so a tag just saved is there; when no note carries it,
+    /// nothing is expanded.
+    ///
+    /// [`Cave::list_tags`]: granit_core::cave::Cave::list_tags
+    pub fn select_tag(&mut self, tag: String, cx: &mut Context<Self>) {
+        self.expanded = Some(tag);
+        self.reveal_pending = true;
+        self.refresh(cx);
+    }
+
+    /// The row of the expanded tag.
+    fn expanded_row(&self, cx: &App) -> Option<usize> {
+        let expanded = self.expanded.as_deref()?;
+        self.list
+            .read(cx)
+            .delegate()
+            .rows
+            .iter()
+            .position(|row| matches!(row, TagRow::Tag { name, .. } if name == expanded))
     }
 
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
@@ -260,6 +296,18 @@ impl TagsPanel {
         self.activate(row, cx);
     }
 
+    /// The tag whose notes are listed, for tests.
+    #[cfg(test)]
+    pub fn expanded_tag(&self) -> Option<&str> {
+        self.expanded.as_deref()
+    }
+
+    /// The Kit list's selected row, for tests.
+    #[cfg(test)]
+    pub fn selected_row(&self, cx: &App) -> Option<usize> {
+        self.list.read(cx).selected_index().map(|ix| ix.row)
+    }
+
     /// The rows as text, for tests: `tag (n)` and, indented, the notes of
     /// the expanded tag.
     #[cfg(test)]
@@ -278,7 +326,17 @@ impl TagsPanel {
 }
 
 impl Render for TagsPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A tag revealed by `select_tag`: select its row and scroll it to the
+        // top, so its notes show below it. The Kit list scrolls when it is
+        // laid out, later in this same frame.
+        if let Some(row) = self.scroll_to.take() {
+            self.list.update(cx, |list, cx| {
+                let ix = IndexPath::new(row);
+                list.set_selected_index(Some(ix), window, cx);
+                list.scroll_to_item(ix, ScrollStrategy::Top, window, cx);
+            });
+        }
         div()
             .size_full()
             .flex()

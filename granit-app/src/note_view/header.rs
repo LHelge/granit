@@ -931,7 +931,8 @@ impl NoteView {
     /// until the pill is hovered (`Header::hovered_tag`, kept by `on_hover`,
     /// since a hover style cannot change the layout): then it grows in at
     /// the right end, so the pill's padding is even and its left edge stays
-    /// under the pointer.
+    /// under the pointer. A click on the pill (not its remove button) shows
+    /// the tag in the Tags panel (`NoteViewEvent::OpenTag`).
     fn render_tags(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let (muted, foreground) = (theme.muted_foreground, theme.foreground);
@@ -951,59 +952,68 @@ impl NoteView {
                 .text_size(ui::TEXT_META)
                 .text_color(muted)
         };
-        let pills: Vec<AnyElement> = tags
-            .into_iter()
-            .enumerate()
-            .map(|(ix, tag)| {
-                let remove = tag.clone();
-                let hovered = self.header.hovered_tag.as_ref() == Some(&tag);
-                let name = tag.clone();
-                pill()
-                    .id(("tag-pill", ix))
-                    .debug_selector(move || format!("tag-pill-{ix}"))
-                    .bg(tag_tint)
-                    .text_color(tag_color)
-                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
-                        let hovered = &mut this.header.hovered_tag;
-                        if *over {
-                            *hovered = Some(name.clone());
-                        } else if hovered.as_ref() == Some(&name) {
-                            *hovered = None;
-                        }
-                        cx.notify();
-                    }))
-                    .child(SharedString::from(tag))
-                    // The remove button takes no room until the pill is
-                    // hovered, then grows in at its right end.
-                    .child(
-                        div()
-                            .id(("remove-tag", ix))
-                            .debug_selector(move || format!("remove-tag-{ix}"))
-                            .flex_none()
-                            .h(px(14.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .cursor_pointer()
-                            .map(|button| {
-                                if hovered {
-                                    // 4 px from the name, 4 px nearer the edge.
-                                    button.w(px(14.)).ml(px(4.)).mr(px(-4.))
-                                } else {
-                                    button.w(px(0.)).invisible()
-                                }
-                            })
-                            .hover(move |button| button.text_color(foreground))
-                            .tooltip(|window, cx| Tooltip::new("Remove tag").build(window, cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.edit_header(HeaderEdit::RemoveTag(remove.clone()), cx)
-                            }))
-                            .child(Icon::new(IconName::Close).with_size(px(10.))),
-                    )
-                    .into_any_element()
-            })
-            .collect();
+        let pills: Vec<AnyElement> =
+            tags.into_iter()
+                .enumerate()
+                .map(|(ix, tag)| {
+                    let remove = tag.clone();
+                    let hovered = self.header.hovered_tag.as_ref() == Some(&tag);
+                    let name = tag.clone();
+                    let open = tag.clone();
+                    pill()
+                        .id(("tag-pill", ix))
+                        .debug_selector(move || format!("tag-pill-{ix}"))
+                        .bg(tag_tint)
+                        .text_color(tag_color)
+                        .cursor_pointer()
+                        // A click on the name shows the tag in the Tags panel.
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(NoteViewEvent::OpenTag(open.clone()))
+                        }))
+                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            let hovered = &mut this.header.hovered_tag;
+                            if *over {
+                                *hovered = Some(name.clone());
+                            } else if hovered.as_ref() == Some(&name) {
+                                *hovered = None;
+                            }
+                            cx.notify();
+                        }))
+                        .child(SharedString::from(tag))
+                        // The remove button takes no room until the pill is
+                        // hovered, then grows in at its right end.
+                        .child(
+                            div()
+                                .id(("remove-tag", ix))
+                                .debug_selector(move || format!("remove-tag-{ix}"))
+                                .flex_none()
+                                .h(px(14.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .cursor_pointer()
+                                .map(|button| {
+                                    if hovered {
+                                        // 4 px from the name, 4 px nearer the edge.
+                                        button.w(px(14.)).ml(px(4.)).mr(px(-4.))
+                                    } else {
+                                        button.w(px(0.)).invisible()
+                                    }
+                                })
+                                .hover(move |button| button.text_color(foreground))
+                                .tooltip(|window, cx| Tooltip::new("Remove tag").build(window, cx))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    // Only removes: the pill's own click (open
+                                    // the tag) must not follow.
+                                    cx.stop_propagation();
+                                    this.edit_header(HeaderEdit::RemoveTag(remove.clone()), cx)
+                                }))
+                                .child(Icon::new(IconName::Close).with_size(px(10.))),
+                        )
+                        .into_any_element()
+                })
+                .collect();
         // "Add tag" is a dashed pill until it is clicked.
         let add = if self.header.adding_tag {
             div()
