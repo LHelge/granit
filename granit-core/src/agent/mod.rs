@@ -3,6 +3,7 @@ pub mod approval;
 mod error;
 pub mod prompt;
 pub mod tools;
+pub mod usage;
 pub mod vectordb;
 
 pub use crate::state::SharedCave;
@@ -10,6 +11,7 @@ pub use activity::{thought_label, THOUGHT_TAIL_LINES};
 pub use activity::{tool_phrase, ReplyActivity};
 pub use approval::{ApprovalRequest, Approver, DeleteSubject};
 pub use error::AgentError;
+pub use usage::{ConversationUsage, TokenCounts, TurnUsage};
 
 use granit_types::AttachedNote;
 
@@ -19,7 +21,7 @@ use granit_types::{AgentConfig, AgentMode, ProviderConfig, ReasoningEffort, Tool
 use rig_agent::tool::server::ToolServer;
 /// A conversation message, as the history and [`FinishedTurn`] hold it.
 pub use rig_core::completion::message::Message;
-use rig_core::completion::{Effort, GenerationOptions, OnUnsupported, Reasoning};
+use rig_core::completion::{CacheRetention, Effort, GenerationOptions, OnUnsupported, Reasoning};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{self, Anthropic};
 use rig_core::providers::gemini::{Gemini, GeminiConfig};
@@ -58,6 +60,9 @@ pub struct Agent {
     history_len: usize,
     max_history: usize,
     max_turns: usize,
+    /// The model's context window from rig's catalog, `None` when the
+    /// catalog does not list the model ([`context_window`]).
+    context_window: Option<u64>,
 }
 
 impl std::fmt::Debug for Agent {
@@ -136,42 +141,53 @@ impl Agent {
             AgentMode::Ask => vector_index,
             AgentMode::Agent => None,
         };
+        let model = completion_model(&entry.provider, model);
+        let window = context_window(&model);
         let inner = configure_agent(
-            completion_model(&entry.provider, model),
+            model,
             cave_tools,
             &system_prompt,
             vector_index,
             rag_top_n,
-            reasoning_options(config.reasoning),
+            generation_options(config.reasoning, caches_prompts(&entry.provider)),
         );
 
-        Ok(Self::with_inner(inner, cave, config))
+        Ok(Self::with_inner(inner, cave, config, window))
     }
 
     /// An agent over `model` instead of a configured provider: `config`'s
-    /// toolset (without semantic search) and limits, `system_prompt` as it
-    /// is, and no reasoning option. For tests, which pass rig's
-    /// `MockCompletionModel`, and hosts that bring a model of their own.
+    /// toolset (without semantic search), limits and generation options
+    /// ([`generation_options`], caching on), and `system_prompt` as it is. For tests,
+    /// which pass rig's `MockCompletionModel`, and hosts that bring a model
+    /// of their own.
     pub fn with_model(
         model: impl Into<DynModel<Completion>>,
         cave: SharedCave,
         config: &AgentConfig,
         system_prompt: &str,
     ) -> Self {
+        let model = model.into();
+        let window = context_window(&model);
         let inner = configure_agent(
-            model.into(),
+            model,
             tools::build_toolset(cave.clone(), config, None),
             system_prompt,
             None,
             0,
-            None,
+            generation_options(config.reasoning, true),
         );
-        Self::with_inner(inner, cave, config)
+        Self::with_inner(inner, cave, config, window)
     }
 
     /// An agent over the built rig agent `inner`, whose tools work on
-    /// `cave`, with an empty history and `config`'s limits.
-    fn with_inner(inner: rig_agent::Agent, cave: SharedCave, config: &AgentConfig) -> Self {
+    /// `cave`, with an empty history, `config`'s limits and the model's
+    /// `context_window`.
+    fn with_inner(
+        inner: rig_agent::Agent,
+        cave: SharedCave,
+        config: &AgentConfig,
+        context_window: Option<u64>,
+    ) -> Self {
         Self {
             inner,
             cave,
@@ -179,7 +195,14 @@ impl Agent {
             history_len: 0,
             max_history: config.max_history,
             max_turns: config.max_turns,
+            context_window,
         }
+    }
+
+    /// The model's context window in tokens, from rig's catalog; `None`
+    /// when the catalog does not list the model.
+    pub fn context_window(&self) -> Option<u64> {
+        self.context_window
     }
 
     /// Record a turn, so the next message sees it: the messages of a
@@ -249,12 +272,18 @@ impl Agent {
             .stream();
         let mut items = ItemMapper {
             approvals: Some(approvals.clone()),
+            context_window: self.context_window,
             ..ItemMapper::default()
         };
         Ok(AgentStream {
             inner: Box::pin(stream.map(move |item| {
-                item.map(|item| items.map(item))
-                    .map_err(|e| AgentError::Stream(e.to_string()))
+                item.map(|item| items.map(item)).map_err(|e| {
+                    let error = AgentError::from(e);
+                    if let AgentError::ContextOverflow(reason) = &error {
+                        log::warn!("The conversation outgrew the model's context: {reason}");
+                    }
+                    error
+                })
             })),
             approvals,
             requests: Some(requests),
@@ -279,6 +308,8 @@ struct ItemMapper {
     ended_live: HashMap<String, usize>,
     /// The run's approvals, which know the calls the user denied.
     approvals: Option<std::sync::Arc<approval::Approvals>>,
+    /// The model's context window, for the finished turn's usage.
+    context_window: Option<u64>,
 }
 
 impl ItemMapper {
@@ -303,9 +334,13 @@ impl ItemMapper {
     ///   (a redacted thought streams no text), each of its deltas one with
     ///   the text.
     /// - The committed `ToolCall` only records the call's main argument.
+    /// - The final response is [`AgentStreamItem::Done`] with the run's
+    ///   messages and usage ([`TurnUsage::of_run`]: its totals, the input
+    ///   tokens of its last model call, the model's context window).
     /// - The rest of the provider's events (`StreamEvent::{Start}` of other
-    ///   parts, `Arguments`, `End`), `ToolExecutionCommitted`,
-    ///   `CompletionCall` usage and the rest are `Other`.
+    ///   parts, `Arguments`, `End`), `ToolExecutionCommitted`, the per-call
+    ///   `CompletionCall` usage (the final response has it all) and the
+    ///   rest are `Other`.
     fn map(&mut self, item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
         use rig_agent::agent::MultiTurnStreamItem;
         use rig_core::streaming::{Item, PartKind, StreamEvent};
@@ -363,6 +398,7 @@ impl ItemMapper {
                 self.end(&tool_result)
             }
             MultiTurnStreamItem::FinalResponse(response) => AgentStreamItem::Done(FinishedTurn {
+                usage: TurnUsage::of_run(&response, self.context_window),
                 messages: response.messages,
             }),
             _ => AgentStreamItem::Other,
@@ -504,46 +540,85 @@ fn anthropic_completion_model(
 
 /// Apply the provider-independent agent configuration — preamble, toolset,
 /// optional RAG dynamic context and the generation options (see
-/// [`reasoning_options`]) — to a rig agent over `model`.
+/// [`generation_options`]) — to a rig agent over `model`.
 fn configure_agent(
     model: DynModel<Completion>,
     cave_tools: ToolServer,
     system_prompt: &str,
     vector_index: Option<CaveVectorIndex>,
     rag_top_n: usize,
-    options: Option<GenerationOptions>,
+    options: GenerationOptions,
 ) -> rig_agent::Agent {
-    let mut builder = rig_agent::AgentBuilder::new(model).preamble(system_prompt);
+    let mut builder = rig_agent::AgentBuilder::new(model)
+        .preamble(system_prompt)
+        .options(options);
     if let Some(index) = vector_index {
         builder = builder.dynamic_context(rag_top_n, index);
-    }
-    if let Some(options) = options {
-        builder = builder.options(options);
     }
     builder.tool_server_handle(cave_tools.run()).build()
 }
 
-/// The generation options every request carries for `effort`: none for
-/// `Auto` (the provider's default, as before the setting existed), else
-/// rig's portable reasoning option, `Off` or an effort level, which each
-/// provider maps to its own field (Anthropic's adaptive thinking, Ollama's
-/// `think`, OpenAI's `reasoning_effort`, …).
+/// The context window of `model` in tokens, from rig's catalog
+/// (`DynModel::spec`: the built-in catalog's entry for the provider's
+/// catalog key, `model.name()`, and the model id); `None` for a model the
+/// catalog does not list, such as most local Ollama models.
+fn context_window(model: &DynModel<Completion>) -> Option<u64> {
+    model.spec()?.context_window.map(u64::from)
+}
+
+/// The generation options every request carries:
 ///
-/// A model that cannot honour it (one that does not reason, or cannot stop
-/// reasoning) skips it with a warning instead of failing the request
-/// (`OnUnsupported::Ignore`), so it still answers.
-fn reasoning_options(effort: ReasoningEffort) -> Option<GenerationOptions> {
+/// - Prompt caching, when `cache`, whatever the effort: rig's portable `CacheRetention::Short`, which
+///   each provider maps to its own (Anthropic's top-level `cache_control`
+///   breakpoint, OpenAI's in-memory retention, OpenRouter's
+///   `cache_control` on Anthropic upstreams; omitted where caching is
+///   implicit, as on Gemini). The unchanged prefix of a growing
+///   conversation (system prompt, tools, earlier turns) is then read from
+///   the cache instead of paid for in full.
+/// - The reasoning for `effort`: none for `Auto` (the provider's default,
+///   as before the setting existed), else rig's portable reasoning option,
+///   `Off` or an effort level (Anthropic's adaptive thinking, Ollama's
+///   `think`, OpenAI's `reasoning_effort`, …).
+///
+/// An option a model cannot honour (a model that does not reason, or
+/// cannot stop reasoning, or has no cache control) is skipped with a
+/// warning instead of failing the request (`OnUnsupported::Ignore`), so it
+/// still answers. Options that set anything turn on rig's catalog checks,
+/// which only ever leave out what the request sets from a typed source;
+/// the agent sets no `temperature` or `top_p`, and the tools are always
+/// sent as they are, so caching alone changes nothing else in a request.
+///
+/// `cache` is false for an OpenAI-compatible endpoint ([`caches_prompts`]).
+fn generation_options(effort: ReasoningEffort, cache: bool) -> GenerationOptions {
+    let mut options = GenerationOptions::default().on_unsupported(OnUnsupported::Ignore);
+    if cache {
+        options = options.cache(CacheRetention::Short);
+    }
     let reasoning = match effort {
-        ReasoningEffort::Auto => return None,
+        ReasoningEffort::Auto => return options,
         ReasoningEffort::Off => Reasoning::Off,
         ReasoningEffort::Low => Reasoning::Effort(Effort::Low),
         ReasoningEffort::Medium => Reasoning::Effort(Effort::Medium),
         ReasoningEffort::High => Reasoning::Effort(Effort::High),
     };
-    Some(
-        GenerationOptions::default()
-            .reasoning(reasoning)
-            .on_unsupported(OnUnsupported::Ignore),
+    options.reasoning(reasoning)
+}
+
+/// Whether requests to `provider` ask for prompt caching: every hosted
+/// provider, not Ollama or an OpenAI-compatible endpoint.
+///
+/// - Ollama: rig's native wire refuses every retention ("Ollama has no
+///   prompt cache retention"), so asking would only log a warning on every
+///   model call; Ollama reuses the loaded prompt by itself.
+/// - OpenAI-compatible: rig cannot tell what such a server is, so it would
+///   send OpenAI's own `prompt_cache_retention` field for a model it does
+///   not list, which a strict server (Groq, for one) refuses with an error
+///   instead of ignoring; these servers cache implicitly where they cache
+///   at all.
+fn caches_prompts(provider: &ProviderConfig) -> bool {
+    !matches!(
+        provider,
+        ProviderConfig::Ollama { .. } | ProviderConfig::OpenAiCompatible { .. }
     )
 }
 
@@ -651,6 +726,10 @@ pub struct FinishedTurn {
     /// result, without the history the run started from. What a host hands
     /// to [`Agent::record_turn`], unmodified.
     pub messages: Vec<Message>,
+    /// The tokens the run used, as the provider reported them, and how
+    /// full the model's context is now; for the chat's meter
+    /// ([`ConversationUsage::record`]).
+    pub usage: TurnUsage,
 }
 
 /// A type-erased stream over agent responses.
@@ -1342,7 +1421,8 @@ mod tests {
         assert_eq!(
             done,
             AgentStreamItem::Done(FinishedTurn {
-                messages: response.messages
+                messages: response.messages,
+                ..FinishedTurn::default()
             })
         );
     }
@@ -1751,8 +1831,14 @@ mod tests {
     }
 
     #[test]
-    fn each_reasoning_effort_maps_to_rigs_option_and_auto_to_none() {
-        assert_eq!(reasoning_options(ReasoningEffort::Auto), None);
+    fn each_reasoning_effort_maps_to_rigs_option_and_caching_is_always_asked() {
+        let cached = || {
+            GenerationOptions::default()
+                .cache(CacheRetention::Short)
+                .on_unsupported(OnUnsupported::Ignore)
+        };
+        // Auto sends no reasoning, but still the cache.
+        assert_eq!(generation_options(ReasoningEffort::Auto, true), cached());
         let expected = [
             (ReasoningEffort::Off, Reasoning::Off),
             (ReasoningEffort::Low, Reasoning::Effort(Effort::Low)),
@@ -1760,22 +1846,336 @@ mod tests {
             (ReasoningEffort::High, Reasoning::Effort(Effort::High)),
         ];
         for (effort, reasoning) in expected {
-            let options = reasoning_options(effort).expect("an option is sent");
+            let options = generation_options(effort, true);
             assert_eq!(options.reasoning, Some(reasoning), "{effort:?}");
-            // A model that cannot honour it still answers.
+            assert_eq!(options.cache, Some(CacheRetention::Short), "{effort:?}");
+            // A model that cannot honour them still answers.
             assert_eq!(
                 options.unsupported_policy(),
                 OnUnsupported::Ignore,
                 "{effort:?}"
             );
-            // Nothing but the reasoning is set.
+            // Nothing but the reasoning and the cache is set.
+            assert_eq!(options, cached().reasoning(reasoning));
+            // Without caching, only the reasoning.
             assert_eq!(
-                options,
+                generation_options(effort, false),
                 GenerationOptions::default()
                     .reasoning(reasoning)
                     .on_unsupported(OnUnsupported::Ignore)
             );
         }
+        assert_eq!(generation_options(ReasoningEffort::Auto, false).cache, None);
+    }
+
+    #[test]
+    fn every_hosted_provider_asks_for_caching() {
+        for provider in [
+            ProviderConfig::Anthropic {
+                api_key: "k".into(),
+            },
+            ProviderConfig::OpenAi {
+                api_key: "k".into(),
+            },
+            ProviderConfig::Gemini {
+                api_key: "k".into(),
+            },
+            ProviderConfig::Mistral {
+                api_key: "k".into(),
+            },
+            ProviderConfig::OpenRouter {
+                api_key: "k".into(),
+            },
+        ] {
+            assert!(caches_prompts(&provider), "{provider:?}");
+        }
+        assert!(!caches_prompts(&ProviderConfig::Ollama { base_url: None }));
+        assert!(!caches_prompts(&ProviderConfig::OpenAiCompatible {
+            api_key: "k".into(),
+            base_url: "http://localhost:1234/v1".into(),
+        }));
+    }
+
+    #[tokio::test]
+    async fn rigs_ollama_wire_refuses_a_cache_retention() {
+        // Why Ollama is not asked: under the default `Error` policy the
+        // option fails the request before anything is sent (nothing listens
+        // on port 9 of the loopback address).
+        let model = completion_model(
+            &ProviderConfig::Ollama {
+                base_url: Some("http://127.0.0.1:9".into()),
+            },
+            "llama3.2",
+        );
+        let request = rig_core::completion::CompletionRequest::new("hi")
+            .options(GenerationOptions::default().cache(CacheRetention::Short));
+        let error = model.call(request).await.unwrap_err().to_string();
+        assert!(error.contains("no prompt cache retention"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn every_request_of_a_run_asks_for_the_cache() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+
+        let model = MockCompletionModel::from_stream_turns([vec![
+            MockStreamEvent::text("Hi."),
+            MockStreamEvent::final_response_with_default_usage(),
+        ]]);
+        // The default effort is Auto, which sends no reasoning option.
+        let config = AgentConfig::default();
+        assert_eq!(config.reasoning, ReasoningEffort::Auto);
+        let agent = Agent::with_model(model.clone(), empty_cave(), &config, "You are a test.");
+        agent
+            .stream_with_history("Hello", Vec::new())
+            .await
+            .unwrap()
+            .collect_with(|_| {}, |_| {})
+            .await
+            .unwrap();
+        let requests = model.requests();
+        assert_eq!(requests[0].options.cache, Some(CacheRetention::Short));
+        assert_eq!(requests[0].options.reasoning, None);
+    }
+
+    /// Send `request` through `model` to a loopback server that answers
+    /// 400, and return the JSON body it received.
+    fn request_body_of(
+        request: rig_core::completion::CompletionRequest,
+        model: impl FnOnce(&str) -> DynModel<Completion>,
+    ) -> serde_json::Value {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut received = Vec::new();
+            let mut buf = [0u8; 4096];
+            let body_start = loop {
+                let n = socket.read(&mut buf).unwrap();
+                assert!(n > 0, "the request ends before its body");
+                received.extend_from_slice(&buf[..n]);
+                if let Some(at) = received.windows(4).position(|w| w == b"\r\n\r\n") {
+                    break at + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&received[..body_start]).to_lowercase();
+            let length: usize = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length:"))
+                .map(|value| value.trim().parse().unwrap())
+                .expect("a content-length");
+            while received.len() < body_start + length {
+                let n = socket.read(&mut buf).unwrap();
+                assert!(n > 0, "the body is cut short");
+                received.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 2\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{}")
+                .unwrap();
+            serde_json::from_slice(&received[body_start..body_start + length]).unwrap()
+        });
+
+        let model = model(&base_url);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let result = runtime.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(10), model.call(request)).await
+        });
+        assert!(
+            matches!(result, Ok(Err(_))),
+            "the error status fails the call"
+        );
+        server.join().unwrap()
+    }
+
+    #[test]
+    fn an_anthropic_request_carries_a_cache_breakpoint() {
+        let anthropic = |base_url: &str| -> DynModel<Completion> {
+            let client = anthropic::AnthropicConfig::new("test-key")
+                .with_base_url(base_url)
+                .client();
+            anthropic_completion_model(&client, "claude-sonnet-5-5").into()
+        };
+        let request = |options| rig_core::completion::CompletionRequest::new("hi").options(options);
+
+        let body = request_body_of(
+            request(generation_options(ReasoningEffort::Auto, true)),
+            anthropic,
+        );
+        assert_eq!(
+            body.get("cache_control"),
+            Some(&serde_json::json!({"type": "ephemeral"})),
+            "{body}"
+        );
+
+        // Without the option, no breakpoint.
+        let body = request_body_of(
+            request(generation_options(ReasoningEffort::Auto, false)),
+            anthropic,
+        );
+        assert!(!body.to_string().contains("cache_control"), "{body}");
+    }
+
+    #[test]
+    fn the_context_window_comes_from_rigs_catalog() {
+        let window = |provider: ProviderConfig, model: &str| {
+            context_window(&completion_model(&provider, model))
+        };
+        let anthropic = || ProviderConfig::Anthropic {
+            api_key: "k".into(),
+        };
+        let known = window(anthropic(), "claude-sonnet-5-5");
+        assert!(known.is_some_and(|tokens| tokens >= 100_000), "{known:?}");
+        assert_eq!(window(anthropic(), "claude-unknown-9"), None);
+        assert_eq!(
+            window(ProviderConfig::Ollama { base_url: None }, "my-local-model"),
+            None
+        );
+    }
+
+    #[tokio::test]
+    async fn a_finished_run_reports_its_usage_and_the_last_calls_context() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+        use rig_core::completion::Usage;
+
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("target.md"), "The secret is 42.\n").unwrap();
+        let cave: SharedCave = std::sync::Arc::new(parking_lot::Mutex::new(Some(
+            crate::cave::Cave::open(dir.path().to_path_buf()).unwrap(),
+        )));
+        // Two model calls: a tool call, then the answer over a context that
+        // grew by the tool's result, partly read from the cache.
+        let model = MockCompletionModel::from_stream_turns([
+            vec![
+                MockStreamEvent::tool_call(
+                    "t1",
+                    "read_note",
+                    serde_json::json!({"slug": "target"}),
+                ),
+                MockStreamEvent::final_response(
+                    Usage::new()
+                        .input_tokens(1_000)
+                        .output_tokens(50)
+                        .total_tokens(1_050)
+                        .reasoning_tokens(20),
+                ),
+            ],
+            vec![
+                MockStreamEvent::text("It says 42."),
+                MockStreamEvent::final_response(
+                    Usage::new()
+                        .input_tokens(1_200)
+                        .output_tokens(10)
+                        .total_tokens(1_210)
+                        .cached_input_tokens(1_000),
+                ),
+            ],
+        ]);
+        let agent = Agent::with_model(model, cave, &AgentConfig::default(), "You are a test.");
+
+        let mut stream = agent
+            .stream_with_history("What does target say?", Vec::new())
+            .await
+            .unwrap();
+        let mut finished = None;
+        while let Some(item) = stream.next_item().await {
+            if let AgentStreamItem::Done(turn) = item.unwrap() {
+                finished = Some(turn);
+            }
+        }
+        let usage = finished.expect("the run finishes").usage;
+        assert_eq!(
+            usage.tokens,
+            TokenCounts {
+                input: Some(2_200),
+                cached: Some(1_000),
+                output: Some(60),
+                reasoning: Some(20),
+            }
+        );
+        assert_eq!(usage.context, Some(1_200), "the last call's input");
+        // rig's mock is no catalog model.
+        assert_eq!(usage.context_window, None);
+    }
+
+    #[test]
+    fn a_context_overflow_is_told_apart_from_other_failures() {
+        use rig_agent::run::PromptError;
+        use rig_core::error::ProviderError;
+
+        // Anthropic's words for it.
+        let overflow = PromptError::Provider(ProviderError::from_provider_body(
+            r#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 214000 tokens > 200000 maximum"}}"#,
+        ));
+        let error = AgentError::from(overflow);
+        assert!(matches!(error, AgentError::ContextOverflow(_)), "{error:?}");
+        let message = error.to_string();
+        assert!(message.contains("too long"), "{message}");
+        assert!(message.contains("new conversation"), "{message}");
+        assert!(
+            !message.contains("214000"),
+            "not the provider's text: {message}"
+        );
+
+        // A relayed report says so too.
+        let relayed = PromptError::Report(
+            rig_core::error::ErrorReport::new(rig_core::error::ErrorKind::ProviderResponse, "x")
+                .with_code("context_length_exceeded"),
+        );
+        assert!(matches!(
+            AgentError::from(relayed),
+            AgentError::ContextOverflow(_)
+        ));
+
+        // Anything else keeps rig's message.
+        let other = PromptError::Provider(ProviderError::from_provider_body(
+            r#"{"error":{"message":"No endpoints found that support tool use"}}"#,
+        ));
+        let error = AgentError::from(other);
+        assert!(matches!(error, AgentError::Stream(_)), "{error:?}");
+        assert!(error.to_string().contains("support tool use"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn an_overflowing_request_fails_the_stream_with_the_overflow() {
+        use futures::StreamExt;
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 65536];
+            let _ = socket.read(&mut buf).unwrap();
+            let body = r#"{"error":{"message":"This model's maximum context length is 8192 tokens.","type":"invalid_request_error","code":"context_length_exceeded"}}"#;
+            let response = format!(
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).unwrap();
+        });
+        let model = openai_compatible_client("test-key", &base_url).chat("some-model");
+        let agent = Agent::with_model(model, empty_cave(), &AgentConfig::default(), "Test.");
+        let mut stream = agent
+            .stream_with_history("Hello", Vec::new())
+            .await
+            .unwrap();
+        let mut failure = None;
+        while let Some(item) = stream.next().await {
+            if let Err(error) = item {
+                failure = Some(error);
+                break;
+            }
+        }
+        server.join().unwrap();
+        let failure = failure.expect("the stream fails");
+        assert!(
+            matches!(failure, AgentError::ContextOverflow(_)),
+            "{failure:?}"
+        );
     }
 
     #[tokio::test]
@@ -1798,9 +2198,9 @@ mod tests {
             "You are a test.",
             None,
             0,
-            reasoning_options(config.reasoning),
+            generation_options(config.reasoning, true),
         );
-        let agent = Agent::with_inner(inner, empty_cave(), &config);
+        let agent = Agent::with_inner(inner, empty_cave(), &config, None);
 
         let mut stream = agent
             .stream_with_history("Think hard", Vec::new())

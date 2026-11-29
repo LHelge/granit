@@ -20,6 +20,14 @@ Within a conversation the agent remembers not only what was said but also what i
 
 How much is kept is set by **Max history** on the **Agent** page of the settings (`agent.max_history`, see [[configuration]]), counted in messages, where every tool call and tool result counts as one. When the limit is reached, the oldest exchanges are forgotten whole. The memory lasts until **New conversation**, a change of provider, model or mode, another cave, or quitting Granit.
 
+## Context meter {#context-meter}
+
+Everything the agent remembers is sent to the model again with every message, so a long conversation fills the model's context. After the first reply, a small meter next to the send button shows how full it is: a thin bar and a percentage such as `42%` when Granit knows the model's context size, turning to the warning colour from 80 %, or just the token count (`18.4k`) for a model it does not know. Hover it for the details: the context in tokens, the input (and how much of it came from the provider's cache), output and reasoning tokens of the whole conversation, and an estimated price when one is known for the model. Providers that report no token counts, as Ollama and many OpenAI-compatible servers do while streaming, show no meter. It starts over with the conversation; a stopped or failed reply leaves it as it was.
+
+When the conversation no longer fits, the provider refuses the message and the chat says the conversation is too long; start a **New conversation** to go on.
+
+Granit asks every hosted provider (all but Ollama and an OpenAI-compatible endpoint) to cache the unchanged start of each request (the instructions, the tools and the earlier turns), so a long conversation is not paid for in full on every message where the provider supports it. There is no setting for it.
+
 ## Attaching notes
 
 Above the input, the open note is offered as a chip with a `+` button. Attaching it adds the note's current text — including edits not yet saved — and the text selected in the editor at that moment to every message you send, so the agent can work with exactly what you are looking at without being asked to read it. The conversation shows only what you typed.

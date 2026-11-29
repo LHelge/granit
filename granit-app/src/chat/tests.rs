@@ -8,7 +8,9 @@ use gpui::{
     point, px, AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext,
 };
 use gpui_kit::base::text::Link;
-use granit_core::agent::{AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message};
+use granit_core::agent::{
+    AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message, TokenCounts, TurnUsage,
+};
 use granit_core::cave::Cave;
 use granit_types::{AgentMode, AppConfig, ToolCallInfo};
 
@@ -323,6 +325,7 @@ async fn a_finished_reply_records_the_messages_of_its_run(cx: &mut TestAppContex
         text("Hello."),
         Ok(AgentStreamItem::Done(FinishedTurn {
             messages: messages.clone(),
+            ..FinishedTurn::default()
         })),
     ];
     let task = chat.update(cx, |chat, cx| {
@@ -353,6 +356,7 @@ async fn a_reply_of_a_reset_agent_is_not_recorded(cx: &mut TestAppContext) {
         text("Hello."),
         Ok(AgentStreamItem::Done(FinishedTurn {
             messages: vec![Message::user("hi"), Message::assistant("Hello.")],
+            ..FinishedTurn::default()
         })),
     ];
     let task = chat.update(cx, |chat, cx| {
@@ -1321,4 +1325,250 @@ async fn a_streamed_reply_with_reasoning_ends_its_thought_when_it_finishes(
         "{source}"
     );
     assert_eq!(status(&chat, cx), None);
+}
+
+/// A finished reply that used `input` tokens (`cached` of them from the
+/// cache) and `output`, with a last request of `context` tokens on a model
+/// whose window is `window`.
+fn done_with_usage(
+    input: u64,
+    cached: u64,
+    output: u64,
+    context: u64,
+    window: Option<u64>,
+) -> Result<AgentStreamItem, AgentError> {
+    Ok(AgentStreamItem::Done(FinishedTurn {
+        usage: TurnUsage {
+            tokens: TokenCounts {
+                input: Some(input),
+                cached: Some(cached),
+                output: Some(output),
+                reasoning: None,
+            },
+            context: Some(context),
+            context_window: window,
+            cost: Some(0.21),
+        },
+        // A finished run always committed its prompt and answer.
+        messages: vec![Message::user("hi"), Message::assistant("Reply.")],
+    }))
+}
+
+/// Stream `items` as a reply of the current agent and wait for the end.
+async fn stream_reply(
+    app: &App,
+    chat: &Entity<ChatPanel>,
+    items: Vec<Result<AgentStreamItem, AgentError>>,
+    cx: &mut TestAppContext,
+) {
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    let task = chat.update(cx, |chat, cx| {
+        chat.run_stream(
+            async move { Ok(AgentStream::from_items(items)) },
+            "hi".into(),
+            generation,
+            cx,
+        );
+        chat.take_stream().unwrap()
+    });
+    cx.executor().allow_parking();
+    task.await;
+    settle(app, cx);
+}
+
+fn meter(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Option<String> {
+    cx.read_entity(chat, |chat, _| chat.usage().label())
+}
+
+#[gpui::test]
+async fn the_meter_follows_the_conversations_usage(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    assert!(!drawn(&app, "chat-usage", cx), "hidden before any reply");
+
+    // A provider that reports no usage leaves it hidden.
+    stream_reply(
+        &app,
+        &chat,
+        vec![
+            text("Hi."),
+            Ok(AgentStreamItem::Done(FinishedTurn::default())),
+        ],
+        cx,
+    )
+    .await;
+    assert_eq!(meter(&chat, cx), None);
+    assert!(!drawn(&app, "chat-usage", cx));
+
+    // Two replies: their counts add up, the context is the last one's.
+    stream_reply(
+        &app,
+        &chat,
+        vec![
+            text("One."),
+            done_with_usage(40_000, 0, 1_000, 30_000, Some(200_000)),
+        ],
+        cx,
+    )
+    .await;
+    stream_reply(
+        &app,
+        &chat,
+        vec![
+            text("Two."),
+            done_with_usage(44_200, 40_000, 2_100, 84_200, Some(200_000)),
+        ],
+        cx,
+    )
+    .await;
+    assert_eq!(meter(&chat, cx).as_deref(), Some("42%"));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.usage().tooltip()),
+        [
+            "Context: 84.2k of 200k tokens",
+            "This conversation: 84.2k in (40.0k cached) · 3.1k out",
+            "About $0.42",
+        ]
+    );
+    assert!(drawn(&app, "chat-usage", cx));
+
+    // A stopped reply has no usage: the numbers stay.
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "more".into(), generation, cx);
+        chat.on_reply_text("Partial", cx);
+        chat.stop_by_user(cx);
+    });
+    assert_eq!(meter(&chat, cx).as_deref(), Some("42%"));
+    // So does a failed one.
+    stream_reply(
+        &app,
+        &chat,
+        vec![Err(AgentError::Stream("boom".into()))],
+        cx,
+    )
+    .await;
+    assert_eq!(meter(&chat, cx).as_deref(), Some("42%"));
+
+    // A new conversation starts the meter over.
+    chat.update(cx, |chat, cx| chat.new_conversation(cx));
+    assert_eq!(meter(&chat, cx), None);
+    assert!(!drawn(&app, "chat-usage", cx));
+
+    // A model the catalog does not know shows the tokens.
+    stream_reply(
+        &app,
+        &chat,
+        vec![done_with_usage(18_400, 0, 10, 18_400, None)],
+        cx,
+    )
+    .await;
+    assert_eq!(meter(&chat, cx).as_deref(), Some("18.4k"));
+    assert!(drawn(&app, "chat-usage", cx));
+}
+
+#[gpui::test]
+async fn a_mode_change_and_a_cave_switch_reset_the_meter(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let full = || vec![done_with_usage(170_000, 0, 10, 170_000, Some(200_000))];
+    stream_reply(&app, &chat, full(), cx).await;
+    assert_eq!(meter(&chat, cx).as_deref(), Some("85%"));
+    assert!(cx.read_entity(&chat, |chat, _| chat.usage().near_limit()));
+
+    let mode = cx.update(|cx| Host::core(cx).lock_config().agent.mode);
+    let other_mode = match mode {
+        AgentMode::Ask => AgentMode::Agent,
+        AgentMode::Agent => AgentMode::Ask,
+    };
+    chat.update(cx, |chat, cx| chat.select_mode(other_mode, cx));
+    cx.run_until_parked();
+    assert_eq!(meter(&chat, cx), None, "a mode change starts over");
+
+    stream_reply(&app, &chat, full(), cx).await;
+    assert!(meter(&chat, cx).is_some());
+    let other = fixture_cave();
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_cave(other.path().to_path_buf(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(meter(&chat, cx), None, "another cave starts over");
+}
+
+#[gpui::test]
+async fn the_meter_stays_left_of_the_send_button_in_the_narrowest_panel(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    cx.update(|cx| crate::config_ops::update_config(cx, |config| config.agent_panel.width = 240))
+        .unwrap();
+    stream_reply(
+        &app,
+        &chat,
+        vec![done_with_usage(
+            1_500_000,
+            0,
+            10,
+            1_234_567,
+            Some(2_000_000),
+        )],
+        cx,
+    )
+    .await;
+    app.draw(cx);
+    let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+    let meter = window
+        .debug_bounds("chat-usage")
+        .expect("the meter is drawn");
+    let send = window.debug_bounds("chat-send").expect("the send button");
+    assert!(meter.right() <= send.left(), "{meter:?} {send:?}");
+    assert!(
+        meter.size.width >= px(36.),
+        "the bar keeps its width: {meter:?}"
+    );
+}
+
+#[gpui::test]
+async fn after_a_skill_change_the_totals_follow_the_new_agents_history(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let turn = || {
+        vec![
+            text("Reply."),
+            done_with_usage(10_000, 0, 100, 10_000, Some(200_000)),
+        ]
+    };
+    stream_reply(&app, &chat, turn(), cx).await;
+    stream_reply(&app, &chat, turn(), cx).await;
+    let input =
+        |cx: &mut TestAppContext| cx.read_entity(&chat, |chat, _| chat.usage().tokens.input);
+    assert_eq!(input(cx), Some(20_000));
+
+    // A new skill resets the agent (its history goes) but leaves the chat.
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    cx.update(|cx| crate::cave_ops::create_agent_doc(crate::events::AgentDocKind::Skill, cx))
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.update(|cx| Host::core(cx).agent_generation()) > generation);
+    assert!(!cx
+        .read_entity(&chat, |chat, _| chat.transcript().to_string())
+        .is_empty());
+
+    // The next reply's totals are its own.
+    stream_reply(&app, &chat, turn(), cx).await;
+    assert_eq!(input(cx), Some(10_000));
+    assert_eq!(cx.read_entity(&chat, |chat, _| chat.usage().turns), 1);
+}
+
+#[gpui::test]
+async fn the_overflow_error_suggests_a_new_conversation(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    stream_reply(
+        &app,
+        &chat,
+        vec![Err(AgentError::ContextOverflow(
+            "prompt is too long: 214000 tokens > 200000 maximum".into(),
+        ))],
+        cx,
+    )
+    .await;
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(source.contains("> [!error]"), "{source}");
+    assert!(source.contains("Start a new conversation"), "{source}");
+    assert!(!source.contains("214000"), "{source}");
 }
