@@ -1,16 +1,17 @@
 ---
 id: t8d.wd
 title: "feat(chat): show how much of the model's context a conversation uses, and cache the prompt so long conversations cost less"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T01:00:24.401470908Z"
-updated: "2026-11-29T01:00:24.401470908Z"
+updated: "2026-11-29T07:10:37.278059676Z"
 tags:
   - agent
   - frontend
   - backend
 depends_on:
   - t8d.q6
+attempts: 1
 ---
 
 ## Summary

@@ -57,12 +57,13 @@ use gpui_kit::component::{
     menu::{DropdownMenu, PopupMenuItem},
     resizable::HandleEdge,
     text::{MarkdownExtensions, TextView, TextViewState},
+    tooltip::Tooltip,
     v_flex, ActiveTheme, Disableable, Icon, IconName, Sizable,
 };
 use gpui_kit::component::{shimmer::ShimmerText, spinner::Spinner};
 use granit_core::agent::{
-    build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver, Message,
-    ReplyActivity, THOUGHT_TAIL_LINES,
+    build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver,
+    ConversationUsage, Message, ReplyActivity, TurnUsage, THOUGHT_TAIL_LINES,
 };
 use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig};
 use log::warn;
@@ -103,6 +104,9 @@ const MIN_WIDTH: f32 = 240.;
 const MAX_WIDTH: f32 = 640.;
 /// The height of the panel's header, as the sidebar's and the note's.
 const HEADER_HEIGHT: gpui::Pixels = px(44.);
+/// The size of the context meter's bar in the composer's footer.
+const METER_WIDTH: f32 = 36.;
+const METER_HEIGHT: gpui::Pixels = px(4.);
 /// What the empty chat shows, and a few things to ask.
 const EMPTY_HINT: &str = "Ask about your notes";
 const EXAMPLE_PROMPTS: [&str; 3] = [
@@ -211,6 +215,9 @@ pub struct ChatPanel {
     /// The revision of the core's staged edits last announced (see
     /// [`Self::announce_staged`]).
     staged_revision: u64,
+    /// The tokens the conversation used and how full the model's context
+    /// is, for the meter in the composer's footer; reset with the chat.
+    usage: ConversationUsage,
     /// The prompt last handed to the agent, for tests.
     #[cfg(test)]
     last_prompt: Option<String>,
@@ -280,6 +287,7 @@ impl ChatPanel {
             before_send: None,
             review_card: Default::default(),
             staged_revision: Host::core(cx).pending_edits().revision(),
+            usage: ConversationUsage::default(),
             #[cfg(test)]
             last_prompt: None,
             running: None,
@@ -463,7 +471,7 @@ impl ChatPanel {
             // rig hands out no message list for a run that did not finish:
             // the prompt and the text that arrived stand for it.
             let turn = partial_turn(&exchange.message, &exchange.reply);
-            self.record(turn, exchange.generation, cx);
+            self.record(turn, None, exchange.generation, cx);
         }
         // Whatever the tools did before the stop, the views catch up.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
@@ -471,12 +479,23 @@ impl ChatPanel {
     }
 
     /// Record a turn's messages in the agent's history, unless the agent
-    /// was reset since the message was sent or the turn is empty.
-    fn record(&mut self, messages: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
+    /// was reset since the message was sent or the turn is empty, and its
+    /// `usage` (a finished run's) in the meter's totals, which follow that
+    /// history: they start over when the turn is the first of another
+    /// agent generation (a skill change resets the agent without clearing
+    /// the chat).
+    fn record(
+        &mut self,
+        messages: Vec<Message>,
+        usage: Option<TurnUsage>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         let core = Host::core(cx);
         if core.agent_generation() != generation || messages.is_empty() {
             return;
         }
+        self.usage.record_for(generation, usage.as_ref());
         #[cfg(test)]
         {
             self.recorded = Some(messages.clone());
@@ -491,6 +510,12 @@ impl ChatPanel {
     #[cfg(test)]
     pub fn recorded(&self) -> Option<&[Message]> {
         self.recorded.as_deref()
+    }
+
+    /// The conversation's usage, which the meter draws, for tests.
+    #[cfg(test)]
+    pub fn usage(&self) -> &ConversationUsage {
+        &self.usage
     }
 
     /// The font family and size the panel was last drawn with.
@@ -789,7 +814,7 @@ impl ChatPanel {
                 let alive = match item {
                     Some(Ok(AgentStreamItem::Other)) => Ok(()),
                     Some(Ok(AgentStreamItem::Done(turn))) => {
-                        finished = Some(turn.messages);
+                        finished = Some(turn);
                         break;
                     }
                     Some(Ok(item)) => {
@@ -809,8 +834,13 @@ impl ChatPanel {
                     return;
                 }
             }
-            let turn = finished.unwrap_or_else(|| partial_turn(&message, &reply));
-            this.update(cx, |this, cx| this.finish(turn, generation, cx))
+            // A stream that ended without finishing has no usage: the
+            // meter keeps what it showed.
+            let (turn, usage) = match finished {
+                Some(turn) => (turn.messages, Some(turn.usage)),
+                None => (partial_turn(&message, &reply), None),
+            };
+            this.update(cx, |this, cx| this.finish(turn, usage, generation, cx))
                 .ok();
         });
         self.stream = Some(task);
@@ -897,15 +927,22 @@ impl ChatPanel {
         Some(self.running.as_ref()?.activity.thought_tail()?.to_string())
     }
 
-    /// The reply is complete; `turn` is what the agent remembers of it.
-    fn finish(&mut self, turn: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
+    /// The reply is complete; `turn` is what the agent remembers of it,
+    /// `usage` what the finished run used (`None` when it did not finish).
+    fn finish(
+        &mut self,
+        turn: Vec<Message>,
+        usage: Option<TurnUsage>,
+        generation: u64,
+        cx: &mut Context<Self>,
+    ) {
         self.drop_stream();
         let mut running = self.running.take();
         self.announce_staged(cx);
         let mut pushed = self.transcript.finish_reply();
         pushed.push_str(&self.push_open_thought(running.as_mut(), cx));
         self.push_view(pushed, cx);
-        self.record(turn, generation, cx);
+        self.record(turn, usage, generation, cx);
         // Whatever the tools did, the views catch up once more at the end.
         CaveEvents::emit(CaveEvent::NotesChanged, cx);
         cx.notify();
@@ -944,10 +981,13 @@ impl ChatPanel {
         cx.notify();
     }
 
-    /// Empty the view (not the agent's history).
+    /// Empty the view (not the agent's history) and reset the context
+    /// meter: every way the conversation starts over comes through here (a
+    /// new conversation, a provider, model or mode change, another cave).
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.transcript.clear();
         self.links.clear();
+        self.usage = ConversationUsage::default();
         self.view.update(cx, |view, cx| view.set_text("", cx));
         self.follow_tail(cx);
         cx.notify();
@@ -1502,6 +1542,78 @@ impl ChatPanel {
         )
     }
 
+    /// The context meter of the composer's footer, once a reply of the
+    /// conversation reported its tokens (the core's [`ConversationUsage`]
+    /// decides what it says): with a known context window a thin bar
+    /// filled to the share used (in the warning colour from
+    /// [`granit_core::agent::usage::WARNING_PERCENT`]) and "42%", else the
+    /// token count ("18.4k"); its tooltip gives the breakdown.
+    ///
+    /// It does not grow and shrinks only once the pickers beside it are at
+    /// zero width (their `flex_1` has no basis), so they truncate first;
+    /// then its text is clipped away while the bar stays.
+    fn render_usage(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let label = self.usage.label()?;
+        let percent = self.usage.percent();
+        let lines: Vec<SharedString> = self
+            .usage
+            .tooltip()
+            .into_iter()
+            .map(SharedString::from)
+            .collect();
+        let theme = cx.theme();
+        let fill_color = if self.usage.near_limit() {
+            theme.warning
+        } else {
+            theme.muted_foreground
+        };
+        let bar = percent.map(|percent| {
+            let share = percent.min(100) as f32 / 100.;
+            div()
+                .flex_none()
+                .w(px(METER_WIDTH))
+                .h(METER_HEIGHT)
+                .rounded_full()
+                .overflow_hidden()
+                .bg(theme.border)
+                .child(
+                    div()
+                        .h_full()
+                        .w(px(METER_WIDTH * share))
+                        .rounded_full()
+                        .bg(fill_color),
+                )
+        });
+        Some(
+            h_flex()
+                .id("chat-usage")
+                .debug_selector(|| "chat-usage".into())
+                .min_w(px(if bar.is_some() { METER_WIDTH } else { 0. }))
+                .overflow_hidden()
+                .gap_1p5()
+                .px_1()
+                .text_size(ui::TEXT_META)
+                .text_color(theme.muted_foreground)
+                .children(bar)
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .child(SharedString::from(label)),
+                )
+                .tooltip(move |window, cx| {
+                    let lines = lines.clone();
+                    Tooltip::element(move |_, _| {
+                        v_flex()
+                            .py_0p5()
+                            .children(lines.iter().cloned().map(|line| div().child(line)))
+                    })
+                    .build(window, cx)
+                }),
+        )
+    }
+
     fn render_input(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let core = Host::core(cx);
         let selected_model = core.lock_config().agent.selected_model.clone();
@@ -1572,6 +1684,7 @@ impl ChatPanel {
         };
         let provider_button = self.render_provider_picker(cx);
         let attachments = self.render_attachments(cx);
+        let usage = self.render_usage(cx);
         let theme = cx.theme();
         // The composer: one card on the page surface inside the panel.
         v_flex()
@@ -1605,6 +1718,9 @@ impl ChatPanel {
                             .child(div().min_w_0().child(provider_button))
                             .child(div().min_w_0().child(model_button)),
                     )
+                    // The context meter, right-aligned next to the send
+                    // button.
+                    .children(usage)
                     // The selector lets tests find the button to click it.
                     .child(
                         div()
