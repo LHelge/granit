@@ -10,7 +10,9 @@
 //! - zorite-editor's actions carry no docs, so the formatting ones worth
 //!   listing are named in [`EDITOR_ACTIONS`], with their keys still read
 //!   from the keymap;
-//! - completion triggers are typed text, not bindings ([`TYPED`]).
+//! - completion triggers are typed text, not bindings ([`TYPED`]);
+//! - the chat composer's keys are handled by its input, not the keymap, so
+//!   they are a fixed list too ([`CHAT`]).
 //!
 //! Keys are drawn per OS with GPUI Kit's `Kbd::format` (`⌘B` on macOS,
 //! `Ctrl+B` elsewhere). Of an action bound on several keys the first one
@@ -52,6 +54,29 @@ const TYPED: &[(&str, &str)] = &[
     ("[[", "Wiki-link completion"),
     ("> [!", "Alert completion"),
     ("#", "Tag completion"),
+];
+
+/// A key of the chat's composer: typed text, or a keystroke in GPUI's
+/// notation, drawn per OS.
+#[derive(Clone, Copy, Debug)]
+enum ChatKey {
+    Typed(&'static str),
+    Keys(&'static str),
+}
+
+/// The chat composer's keys, listed under "Chat". The composer's input
+/// handles them itself (`chat/mod.rs`: `submit_on_enter`, `on_enter`, the
+/// panel's captured `MoveUp` / `MoveDown` / `Escape`), so they are not in
+/// the keymap and are kept here by hand.
+const CHAT: &[(ChatKey, &str)] = &[
+    (ChatKey::Typed("/"), "List tasks and commands (/clear)"),
+    (
+        ChatKey::Keys("enter"),
+        "Send, or pick the highlighted entry of the / list",
+    ),
+    (ChatKey::Keys("shift-enter"), "New line"),
+    (ChatKey::Keys("up down"), "Move through the / list"),
+    (ChatKey::Keys("escape"), "Close the / list"),
 ];
 
 /// A group of shortcuts shown as one section.
@@ -128,6 +153,24 @@ pub fn groups(cx: &App) -> Vec<ShortcutGroup> {
             .iter()
             .map(|(keys, description)| Shortcut {
                 keys: keys.to_string(),
+                description: description.to_string(),
+            })
+            .collect(),
+    });
+    groups.push(ShortcutGroup {
+        title: "Chat",
+        shortcuts: CHAT
+            .iter()
+            .map(|(key, description)| Shortcut {
+                keys: match key {
+                    ChatKey::Typed(text) => text.to_string(),
+                    ChatKey::Keys(source) => source
+                        .split_whitespace()
+                        .filter_map(|key| Keystroke::parse(key).ok())
+                        .map(|key| Kbd::format(&key))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                },
                 description: description.to_string(),
             })
             .collect(),
@@ -329,7 +372,10 @@ mod tests {
         let _app = App::start(HostOptions::default(), StartupCave::None, cx);
         let groups = cx.update(|cx| groups(cx));
         let titles: Vec<&str> = groups.iter().map(|group| group.title).collect();
-        assert_eq!(titles, ["General", "Notes", "Formatting", "Completion"]);
+        assert_eq!(
+            titles,
+            ["General", "Notes", "Formatting", "Completion", "Chat"]
+        );
 
         let find = |title: &str, description: &str| {
             groups
@@ -369,6 +415,33 @@ mod tests {
             Some("> [!")
         );
         assert_eq!(find("Completion", "Tag completion").as_deref(), Some("#"));
+
+        // The chat composer's keys, a fixed list in the dialog's own order.
+        let chat: Vec<(String, String)> = groups
+            .iter()
+            .find(|group| group.title == "Chat")
+            .unwrap()
+            .shortcuts
+            .iter()
+            .map(|shortcut| (shortcut.keys.clone(), shortcut.description.clone()))
+            .collect();
+        let row = |keys: String, description: &str| (keys, description.to_string());
+        assert_eq!(
+            chat,
+            [
+                row("/".into(), "List tasks and commands (/clear)"),
+                row(
+                    drawn("enter"),
+                    "Send, or pick the highlighted entry of the / list"
+                ),
+                row(drawn("shift-enter"), "New line"),
+                row(
+                    format!("{} {}", drawn("up"), drawn("down")),
+                    "Move through the / list"
+                ),
+                row(drawn("escape"), "Close the / list"),
+            ]
+        );
 
         // The editor extras: `-d` is select next (it shadows zorite's
         // Duplicate, which is not listed), duplicate lines stays on

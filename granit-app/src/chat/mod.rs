@@ -233,7 +233,7 @@ impl ChatPanel {
             TextareaState::new(window, cx)
                 .auto_grow(3, 10)
                 .submit_on_enter(true)
-                .placeholder("Ask about your notes, or / for a task")
+                .placeholder("Ask about your notes, or / for a task or command")
         });
         let model_picker = model_picker::ModelPicker::new(window, cx);
         let subscriptions =
