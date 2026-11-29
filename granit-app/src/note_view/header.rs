@@ -96,6 +96,9 @@ pub(super) struct Header {
     tag_input: Entity<InputState>,
     /// Whether the "Add tag" pill has become the input.
     adding_tag: bool,
+    /// The tag whose pill the pointer is over: its remove button is laid
+    /// out only then (a hover style cannot change the layout).
+    hovered_tag: Option<String>,
     /// The height the title was last painted at, kept by the rename input.
     title_height: Rc<Cell<gpui::Pixels>>,
     /// The open icon picker, with its search input.
@@ -144,6 +147,7 @@ impl Header {
             rename: None,
             tag_input,
             adding_tag: false,
+            hovered_tag: None,
             title_height: Rc::new(Cell::new(TITLE_LINE)),
             icon_picker: None,
             backlinks_open: false,
@@ -159,6 +163,7 @@ impl Header {
         self.error = None;
         self.rename = None;
         self.adding_tag = false;
+        self.hovered_tag = None;
         self.icon_picker = None;
         self.backlinks_open = false;
         self.description = None;
@@ -920,9 +925,17 @@ impl NoteView {
     }
 
     /// The tag pills, each with a remove button, and the "Add tag" input.
+    ///
+    /// A pill is the tag's name (no `#`) in the tag colour on its tint, as
+    /// the editor colours inline `#tags`. Its remove button takes no room
+    /// until the pill is hovered (`Header::hovered_tag`, kept by `on_hover`,
+    /// since a hover style cannot change the layout): then it grows in at
+    /// the right end, so the pill's padding is even and its left edge stays
+    /// under the pointer.
     fn render_tags(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (surface, muted, foreground) = (theme.border, theme.muted_foreground, theme.foreground);
+        let (muted, foreground) = (theme.muted_foreground, theme.foreground);
+        let (tag_color, tag_tint) = (ui::tag_color(theme), ui::tag_tint(theme));
         let tags = self
             .header
             .info
@@ -943,25 +956,44 @@ impl NoteView {
             .enumerate()
             .map(|(ix, tag)| {
                 let remove = tag.clone();
-                let group = SharedString::from(format!("tag-pill-{ix}"));
+                let hovered = self.header.hovered_tag.as_ref() == Some(&tag);
+                let name = tag.clone();
                 pill()
-                    .group(group.clone())
-                    .gap_1()
-                    .bg(surface)
-                    .child(SharedString::from(format!("#{tag}")))
-                    // The remove button shows while the pill is hovered.
+                    .id(("tag-pill", ix))
+                    .debug_selector(move || format!("tag-pill-{ix}"))
+                    .bg(tag_tint)
+                    .text_color(tag_color)
+                    .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                        let hovered = &mut this.header.hovered_tag;
+                        if *over {
+                            *hovered = Some(name.clone());
+                        } else if hovered.as_ref() == Some(&name) {
+                            *hovered = None;
+                        }
+                        cx.notify();
+                    }))
+                    .child(SharedString::from(tag))
+                    // The remove button takes no room until the pill is
+                    // hovered, then grows in at its right end.
                     .child(
                         div()
                             .id(("remove-tag", ix))
+                            .debug_selector(move || format!("remove-tag-{ix}"))
                             .flex_none()
-                            .size(px(14.))
+                            .h(px(14.))
                             .flex()
                             .items_center()
                             .justify_center()
                             .rounded_full()
                             .cursor_pointer()
-                            .invisible()
-                            .group_hover(group, |button| button.visible())
+                            .map(|button| {
+                                if hovered {
+                                    // 4 px from the name, 4 px nearer the edge.
+                                    button.w(px(14.)).ml(px(4.)).mr(px(-4.))
+                                } else {
+                                    button.w(px(0.)).invisible()
+                                }
+                            })
                             .hover(move |button| button.text_color(foreground))
                             .tooltip(|window, cx| Tooltip::new("Remove tag").build(window, cx))
                             .on_click(cx.listener(move |this, _, _, cx| {

@@ -66,7 +66,7 @@ pub fn markdown_style(theme: &Theme) -> SyntaxStyle {
         code: theme.foreground,
         code_bg: ui::surface_panel(theme),
         link: theme.link,
-        tag: theme.info,
+        tag: ui::tag_color(theme),
         quote: theme.muted_foreground,
         alert_note: theme.info,
         alert_tip: theme.success,

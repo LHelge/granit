@@ -2385,3 +2385,37 @@ fn a_hovered_placeholder_link_in_a_template_is_never_broken(cx: &mut TestAppCont
     let kind = update_view(&app, cx, |view, _, cx| view.hovered_link(Some(&hit), cx));
     assert_eq!(kind, HoveredLink::Link);
 }
+
+#[gpui::test]
+fn a_tag_pill_shows_its_name_and_grows_its_remove_button_on_hover(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    update_view(&app, cx, |view, window, cx| {
+        view.type_tag("work", true, window, cx)
+    });
+    app.draw(cx);
+    let bounds = |selector: &'static str, cx: &mut TestAppContext| {
+        VisualTestContext::from_window(app.window, cx)
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn"))
+    };
+    let pill = bounds("tag-pill-0", cx);
+    assert_eq!(
+        bounds("remove-tag-0", cx).size.width,
+        px(0.),
+        "no room taken"
+    );
+
+    let mut vcx = VisualTestContext::from_window(app.window, cx);
+    vcx.simulate_mouse_move(pill.center(), None, Modifiers::none());
+    vcx.run_until_parked();
+    let _ = vcx.update(|window, cx| window.draw(cx));
+    let hovered = bounds("tag-pill-0", cx);
+    assert_eq!(hovered.origin.x, pill.origin.x, "the left edge stays");
+    assert!(hovered.size.width > pill.size.width, "the pill grows");
+    assert_eq!(bounds("remove-tag-0", cx).size.width, px(14.));
+
+    click_selector(&app, "remove-tag-0", cx);
+    assert!(header_tags(&app, cx).is_empty());
+}

@@ -178,6 +178,18 @@ pub fn accent_tint(theme: &Theme) -> Hsla {
     theme.primary.opacity(TINT_ALPHA)
 }
 
+/// The colour of tags: the editor's inline `#tags` and the note header's
+/// tag pills (the theme's `info`).
+pub fn tag_color(theme: &Theme) -> Hsla {
+    theme.info
+}
+
+/// The background of a tag pill: [`tag_color`] at 16 %, like the selected
+/// row's tint.
+pub fn tag_tint(theme: &Theme) -> Hsla {
+    tag_color(theme).opacity(TINT_ALPHA)
+}
+
 /// A ghost icon button of [`icon_button_size`] with an [`icon_size`] icon. Every icon
 /// button says what it does in its tooltip.
 pub fn icon_button(
