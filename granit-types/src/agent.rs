@@ -385,13 +385,20 @@ impl ProviderEntry {
     }
 }
 
-/// Configuration for the `web_search` tool (Brave Search).
+/// Configuration for the `web_search` tool: Brave Search with `api_key`,
+/// else the provider's own search when `provider_search` is on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebSearchConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub api_key: Option<String>,
     #[serde(default = "WebSearchConfig::default_max_results")]
     pub max_results: usize,
+    /// Without a Brave key, let the selected provider search the web
+    /// itself (Anthropic, OpenAI), billed by the provider per search. Off
+    /// by default, and left out of the YAML while off, so a cave written
+    /// before it existed loads and saves unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub provider_search: bool,
 }
 
 impl WebSearchConfig {
@@ -405,6 +412,7 @@ impl Default for WebSearchConfig {
         Self {
             api_key: None,
             max_results: Self::default_max_results(),
+            provider_search: false,
         }
     }
 }
@@ -1126,6 +1134,7 @@ mod tests {
                 web_search: WebSearchConfig {
                     api_key: Some("BSA-test-key".into()),
                     max_results: 10,
+                    provider_search: true,
                 },
                 web_fetch: WebFetchConfig {
                     max_output_chars: 50_000,
@@ -1146,6 +1155,24 @@ mod tests {
         assert_eq!(parsed.providers[1].name, Some("Claude".into()));
         assert!(!parsed.review_edits);
         assert_eq!(parsed, config);
+    }
+
+    #[test]
+    fn provider_search_is_off_by_default_and_written_only_when_on() {
+        // A config written before the field existed has it off.
+        let parsed: WebSearchConfig = serde_yml::from_str("max_results: 3\n").unwrap();
+        assert!(!parsed.provider_search);
+        // Off, it is left out, so such a config saves unchanged.
+        let yaml = serde_yml::to_string(&WebSearchConfig::default()).unwrap();
+        assert!(!yaml.contains("provider_search"), "{yaml}");
+
+        let on = WebSearchConfig {
+            provider_search: true,
+            ..WebSearchConfig::default()
+        };
+        let yaml = serde_yml::to_string(&on).unwrap();
+        assert!(yaml.contains("provider_search: true"), "{yaml}");
+        assert_eq!(serde_yml::from_str::<WebSearchConfig>(&yaml).unwrap(), on);
     }
 
     #[test]

@@ -252,6 +252,143 @@ fn a_removed_tool_name_in_disabled_tools_disables_nothing() {
 }
 
 #[test]
+fn web_search_is_brave_with_a_key_else_the_providers_own_else_none() {
+    use granit_types::{ProviderConfig, ProviderEntry};
+
+    let key = "k".to_string();
+    let providers = [
+        (ProviderConfig::Ollama { base_url: None }, false),
+        (
+            ProviderConfig::Anthropic {
+                api_key: key.clone(),
+            },
+            true,
+        ),
+        (
+            ProviderConfig::OpenAi {
+                api_key: key.clone(),
+            },
+            true,
+        ),
+        (
+            ProviderConfig::Gemini {
+                api_key: key.clone(),
+            },
+            false,
+        ),
+        (
+            ProviderConfig::Mistral {
+                api_key: key.clone(),
+            },
+            false,
+        ),
+        (
+            ProviderConfig::OpenRouter {
+                api_key: key.clone(),
+            },
+            false,
+        ),
+        (
+            ProviderConfig::OpenAiCompatible {
+                api_key: key.clone(),
+                base_url: "http://localhost:1234/v1".into(),
+            },
+            false,
+        ),
+    ];
+    assert_eq!(providers.len(), ProviderConfig::TYPES.len());
+    let modes = [AgentMode::Agent, AgentMode::Ask];
+    for (provider, searches) in providers {
+        for brave_key in [None, Some(""), Some("  "), Some("BSA-key")] {
+            for provider_search in [false, true] {
+                for disabled in [false, true] {
+                    for mode in modes {
+                        let mut config = AgentConfig {
+                            providers: vec![ProviderEntry {
+                                name: None,
+                                provider: provider.clone(),
+                            }],
+                            selected_provider: 0,
+                            mode,
+                            ..AgentConfig::default()
+                        };
+                        let web_search = &mut config.tool_config.web_search;
+                        web_search.api_key = brave_key.map(String::from);
+                        web_search.provider_search = provider_search;
+                        if disabled {
+                            config.disabled_tools.push("web_search".into());
+                        }
+                        let has_key = brave_key.is_some_and(|key| !key.trim().is_empty());
+                        let backend = match (has_key, provider_search && searches) {
+                            (true, _) => Some(WebSearchSource::Brave),
+                            (false, true) => Some(WebSearchSource::Provider),
+                            (false, false) => None,
+                        };
+                        let case = format!(
+                            "{provider:?} key={brave_key:?} provider_search={provider_search} \
+                             disabled={disabled}"
+                        );
+                        assert_eq!(web_search_backend(&config), backend, "{case}");
+                        assert_eq!(selected_provider_searches(&config), searches, "{case}");
+                        let source = backend.filter(|_| !disabled);
+                        assert_eq!(web_search_source(&config), source, "{case}");
+                        // The prompt lists web_search whichever search backs it.
+                        let listed = enabled_tool_names(&config, false)
+                            .iter()
+                            .any(|name| name == "web_search");
+                        assert_eq!(listed, source.is_some(), "{case}");
+                    }
+                }
+            }
+        }
+    }
+
+    // A selected provider out of range has no search of its own.
+    let config = AgentConfig {
+        selected_provider: 9,
+        ..AgentConfig::default()
+    };
+    assert_eq!(web_search_backend(&config), None);
+}
+
+/// The names of the tools [`build_toolset`] registers for `config`.
+async fn registered_names(config: &AgentConfig) -> Vec<String> {
+    let (_dir, cave) = cave_with(&[]);
+    build_toolset(cave, config, None)
+        .run()
+        .tool_defs(None)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|def| def.name.to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_brave_tool_is_registered_only_when_brave_is_the_search() {
+    use granit_types::{ProviderConfig, ProviderEntry};
+
+    let names = registered_names;
+    let mut config = AgentConfig {
+        providers: vec![ProviderEntry {
+            name: None,
+            provider: ProviderConfig::Anthropic {
+                api_key: "k".into(),
+            },
+        }],
+        selected_provider: 0,
+        ..AgentConfig::default()
+    };
+    config.tool_config.web_search.provider_search = true;
+    // The provider searches: Granit runs no tool of that name.
+    assert!(!names(&config).await.iter().any(|n| n == "web_search"));
+    config.tool_config.web_search.api_key = Some("BSA-key".into());
+    assert!(names(&config).await.iter().any(|n| n == "web_search"));
+    config.disabled_tools.push("web_search".into());
+    assert!(!names(&config).await.iter().any(|n| n == "web_search"));
+}
+
+#[test]
 fn list_broken_links_is_a_read_only_tool_of_ask_mode() {
     let ask = AgentConfig {
         mode: AgentMode::Ask,

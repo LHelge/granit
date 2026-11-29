@@ -161,9 +161,60 @@ const TOOL_CATALOGUE: &[ToolMeta] = &[
     },
     ToolMeta {
         name: "web_search",
-        description: "Search the web using Brave Search",
+        description: "Search the web: Brave Search with a key, else the provider's own search",
     },
 ];
+
+/// Which search backs the agent's `web_search` ([`web_search_backend`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WebSearchSource {
+    /// Granit's Brave Search tool, with the configured key.
+    Brave,
+    /// The selected provider's own search, which the provider runs (and
+    /// bills) itself: Anthropic's and OpenAI's ([`super::hosted_web_search`]).
+    Provider,
+}
+
+/// The search `web_search` uses for `config`, whether or not the tool is
+/// switched off: a Brave key set → [`WebSearchSource::Brave`]; no key,
+/// `provider_search` on and a selected provider with a search of its own →
+/// [`WebSearchSource::Provider`]; otherwise `None`. The provider's search
+/// is opt-in, since the provider bills every search and some models or
+/// organisations refuse it.
+pub fn web_search_backend(config: &AgentConfig) -> Option<WebSearchSource> {
+    let has_brave_key = config
+        .tool_config
+        .web_search
+        .api_key
+        .as_deref()
+        .is_some_and(|key| !key.trim().is_empty());
+    if has_brave_key {
+        return Some(WebSearchSource::Brave);
+    }
+    if !config.tool_config.web_search.provider_search {
+        return None;
+    }
+    selected_provider_searches(config).then_some(WebSearchSource::Provider)
+}
+
+/// Whether the selected provider has a web search of its own
+/// ([`super::hosted_web_search`]), whether or not it is switched on.
+pub fn selected_provider_searches(config: &AgentConfig) -> bool {
+    config
+        .providers
+        .get(config.selected_provider)
+        .is_some_and(|entry| super::hosted_web_search(&entry.provider).is_some())
+}
+
+/// The search the agent gets: [`web_search_backend`], unless `web_search`
+/// is in `disabled_tools`, which switches either off. Both are read-only, so
+/// Ask mode has it too.
+pub fn web_search_source(config: &AgentConfig) -> Option<WebSearchSource> {
+    if config.disabled_tools.iter().any(|d| d == "web_search") {
+        return None;
+    }
+    web_search_backend(config)
+}
 
 /// Return metadata for all known tools (for the settings UI).
 pub fn tool_info_list() -> Vec<granit_types::ToolInfo> {
@@ -195,23 +246,21 @@ const MUTATING_TOOLS: &[&str] = &[
 /// Names of the tools that will actually be registered for `config`: the
 /// catalogue minus disabled tools, minus mutating tools in Ask mode, minus
 /// tools whose availability requirement is unmet (`semantic_search` needs
-/// the vector index, `web_search` needs a Brave API key). Mirrors the logic
-/// of [`build_toolset`]; used for the system prompt's `tools` variable.
+/// the vector index, `web_search` a Brave API key or a provider that
+/// searches itself, [`web_search_backend`]). Mirrors the logic of
+/// [`build_toolset`] and the provider's hosted search; used for the system
+/// prompt's `tools` variable, which lists `web_search` whichever search
+/// backs it.
 pub fn enabled_tool_names(config: &AgentConfig, has_vector_index: bool) -> Vec<String> {
     let ask_mode = config.mode == AgentMode::Ask;
-    let has_web_search_key = config
-        .tool_config
-        .web_search
-        .api_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty());
+    let has_web_search = web_search_backend(config).is_some();
     TOOL_CATALOGUE
         .iter()
         .map(|meta| meta.name)
         .filter(|name| {
             let available = match *name {
                 "semantic_search" => has_vector_index,
-                "web_search" => has_web_search_key,
+                "web_search" => has_web_search,
                 _ => true,
             };
             available
@@ -325,17 +374,13 @@ pub fn build_toolset(
         }
     }
 
-    // Web search — requires a Brave API key
-    if !is_excluded("web_search") {
-        if let Some(api_key) = &config.tool_config.web_search.api_key {
-            if !api_key.trim().is_empty() {
-                match WebSearchTool::new(&config.tool_config.web_search) {
-                    Ok(tool) => server = server.tool(tool),
-                    Err(e) => {
-                        log::warn!("web_search unavailable: failed to build HTTP client: {e}")
-                    }
-                }
-            }
+    // Web search through Brave, when a key is set; without one the
+    // provider's own search, if it has one, is added to the agent instead
+    // (`Agent::from_config`), since the provider runs it.
+    if web_search_source(config) == Some(WebSearchSource::Brave) {
+        match WebSearchTool::new(&config.tool_config.web_search) {
+            Ok(tool) => server = server.tool(tool),
+            Err(e) => log::warn!("web_search unavailable: failed to build HTTP client: {e}"),
         }
     }
 
