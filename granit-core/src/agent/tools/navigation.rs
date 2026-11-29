@@ -39,6 +39,13 @@ pub struct ListNotesArgs {
     /// Only notes carrying this tag.
     #[serde(default)]
     tag: Option<String>,
+    /// Only notes changed at or after this local date (`YYYY-MM-DD`, from
+    /// the start of that day) or local time (`YYYY-MM-DD HH:MM:SS`).
+    #[serde(default)]
+    modified_since: Option<String>,
+    /// Leave out the notes in this folder or below it.
+    #[serde(default)]
+    exclude_folder: Option<String>,
     #[serde(default)]
     sort: ListNotesSort,
     #[serde(default)]
@@ -83,9 +90,11 @@ impl Tool for ListNotesTool {
             "List the notes of the cave with their slug, path, last-modified date and tags \
              (frontmatter tags and #tags in the text, lowercase). \
              Without arguments it lists every note by name; narrow it with query (part of the \
-             note's name), folder (that folder and its subfolders) and tag, which combine. \
-             sort \"modified\" lists the most recently changed notes first (e.g. what was worked \
-             on this week). At most limit notes are listed (default {LIST_NOTES_LIMIT}); total \
+             note's name), folder (that folder and its subfolders), exclude_folder (leave out \
+             that folder and its subfolders), tag and modified_since (only notes changed at or \
+             after a local date or time, e.g. the notes changed since your last run), which all \
+             combine. sort \"modified\" lists the most recently changed notes first (e.g. what \
+             was worked on this week). At most limit notes are listed (default {LIST_NOTES_LIMIT}); total \
              says how many matched and truncated whether some were left out. To search inside \
              note text use search_content."
         )
@@ -106,6 +115,14 @@ impl Tool for ListNotesTool {
                 "tag": {
                     "type": "string",
                     "description": "Only notes carrying this tag, in their frontmatter or as a #tag in their text"
+                },
+                "modified_since": {
+                    "type": "string",
+                    "description": "Only notes last modified at or after this local date, \"YYYY-MM-DD\" (from the start of that day) or \"YYYY-MM-DD HH:MM:SS\", the formats of the modified dates list_notes and read_note show"
+                },
+                "exclude_folder": {
+                    "type": "string",
+                    "description": "Leave out the notes in this folder (relative path from the cave root) and its subfolders, e.g. a folder you write to yourself; combines with folder"
                 },
                 "sort": {
                     "type": "string",
@@ -128,10 +145,19 @@ impl Tool for ListNotesTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        let modified_since = args
+            .modified_since
+            .as_deref()
+            .map(str::trim)
+            .filter(|since| !since.is_empty())
+            .map(|since| parse_local_since(since, &chrono::Local))
+            .transpose()?;
         let filter = NoteFilter {
             query: args.query.as_deref(),
             folder: args.folder.as_deref(),
             tag: args.tag.as_deref(),
+            modified_since,
+            exclude_folder: args.exclude_folder.as_deref(),
         };
         let sort = match args.sort {
             ListNotesSort::Name => NoteSort::Name,
@@ -161,6 +187,47 @@ impl Tool for ListNotesTool {
             })
         })
     }
+}
+
+/// The instant `list_notes`' `modified_since` names in `tz` (the local
+/// time zone): a date `YYYY-MM-DD` from the start of that day, or a time
+/// `YYYY-MM-DD HH:MM:SS`, the two formats `list_notes` and `read_note`
+/// show. A time that falls twice at a DST change is its earlier instant; one
+/// that does not exist (skipped by the change) is the first instant after
+/// the gap. Anything else is [`CaveError::InvalidArguments`].
+fn parse_local_since<Tz: chrono::TimeZone>(
+    text: &str,
+    tz: &Tz,
+) -> Result<chrono::DateTime<chrono::Utc>, CaveError> {
+    use chrono::{NaiveDate, NaiveDateTime, Timelike};
+    let naive = NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+        .ok()
+        .or_else(|| {
+            NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .ok()
+                .map(|day| day.and_time(chrono::NaiveTime::MIN))
+        })
+        .ok_or_else(|| {
+            CaveError::InvalidArguments(format!(
+                "modified_since {text:?} is not a local date \"YYYY-MM-DD\" or time \
+                 \"YYYY-MM-DD HH:MM:SS\""
+            ))
+        })?;
+    // A DST gap is at most a few hours and ends on a whole minute; step to
+    // its end a minute at a time from the gap's minute.
+    let minute = naive.with_second(0).unwrap_or(naive);
+    tz.from_local_datetime(&naive)
+        .earliest()
+        .or_else(|| {
+            (1..=24 * 60).find_map(|minutes| {
+                let at = minute.checked_add_signed(chrono::Duration::minutes(minutes))?;
+                tz.from_local_datetime(&at).earliest()
+            })
+        })
+        .map(|at| at.with_timezone(&chrono::Utc))
+        .ok_or_else(|| {
+            CaveError::InvalidArguments(format!("modified_since {text:?} is no local time"))
+        })
 }
 
 // ── list_folders ───────────────────────────────────────────────────
@@ -615,6 +682,162 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(error.to_string(), "Folder not found: nope");
+    }
+
+    async fn list_err(cave: &SharedCave, args: serde_json::Value) -> String {
+        let tool = ListNotesTool { cave: cave.clone() };
+        let args = serde_json::from_value(args).unwrap();
+        let error = tool
+            .call(&mut ToolContext::default(), args)
+            .await
+            .unwrap_err();
+        error.to_string()
+    }
+
+    /// `at` (UTC) as the local time `list_notes` shows, in `format`.
+    fn local(at: &str, format: &str) -> String {
+        at.parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format(format)
+            .to_string()
+    }
+
+    #[tokio::test]
+    async fn list_notes_takes_modified_since_as_a_local_date_or_time() {
+        let (_dir, cave) = cave_with(&[
+            ("old.md", "---\nmodified_at: 2026-11-10T12:00:00Z\n---\n"),
+            ("at.md", "---\nmodified_at: 2026-11-20T12:00:00Z\n---\n"),
+            ("new.md", "---\nmodified_at: 2026-11-25T12:00:00Z\n---\n"),
+        ]);
+        // The day `at` was modified, locally: from the start of that day.
+        let day = local("2026-11-20T12:00:00Z", "%Y-%m-%d");
+        let output = list(&cave, json!({ "modified_since": day })).await;
+        assert_eq!(slugs(&output), ["at", "new"]);
+        assert_eq!(output["total"], 2);
+
+        // The local time `at` was modified: at it counts, a second later not.
+        let time = local("2026-11-20T12:00:00Z", "%Y-%m-%d %H:%M:%S");
+        let output = list(&cave, json!({ "modified_since": time })).await;
+        assert_eq!(slugs(&output), ["at", "new"]);
+        let later = local("2026-11-20T12:00:01Z", "%Y-%m-%d %H:%M:%S");
+        let output = list(
+            &cave,
+            json!({ "modified_since": later, "sort": "modified" }),
+        )
+        .await;
+        assert_eq!(slugs(&output), ["new"]);
+
+        // A future date lists nothing; a blank one filters nothing.
+        let output = list(&cave, json!({ "modified_since": "2999-01-01" })).await;
+        assert_eq!(output["total"], 0);
+        let output = list(&cave, json!({ "modified_since": " " })).await;
+        assert_eq!(output["total"], 3);
+    }
+
+    #[tokio::test]
+    async fn list_notes_refuses_a_malformed_modified_since() {
+        let (_dir, cave) = cave_with(&[("a.md", "")]);
+        for bad in [
+            "last week",
+            "2026-11-20T10:00:00Z",
+            "2026-13-01",
+            "20/11/2026",
+        ] {
+            let error = list_err(&cave, json!({ "modified_since": bad })).await;
+            assert!(error.starts_with("Invalid arguments: "), "{bad}: {error}");
+            assert!(error.contains("\"YYYY-MM-DD\""), "{error}");
+            assert!(error.contains("\"YYYY-MM-DD HH:MM:SS\""), "{error}");
+        }
+    }
+
+    #[tokio::test]
+    async fn list_notes_excludes_a_folder_and_combines_it_with_folder() {
+        let (_dir, cave) = cave_with(&[
+            ("brain/a.md", ""),
+            ("brain/deep/b.md", ""),
+            ("brainstorm/c.md", ""),
+            ("d.md", ""),
+        ]);
+        let output = list(&cave, json!({ "exclude_folder": "brain" })).await;
+        assert_eq!(slugs(&output), ["c", "d"]);
+        assert_eq!(output["total"], 2);
+        let output = list(
+            &cave,
+            json!({ "folder": "brain", "exclude_folder": "brain/deep" }),
+        )
+        .await;
+        assert_eq!(slugs(&output), ["a"]);
+        let output = list(&cave, json!({ "exclude_folder": "not-yet" })).await;
+        assert_eq!(output["total"], 4);
+    }
+
+    /// A zone at UTC+1 in winter and UTC+2 in summer 2026, switching like
+    /// central Europe: 02:00 → 03:00 on 29 March, 03:00 → 02:00 on 25
+    /// October (01:00 UTC both times).
+    #[derive(Clone, Copy, Debug)]
+    struct Dst;
+
+    impl chrono::TimeZone for Dst {
+        type Offset = chrono::FixedOffset;
+
+        fn from_offset(_: &chrono::FixedOffset) -> Self {
+            Dst
+        }
+
+        fn offset_from_local_date(
+            &self,
+            local: &chrono::NaiveDate,
+        ) -> chrono::LocalResult<chrono::FixedOffset> {
+            self.offset_from_local_datetime(&local.and_time(chrono::NaiveTime::MIN))
+        }
+
+        fn offset_from_local_datetime(
+            &self,
+            local: &chrono::NaiveDateTime,
+        ) -> chrono::LocalResult<chrono::FixedOffset> {
+            // Summer first: its instant is the earlier one.
+            let valid: Vec<chrono::FixedOffset> = [2, 1]
+                .into_iter()
+                .map(|hours| chrono::FixedOffset::east_opt(hours * 3600).unwrap())
+                .filter(|offset| {
+                    let utc = *local - chrono::Duration::seconds(offset.local_minus_utc().into());
+                    self.offset_from_utc_datetime(&utc) == *offset
+                })
+                .collect();
+            match valid[..] {
+                [] => chrono::LocalResult::None,
+                [one] => chrono::LocalResult::Single(one),
+                [a, b, ..] => chrono::LocalResult::Ambiguous(a, b),
+            }
+        }
+
+        fn offset_from_utc_date(&self, utc: &chrono::NaiveDate) -> chrono::FixedOffset {
+            self.offset_from_utc_datetime(&utc.and_time(chrono::NaiveTime::MIN))
+        }
+
+        fn offset_from_utc_datetime(&self, utc: &chrono::NaiveDateTime) -> chrono::FixedOffset {
+            let at =
+                |text: &str| chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap();
+            let summer = (at("2026-03-29 01:00")..at("2026-10-25 01:00")).contains(utc);
+            chrono::FixedOffset::east_opt(if summer { 7200 } else { 3600 }).unwrap()
+        }
+    }
+
+    #[test]
+    fn modified_since_resolves_local_times_across_dst_changes() {
+        let since = |text| parse_local_since(text, &Dst).unwrap().to_rfc3339();
+        assert_eq!(since("2026-11-20"), "2026-11-19T23:00:00+00:00");
+        assert_eq!(since("2026-07-01 12:30:00"), "2026-07-01T10:30:00+00:00");
+        // Skipped by the spring change: the first instant after the gap.
+        assert_eq!(since("2026-03-29 02:30:00"), "2026-03-29T01:00:00+00:00");
+        assert_eq!(since("2026-03-29 02:59:59"), "2026-03-29T01:00:00+00:00");
+        assert_eq!(since("2026-03-29 02:30:45"), "2026-03-29T01:00:00+00:00");
+        // Seconds outside a gap are kept.
+        assert_eq!(since("2026-03-29 03:00:45"), "2026-03-29T01:00:45+00:00");
+        assert_eq!(since("2026-10-25 02:30:45"), "2026-10-25T00:30:45+00:00");
+        // Twice in the autumn: the earlier instant.
+        assert_eq!(since("2026-10-25 02:30:00"), "2026-10-25T00:30:00+00:00");
     }
 
     #[tokio::test]
