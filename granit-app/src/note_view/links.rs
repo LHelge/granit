@@ -1,7 +1,7 @@
 //! Wiki-links in the editor: following clicked links through the cave
 //! resolver, opening external URLs, marking broken links, and the `[[`
 //! completion popup (which also completes `> [!` alert markers, see
-//! [`super::alerts`]).
+//! [`super::alerts`], and inline `#tags`, see [`super::tags`]).
 //!
 //! The editor crate has no completion API, so the view drives the popup: it
 //! watches `Changed` / `SelectionChanged`, finds the unclosed `[[` before
@@ -12,19 +12,20 @@
 use std::rc::Rc;
 
 use gpui::{
-    anchored, deferred, div, point, prelude::FluentBuilder, px, Anchor, AnyElement, App, Context,
-    Div, EntityInputHandler, Focusable, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    anchored, deferred, div, point, prelude::FluentBuilder, px, Anchor, AnyElement, App,
+    AppContext as _, Context, Div, EntityInputHandler, Focusable, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
+    Task, Window,
 };
 use gpui_kit::component::ActiveTheme;
-use granit_core::markdown::LinkSpans;
-#[cfg(test)]
-use granit_core::markdown::Markdown;
+use granit_core::cave::CaveError;
+use granit_core::markdown::{LinkSpans, Markdown};
 use log::warn;
 use zorite_editor::Diagnostic;
 use zorite_markdown::syntax::LinkHit;
 
 use super::style::{self, HoveredLink};
+use super::tags::{self, TagIndex};
 use super::wiki_links::{self, Candidate, CandidateKind};
 use super::{alerts, DocKind, NoteView, NoteViewEvent, Reveal};
 use crate::cave_ops;
@@ -41,12 +42,14 @@ enum CompletionKind {
     Link,
     /// A `> [!` alert marker.
     Alert,
+    /// An inline `#tag`.
+    Tag,
 }
 
-/// The open `[[` (or `> [!`) completion popup.
+/// The open `[[` (or `> [!`, or `#`) completion popup.
 pub struct LinkCompletion {
     kind: CompletionKind,
-    /// Byte offset of the `[[` (or `[!`) being completed.
+    /// Byte offset of the `[[` (or `[!`, or `#`) being completed.
     start: usize,
     items: Vec<Candidate>,
     selected: usize,
@@ -65,6 +68,41 @@ impl LinkCompletion {
     }
 }
 
+/// The cave's tags for `#` completion and their background rebuild.
+#[derive(Default)]
+pub struct TagCompletion {
+    /// The last tags counted; serves until fresh ones arrive.
+    index: TagIndex,
+    /// Bumped by every cave change (`NoteView::refresh_links`).
+    generation: u64,
+    /// The generation `index` was counted for.
+    built_for: Option<u64>,
+    /// The generation the running build counts for.
+    building: Option<u64>,
+    /// The `#` that asked while the index was not current.
+    waiting: Option<usize>,
+    /// The running build; replacing it cancels an older one.
+    refresh: Option<Task<()>>,
+}
+
+impl TagCompletion {
+    /// The cave changed: count the tags again when a `#` next asks.
+    pub fn invalidate(&mut self) {
+        self.generation += 1;
+    }
+
+    /// Another cave opened: its tags are counted afresh, none of the old
+    /// ones served meanwhile.
+    pub fn clear(&mut self) {
+        self.index = TagIndex::default();
+        // A build still counting the old cave must not land in the new one.
+        self.refresh = None;
+        self.building = None;
+        self.waiting = None;
+        self.invalidate();
+    }
+}
+
 /// Whether `url` may be handed to the OS opener: http(s) and mailto only,
 /// with no whitespace or control characters. Link targets are note content,
 /// so other schemes (`file:`, app handlers) are refused.
@@ -77,7 +115,8 @@ pub fn is_safe_external_url(url: &str) -> bool {
 }
 
 /// What is being completed at `cursor`: the `[[` link being typed, else
-/// the `> [!` alert marker, with its start offset and the typed query.
+/// the `> [!` alert marker, else the inline `#tag` (the core's
+/// [`Markdown::tag_query`]), with its start offset and the typed query.
 fn completion_query(
     text: &str,
     spans: &LinkSpans,
@@ -86,8 +125,11 @@ fn completion_query(
     if let Some(query) = wiki_links::link_query(text, spans, cursor) {
         return Some((CompletionKind::Link, query.start, query.query));
     }
-    alerts::alert_query(text, spans, cursor)
-        .map(|query| (CompletionKind::Alert, query.start, query.typed))
+    if let Some(query) = alerts::alert_query(text, spans, cursor) {
+        return Some((CompletionKind::Alert, query.start, query.typed));
+    }
+    Markdown::tag_query(text, spans, cursor)
+        .map(|query| (CompletionKind::Tag, query.start, query.typed))
 }
 
 /// Open an `[text](url)` link or bare URL in the system browser.
@@ -213,6 +255,10 @@ impl NoteView {
         let items = match kind {
             CompletionKind::Link => self.links.complete(&query, COMPLETION_LIMIT),
             CompletionKind::Alert => alerts::complete(&query),
+            CompletionKind::Tag => {
+                self.request_tags(start, window, cx);
+                self.tags.index.complete(&query, COMPLETION_LIMIT)
+            }
         };
         if items.is_empty() {
             self.close_completion(cx);
@@ -229,6 +275,72 @@ impl NoteView {
         // once it reflects this edit.
         self.schedule_after_paint(window, cx);
         cx.notify();
+    }
+
+    /// Make sure the cave's tags for `#` completion are current: when the
+    /// cave changed since the shown index was built (and no build for the
+    /// change runs yet), count them again on the background executor
+    /// (`Cave::tag_counts` reads every note, so never on the keystroke).
+    /// Meanwhile the last index serves; `start`, the `#` that asked, gets
+    /// its popup once the fresh one arrives.
+    fn request_tags(&mut self, start: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let tags = &mut self.tags;
+        if tags.built_for == Some(tags.generation) {
+            return;
+        }
+        tags.waiting = Some(start);
+        if tags.building == Some(tags.generation) {
+            return;
+        }
+        let generation = tags.generation;
+        tags.building = Some(generation);
+        let core = Host::core(cx);
+        let query = cx.background_spawn(async move { core.with_cave(|cave| cave.tag_counts()) });
+        // Replacing the field drops (cancels) a build for an older change.
+        tags.refresh = Some(cx.spawn_in(window, async move |this, cx| {
+            let result = query.await;
+            this.update_in(cx, |this, window, cx| {
+                this.tags.refresh = None;
+                this.tags.building = None;
+                match result {
+                    Ok(counts) => {
+                        this.tags.index = TagIndex::new(counts);
+                        this.tags.built_for = Some(generation);
+                    }
+                    Err(CaveError::NoCaveOpen) => {
+                        this.tags.index = TagIndex::default();
+                        this.tags.built_for = Some(generation);
+                    }
+                    // The last index stays; the next cave change retries.
+                    Err(err) => {
+                        warn!("Could not list the cave's tags: {err}");
+                        this.tags.built_for = Some(generation);
+                    }
+                }
+                this.tags_arrived(window, cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// Fresh tags arrived: refilter an open `#` popup with their counts, or
+    /// open the one the `#` still under the caret asked for.
+    fn tags_arrived(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let waiting = self.tags.waiting.take();
+        let open = self
+            .completion
+            .as_ref()
+            .is_some_and(|completion| completion.kind == CompletionKind::Tag);
+        let at = self.spans(cx).and_then(|spans| {
+            let editor = self.editor.as_ref()?.read(cx);
+            match completion_query(editor.text(), &spans, editor.cursor())? {
+                (CompletionKind::Tag, start, _) => Some(start),
+                _ => None,
+            }
+        });
+        if open || (at.is_some() && at == waiting) {
+            self.update_completion(at == waiting, window, cx);
+        }
     }
 
     fn close_completion(&mut self, cx: &mut Context<Self>) {
@@ -291,6 +403,10 @@ impl NoteView {
                 CompletionKind::Alert => {
                     alerts::completion_edit(completion.start, cursor, &item.label)
                 }
+                CompletionKind::Tag => match Markdown::tag_query(text, &spans, cursor) {
+                    Some(query) => tags::completion_edit(&query, &item.label),
+                    None => return false,
+                },
             };
             editor.replace_range(range, &insert, cx);
             true
@@ -436,6 +552,13 @@ impl NoteView {
                 CandidateKind::Broken => (Some("no note yet".into()), true),
                 CandidateKind::Create => (Some("new note".into()), true),
                 CandidateKind::Alert { detail } => (Some((*detail).into()), false),
+                CandidateKind::Tag { count } => (Some(count.to_string().into()), false),
+            };
+            // A tag is shown as written in the text; only its name is
+            // inserted.
+            let label = match item.kind {
+                CandidateKind::Tag { .. } => format!("#{}", item.label),
+                _ => item.label.clone(),
             };
             let selected = ix == completion.selected;
             // An alert's label is short and its description long: the
@@ -465,7 +588,7 @@ impl NoteView {
                         .min_w_0()
                         .truncate()
                         .when(muted, |label| label.italic())
-                        .child(SharedString::from(item.label.clone())),
+                        .child(SharedString::from(label)),
                 )
                 .children(detail.map(|detail| {
                     div()

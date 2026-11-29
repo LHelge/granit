@@ -24,6 +24,7 @@
 //! backlinks above the editor), [`save`] (save bookkeeping), [`wiki_links`]
 //! (link parsing and completion ranking), [`links`] (navigation and the
 //! `[[` popup), [`alerts`] (`> [!` alert completion in the same popup),
+//! [`tags`] (`#tag` completion in the same popup),
 //! [`find`] (the find and replace bar), [`review`] (the agent's staged
 //! changes, shown instead of the editor), [`images`], [`style`] and
 //! [`commands`] (link, task and select-next shortcuts, copy as HTML).
@@ -37,6 +38,7 @@ mod links;
 mod review;
 mod save;
 mod style;
+mod tags;
 mod wiki_links;
 
 #[cfg(test)]
@@ -365,6 +367,9 @@ pub struct NoteView {
     highlighter: Rc<CodeHighlighter>,
     image_cache: Rc<ImageCache>,
     links: LinkIndex,
+    /// The cave's tags for `#` completion, counted again on the background
+    /// executor when a popup needs them after [`Self::refresh_links`].
+    tags: links::TagCompletion,
     /// Wiki-links, code and anchors of the editor's text, from granit-core.
     link_spans: SpanCache,
     /// Scroll container around the editor, which grows to its content
@@ -428,6 +433,7 @@ impl NoteView {
             cx.subscribe(&CaveEvents::entity(cx), |this, _, event, _| {
                 if *event == CaveEvent::Opened {
                     this.image_cache.clear();
+                    this.tags.clear();
                 }
             }),
         ];
@@ -446,6 +452,7 @@ impl NoteView {
             highlighter: CodeHighlighter::new(cx.theme().highlight_theme.clone()),
             image_cache: ImageCache::new(),
             links: LinkIndex::default(),
+            tags: links::TagCompletion::default(),
             link_spans: SpanCache::default(),
             scroll: ScrollHandle::new(),
             autosave: None,
@@ -958,11 +965,13 @@ impl NoteView {
         cx.notify();
     }
 
-    /// Rebuild the link targets from the cave and re-mark broken links.
+    /// Rebuild the link targets from the cave and re-mark broken links;
+    /// the tags are counted again when a `#` popup next needs them.
     fn refresh_links(&mut self, cx: &mut Context<Self>) {
         self.links = Host::core(cx)
             .with_cave(|cave| Ok(LinkIndex::from_cave(cave)))
             .unwrap_or_default();
+        self.tags.invalidate();
         self.mark_broken_links(cx);
     }
 

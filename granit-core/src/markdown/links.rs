@@ -45,6 +45,18 @@ pub struct TagSpan {
     pub name: String,
 }
 
+/// An inline `#tag` being typed at a caret ([`Markdown::tag_query`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TagQuery {
+    /// Byte offset of the `#`.
+    pub start: usize,
+    /// Where the tag's name ends: past the caret when the caret is inside
+    /// a written tag, the caret for a bare `#`.
+    pub name_end: usize,
+    /// The name typed between the `#` and the caret (empty for a bare `#`).
+    pub typed: String,
+}
+
 /// A byte that may stand inside a `#tag` name (`zorite_markdown::syntax::is_tag_char`).
 fn is_tag_byte(c: u8) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-' | b'/')
@@ -249,6 +261,66 @@ impl Markdown<'_> {
             push_tags(text, run, &mut spans.tags);
         }
         spans
+    }
+
+    /// Whether `name` can be written as an inline `#tag` whole: one or more
+    /// tag characters (see [`TagSpan`]). A frontmatter tag such as `möte`
+    /// or `work log` cannot (`#möte` reads as the tag `m`).
+    pub fn is_tag_name(name: &str) -> bool {
+        !name.is_empty() && name.bytes().all(is_tag_byte)
+    }
+
+    /// The inline `#tag` being typed at `cursor` in `text` (`spans` are
+    /// [`Markdown::link_spans`] of `text`): the caret stands right after a
+    /// `#` and tag characters, and that `#` starts a tag by [`TagSpan`]'s
+    /// rule, so never in code, raw HTML, a link or a URL, nor glued to a
+    /// word. A bare `#` (nothing typed yet, nothing after it) counts when a
+    /// name typed there would make it a tag; a heading's `# ` does not,
+    /// since the space ends the query. `None` when no tag is being typed.
+    pub fn tag_query(text: &str, spans: &LinkSpans, cursor: usize) -> Option<TagQuery> {
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        let bytes = text.as_bytes();
+        let mut name_start = cursor;
+        while name_start > 0 && is_tag_byte(bytes[name_start - 1]) {
+            name_start -= 1;
+        }
+        if name_start == 0 || bytes[name_start - 1] != b'#' {
+            return None;
+        }
+        let start = name_start - 1;
+        let typed = text[name_start..cursor].to_string();
+        if let Some(tag) = spans
+            .tags
+            .iter()
+            .find(|tag| tag.range.start == start && tag.range.end >= cursor)
+        {
+            return Some(TagQuery {
+                start,
+                name_end: tag.range.end,
+                typed,
+            });
+        }
+        // A written name that is no tag, or a `#` followed by one, is not
+        // being typed as a tag.
+        if !typed.is_empty() || bytes.get(cursor).copied().is_some_and(is_tag_byte) {
+            return None;
+        }
+        // A bare `#`: would it be a tag with a name? (A lone `#` line is an
+        // empty heading to the parser, but `#a` is a paragraph.)
+        let mut probe = String::with_capacity(text.len() + 1);
+        probe.push_str(&text[..cursor]);
+        probe.push('a');
+        probe.push_str(&text[cursor..]);
+        Markdown::link_spans(&probe)
+            .tag_at(start)
+            .filter(|tag| tag.range.start == start)
+            .map(|_| TagQuery {
+                start,
+                name_end: cursor,
+                typed,
+            })
     }
 
     /// The headings of `text` in document order, from the same parse as
@@ -587,6 +659,57 @@ mod tests {
             Markdown::merge_tags(&["B".to_string()], "#a #b"),
             ["b", "a"]
         );
+    }
+
+    fn tag_query(text: &str, cursor: usize) -> Option<TagQuery> {
+        Markdown::tag_query(text, &Markdown::link_spans(text), cursor)
+    }
+
+    #[test]
+    fn a_tag_being_typed_is_found_by_the_tag_rule() {
+        assert_eq!(
+            tag_query("Plan #wo", 8),
+            Some(TagQuery {
+                start: 5,
+                name_end: 8,
+                typed: "wo".into()
+            })
+        );
+        // A caret inside a written tag: the name runs on past it.
+        let mid = tag_query("x #work y", 5).unwrap();
+        assert_eq!((mid.start, mid.name_end, mid.typed.as_str()), (2, 7, "wo"));
+        // A bare `#`, at a line start (an empty heading to the parser) too.
+        assert_eq!(tag_query("x #", 3).unwrap().typed, "");
+        assert_eq!(tag_query("#", 1).unwrap().start, 0);
+        assert_eq!(tag_query("a\n#\nb", 3).unwrap().start, 2);
+        for (text, cursor) in [
+            ("word#", 5),
+            ("word#wo", 7),
+            ("# ", 2),
+            ("# Heading", 9),
+            ("`#wo`", 4),
+            ("`#`", 2),
+            ("```\n#wo\n```", 7),
+            ("[x](https://x.se/#wo)", 20),
+            ("https://x.se/#", 14),
+            ("plain", 5),
+            ("#å", 3),
+            ("#", 0),
+        ] {
+            assert_eq!(tag_query(text, cursor), None, "{text:?} at {cursor}");
+        }
+    }
+
+    #[test]
+    fn a_tag_name_is_tag_characters_only() {
+        for name in ["work", "area/sub-topic", "a_1", "123"] {
+            assert!(Markdown::is_tag_name(name), "{name:?}");
+        }
+        for name in ["", "möte", "work log", "#work", "a.b"] {
+            assert!(!Markdown::is_tag_name(name), "{name:?}");
+        }
+        // As the text reads it: the whole name is one tag.
+        assert_eq!(tag_names("#area/sub-topic"), ["area/sub-topic"]);
     }
 
     #[test]

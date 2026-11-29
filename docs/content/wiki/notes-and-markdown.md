@@ -42,7 +42,7 @@ A header change saves the editor's pending edits first, then changes only its ow
 - **Lines** — `Alt+Shift+Up` / `Alt+Shift+Down` move lines, `Cmd/Ctrl+Shift+D` duplicates them.
 - **Select next** — `Cmd/Ctrl+D` selects the word at the caret, then moves the selection to its next occurrence.
 - **Undo** — `Cmd/Ctrl+Z` undoes, `Cmd/Ctrl+Shift+Z` redoes.
-- **Completion** — typing `[[` completes note names (see [[wiki-links#writing-links]]), and typing `> [!` at the start of a line offers the five alert types.
+- **Completion** — typing `[[` completes note names (see [[wiki-links#writing-links]]), typing `> [!` at the start of a line offers the five alert types, and typing `#` offers the cave's tags (see [[#tags]]).
 
 The keyboard button at the bottom of the icon rail opens the full list, read from the app's own key bindings.
 
@@ -97,6 +97,8 @@ A note's tags are the frontmatter `tags` list together with every `#tag` written
 In the text, a tag is a `#` followed by letters `a`–`z`, digits, `_`, `-` or `/` (`#area/sub-topic` is one tag), and the `#` must not be glued to a word (`C#` is no tag). A letter outside that set, such as `å`, ends the name. These are the `#tags` the editor colours. A heading's `# ` is followed by a space and is never a tag, and nothing counts inside inline code or code blocks, raw HTML, links (`[[note#anchor]]`, `[text](https://x.se/#a)`) or a bare web address such as `https://x.se/#section`.
 
 Click a `#tag` in the text, or a tag pill in the note header, to open the Tags tab of the [[explorer]] on that tag, with its notes listed (a hidden sidebar is shown). This works in templates and the agent's skills and tasks too. The note is saved first, so a tag you have just typed is listed.
+
+Typing `#` where a tag can start offers the cave's tags that can be written as a `#tag` (a frontmatter tag such as `möte` or `work log` is left out), most used first, each with the number of notes carrying it. Typing on narrows the list to the tags that start with what you typed (or that have a part after a `/`, `-` or `_` that does, so `#lo` finds `project/log`); Up and Down choose, Enter or Tab completes the tag, Escape closes the list for that tag. A space or any other character that cannot be part of a tag closes it, so `# ` starts a heading as usual. Nothing is offered after a word (`C#`) or inside code, raw HTML or links. The list works in notes, templates and the agent's skills and tasks.
 
 # Local images
 
