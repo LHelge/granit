@@ -265,7 +265,7 @@ migrated into `.granit/agent/system.md` and the key is removed from the config.
     - `max_results` (number, default `5`) — maximum search results returned.
   - `web_fetch`:
     - `max_output_chars` (number, default `100000`) — maximum characters returned by a single
-      `web_fetch` call.
+      `web_fetch` call. A longer page is cut and ends with a notice saying so.
 
 ## Reviewing edits
 

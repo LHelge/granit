@@ -126,11 +126,28 @@ impl Tool for WebFetchTool {
 
         let markdown = result.content.unwrap_or_default();
 
-        if markdown.len() > self.max_output_chars {
-            Ok(markdown[..self.max_output_chars].to_string())
-        } else {
-            Ok(markdown)
-        }
+        Ok(truncate_page(markdown, self.max_output_chars))
+    }
+}
+
+/// Appended to a page [`truncate_page`] had to cut, so the model knows it
+/// did not see all of it.
+const TRUNCATED_NOTICE: &str = "[Page truncated: the rest of the page was cut off.]";
+
+/// Cuts `text` to at most `limit` bytes, on a character boundary, and
+/// appends [`TRUNCATED_NOTICE`] when anything was cut. A limit smaller than
+/// the first character leaves only the notice.
+fn truncate_page(mut text: String, limit: usize) -> String {
+    if text.len() <= limit {
+        return text;
+    }
+    text.truncate(text.floor_char_boundary(limit));
+    if text.is_empty() {
+        TRUNCATED_NOTICE.to_string()
+    } else {
+        text.push_str("\n\n");
+        text.push_str(TRUNCATED_NOTICE);
+        text
     }
 }
 
@@ -259,5 +276,50 @@ mod tests {
     fn web_tool_constructors_succeed_with_default_config() {
         assert!(WebFetchTool::new(&WebFetchConfig::default()).is_ok());
         assert!(WebSearchTool::new(&WebSearchConfig::default()).is_ok());
+    }
+
+    #[test]
+    fn short_page_is_returned_unchanged() {
+        assert_eq!(truncate_page("hello".to_string(), 5), "hello");
+        assert_eq!(truncate_page("hello".to_string(), 100), "hello");
+        assert_eq!(truncate_page(String::new(), 0), "");
+    }
+
+    #[test]
+    fn long_page_is_cut_with_a_notice() {
+        let out = truncate_page("abcdefgh".to_string(), 3);
+        assert_eq!(out, format!("abc\n\n{TRUNCATED_NOTICE}"));
+    }
+
+    #[test]
+    fn cut_inside_a_multibyte_character_falls_back_to_its_start() {
+        // "å" is two bytes, so a limit of 7 falls inside the fourth one.
+        let page = "å".repeat(10);
+        let out = truncate_page(page, 7);
+        let text = out
+            .strip_suffix(&format!("\n\n{TRUNCATED_NOTICE}"))
+            .expect("the notice ends the text");
+        assert_eq!(text, "ååå");
+        assert!(text.len() <= 7);
+    }
+
+    #[test]
+    fn every_limit_cuts_multibyte_text_without_panicking() {
+        let page = "aå€😀".repeat(5);
+        for limit in 0..=page.len() + 1 {
+            let out = truncate_page(page.clone(), limit);
+            let text = out
+                .strip_suffix(TRUNCATED_NOTICE)
+                .map(|t| t.trim_end_matches('\n'))
+                .unwrap_or(&out);
+            assert!(text.len() <= limit, "limit {limit}: {text:?}");
+            assert!(page.starts_with(text));
+        }
+    }
+
+    #[test]
+    fn limit_below_one_character_leaves_only_the_notice() {
+        assert_eq!(truncate_page("😀".to_string(), 0), TRUNCATED_NOTICE);
+        assert_eq!(truncate_page("😀".to_string(), 3), TRUNCATED_NOTICE);
     }
 }
