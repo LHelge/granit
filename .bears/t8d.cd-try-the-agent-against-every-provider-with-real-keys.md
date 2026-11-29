@@ -4,7 +4,7 @@ title: Try the agent against every provider with real keys
 status: open
 priority: P1
 created: "2026-11-29T01:00:59.798810646Z"
-updated: "2026-11-29T01:00:59.798810646Z"
+updated: "2026-11-29T02:24:53.043456212Z"
 tags:
   - agent
   - manual
@@ -12,6 +12,7 @@ depends_on:
   - t8d.zf
   - t8d.4q
   - t8d.pp
+  - t8d.66
 ---
 
 ## Summary
