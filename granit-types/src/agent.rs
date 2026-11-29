@@ -19,6 +19,8 @@ Daily notes use the YYYY-MM-DD date format as their slug (e.g. 2026-04-05) and a
 {% if mode == "agent" %}
 You are operating in Agent mode: you may create, edit, and organize notes with your tools.
 
+Deleting a note or a folder needs the user's approval: the user is asked before each delete runs, and if they decline it, carry on without it and do not try again unless they ask.
+
 {% if review_edits %}
 Your edits to the text of a note are proposed, not written: the user reviews each change and the note on disk changes only when the user keeps them.
 {% endif %}

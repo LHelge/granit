@@ -14,6 +14,9 @@ use super::AgentStreamItem;
 /// What the status line says while the model works and no tool runs.
 pub const THINKING: &str = "Thinking…";
 
+/// What the status line says while a delete waits for the user.
+pub const WAITING: &str = "Waiting for you…";
+
 /// The tool name of `call` and its main argument, as the chat shows it.
 ///
 /// Most tools show one argument as it was given. Two kinds of tool show
@@ -244,6 +247,8 @@ pub struct ReplyActivity {
     text: bool,
     /// The reasoning of the thought in progress (empty for a redacted one).
     thought: Option<String>,
+    /// A delete waits for the user's answer.
+    waiting: bool,
 }
 
 impl ReplyActivity {
@@ -283,9 +288,22 @@ impl ReplyActivity {
                     self.running.remove(at);
                 }
             }
+            AgentStreamItem::ApprovalRequested(_) => self.waiting = true,
             AgentStreamItem::Done(_) => {}
         }
         self.end_thought()
+    }
+
+    /// The user answered the delete that waited ([`Self::is_waiting`]).
+    pub fn approval_answered(&mut self) {
+        self.waiting = false;
+    }
+
+    /// Whether a delete waits for the user's answer: from its
+    /// [`AgentStreamItem::ApprovalRequested`] until
+    /// [`Self::approval_answered`].
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
     }
 
     /// Reply text arrived: the status hides until a tool call starts.
@@ -330,8 +348,12 @@ impl ReplyActivity {
         self.running.iter().map(|(_, call)| call)
     }
 
-    /// What the status line says, `None` while reply text streams.
+    /// What the status line says, `None` while reply text streams; while a
+    /// delete waits for the user, "Waiting for you…" whatever else goes on.
     pub fn label(&self) -> Option<String> {
+        if self.waiting {
+            return Some(WAITING.to_string());
+        }
         match self.running.as_slice() {
             [] if self.text => None,
             [] => Some(THINKING.to_string()),
@@ -536,7 +558,35 @@ mod tests {
             id: id.to_string(),
             call: call(name, None),
             failed: false,
+            denied: false,
         }
+    }
+
+    #[test]
+    fn a_delete_waiting_for_the_user_says_so_above_everything() {
+        use crate::agent::{ApprovalRequest, DeleteSubject};
+        let mut activity = ReplyActivity::default();
+        activity.update(&reasoning("Delete it."));
+        activity.update(&started("1", "delete_note", "Volvo"));
+        assert_eq!(activity.label().as_deref(), Some("Deleting Volvo…"));
+
+        let request = AgentStreamItem::ApprovalRequested(ApprovalRequest {
+            id: 0,
+            subject: DeleteSubject::Note {
+                slug: "Volvo".into(),
+            },
+        });
+        activity.update(&request);
+        assert!(activity.is_waiting());
+        assert_eq!(activity.label().as_deref(), Some(WAITING));
+        activity.update(&reasoning("More."));
+        activity.update(&AgentStreamItem::Text("x".into()));
+        assert_eq!(activity.label().as_deref(), Some(WAITING), "it wins");
+
+        activity.approval_answered();
+        assert!(!activity.is_waiting());
+        activity.update(&ended("1", "delete_note"));
+        assert_eq!(activity.label(), None, "the text streams on");
     }
 
     #[test]

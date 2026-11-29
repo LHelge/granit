@@ -13,8 +13,10 @@
 //! A message goes to the core's agent (`Agent::stream_with_history`) on the
 //! tokio runtime; every stream item is brought to the panel with an entity
 //! update. A tool call's line is appended when the call ends (" — failed"
-//! after a failed one; a call still running when the reply is stopped or
-//! fails gets " — stopped"), and every end announces `CaveEvent::NotesChanged`,
+//! after a failed one, " — denied" after a delete the user declined; a call
+//! still running when the reply is stopped or fails gets " — stopped"); a
+//! delete first waits for the user's answer on a card above the composer
+//! ([`delete_card`]), and every end announces `CaveEvent::NotesChanged`,
 //! so the explorer and the open note follow what agent tools change. While
 //! the reply runs and none of its text streams, a status row above the
 //! composer says what it is doing (the core's `ReplyActivity`: "Thinking…",
@@ -33,6 +35,7 @@
 //! and results included), a stopped one as the prompt and the text that
 //! arrived.
 
+mod delete_card;
 mod links;
 mod review_card;
 mod tasks;
@@ -58,7 +61,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::component::{shimmer::ShimmerText, spinner::Spinner};
 use granit_core::agent::{
-    build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Message,
+    build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver, Message,
     ReplyActivity, THOUGHT_TAIL_LINES,
 };
 use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig};
@@ -90,6 +93,9 @@ pub enum ChatEvent {
     /// The user asked to attach the open note, with the editor's selected
     /// text: the workspace answers with [`ChatPanel::attach`].
     AttachActiveNote,
+    /// A delete waits for the user's answer on the panel's card: the
+    /// workspace shows the panel if it is hidden (the focus stays).
+    ShowPanel,
 }
 
 /// The narrowest and widest the panel gets, whatever the config says.
@@ -178,8 +184,13 @@ pub struct ChatPanel {
     models_task: Option<Task<()>>,
     /// The provider `models` are (being) listed for.
     models_for: Option<ProviderConfig>,
-    /// The running reply; dropping it cancels the stream.
+    /// The running reply; dropping it cancels the stream (see
+    /// [`Self::drop_stream`]).
     stream: Option<Task<()>>,
+    /// How the running reply's deletes are answered.
+    approver: Option<Approver>,
+    /// The delete that waits for the user, above the composer.
+    delete_card: delete_card::DeleteCard,
     /// The exchange of the running reply, so a reply the user stops can
     /// still be recorded with what arrived of it.
     running: Option<Exchange>,
@@ -261,6 +272,8 @@ impl ChatPanel {
             models_task: None,
             models_for: None,
             stream: None,
+            approver: None,
+            delete_card: delete_card::DeleteCard::new(cx),
             active_note: None,
             attached: Vec::new(),
             resize: PanelResize::new("chat-panel-edge", HandleEdge::Leading, MIN_WIDTH, MAX_WIDTH),
@@ -376,7 +389,7 @@ impl ChatPanel {
     /// The tool calls still running get their lines, marked stopped.
     fn end_reply(&mut self, cx: &mut Context<Self>) -> Option<Exchange> {
         // Dropping the task cancels the stream.
-        drop(self.stream.take()?);
+        drop(self.drop_stream()?);
         // A tool that staged an edit before the stop delivered no result.
         self.announce_staged(cx);
         let mut running = self.running.take();
@@ -389,6 +402,18 @@ impl ChatPanel {
         pushed.push_str(&self.push_stopped_calls(running.as_ref()));
         self.push_view(pushed, cx);
         running
+    }
+
+    /// Take the running reply's task (dropping it cancels the stream), and
+    /// deny the delete that waits and every one the reply would still ask
+    /// about, so nothing is deleted once the reply is stopped, replaced or
+    /// done. Every way a reply ends goes through here.
+    fn drop_stream(&mut self) -> Option<Task<()>> {
+        if let Some(approver) = self.approver.take() {
+            approver.deny_all();
+        }
+        self.delete_card.clear();
+        self.stream.take()
     }
 
     /// Append the thought `running` is in, if any, as the reply ends: a
@@ -578,7 +603,7 @@ impl ChatPanel {
             self.review_card.clear();
             // A new cave brings its own config; its agent starts empty.
             // The workspace calls `shown` next when the panel is shown.
-            self.stream = None;
+            self.drop_stream();
             self.attached.clear();
             self.clear(cx);
         } else {
@@ -601,7 +626,7 @@ impl ChatPanel {
     /// models are listed again if the selected provider changed.
     fn on_config_event(&mut self, event: ConfigEvent, cx: &mut Context<Self>) {
         if event.agent {
-            self.stream = None;
+            self.drop_stream();
             self.clear(cx);
             if self.models_for.is_some() && agent_ops::selected_provider(cx) != self.models_for {
                 self.load_models(cx);
@@ -709,6 +734,8 @@ impl ChatPanel {
         generation: u64,
         cx: &mut Context<Self>,
     ) {
+        // A reply still running is replaced, and its deletes denied.
+        self.drop_stream();
         self.running = Some(Exchange {
             message: message.clone(),
             reply: String::new(),
@@ -730,6 +757,16 @@ impl ChatPanel {
                     return;
                 }
             };
+            // Taken before the stream is polled, so its deletes ask (see
+            // `delete_card`); if the panel is gone, it drops and they are
+            // denied.
+            let approver = stream.approver();
+            if this
+                .update(cx, |this, _| this.approver = Some(approver))
+                .is_err()
+            {
+                return;
+            }
             let mut reply = String::new();
             let mut finished = None;
             loop {
@@ -790,13 +827,26 @@ impl ChatPanel {
             AgentStreamItem::Text(text) => self.on_reply_text(&text, cx),
             item => {
                 self.follow(&item, cx);
-                if let AgentStreamItem::ToolEnded { call, failed, .. } = &item {
-                    let pushed = self
-                        .transcript
-                        .push_tool_call(call, ToolOutcome::ended(*failed));
-                    self.push_view(pushed, cx);
-                    CaveEvents::emit(CaveEvent::NotesChanged, cx);
-                    self.announce_staged(cx);
+                match item {
+                    AgentStreamItem::ToolEnded {
+                        call,
+                        failed,
+                        denied,
+                        ..
+                    } => {
+                        let pushed = self
+                            .transcript
+                            .push_tool_call(&call, ToolOutcome::ended(failed, denied));
+                        self.push_view(pushed, cx);
+                        CaveEvents::emit(CaveEvent::NotesChanged, cx);
+                        self.announce_staged(cx);
+                    }
+                    // A delete waits for the user: the card asks.
+                    AgentStreamItem::ApprovalRequested(request) => {
+                        self.delete_card.ask(request);
+                        cx.emit(ChatEvent::ShowPanel);
+                    }
+                    _ => {}
                 }
                 cx.notify();
             }
@@ -849,7 +899,7 @@ impl ChatPanel {
 
     /// The reply is complete; `turn` is what the agent remembers of it.
     fn finish(&mut self, turn: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
-        self.stream = None;
+        self.drop_stream();
         let mut running = self.running.take();
         self.announce_staged(cx);
         let mut pushed = self.transcript.finish_reply();
@@ -864,7 +914,7 @@ impl ChatPanel {
     /// The reply failed.
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
         warn!("The agent reply failed: {message}");
-        self.stream = None;
+        self.drop_stream();
         let mut running = self.running.take();
         self.announce_staged(cx);
         let mut pushed = self.push_open_thought(running.as_mut(), cx);
@@ -906,7 +956,7 @@ impl ChatPanel {
     /// Start a new conversation: stop the reply, empty the view and the
     /// agent's history.
     pub fn new_conversation(&mut self, cx: &mut Context<Self>) {
-        self.stream = None;
+        self.drop_stream();
         self.clear(cx);
         if let Some(agent) = Host::core(cx).lock_agent().as_mut() {
             agent.clear_history();
@@ -922,7 +972,7 @@ impl ChatPanel {
     fn agent_changed(&mut self, result: Result<bool, String>, cx: &mut Context<Self>) -> bool {
         match result {
             Ok(true) => {
-                self.stream = None;
+                self.drop_stream();
                 self.clear(cx);
                 true
             }
@@ -1548,7 +1598,8 @@ impl ChatPanel {
 }
 
 impl Render for ChatPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_delete_focus(window, cx);
         let task_list = self.render_task_list(cx);
         let theme = cx.theme();
         let (width, font) = {
@@ -1568,6 +1619,7 @@ impl Render for ChatPanel {
         // The resize handle on the left edge draws the border line.
         let panel = v_flex()
             .id("chat-panel")
+            .key_context(delete_card::CHAT_CONTEXT)
             .w(px(width))
             .h_full()
             .flex_none()
@@ -1601,6 +1653,7 @@ impl Render for ChatPanel {
             .child(self.render_header(cx))
             .child(self.render_conversation(cx))
             .children(self.render_status(cx))
+            .children(self.render_delete_card(cx))
             .children(self.render_review_card(cx))
             .children(task_list)
             .child(self.render_input(cx))

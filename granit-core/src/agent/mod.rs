@@ -1,4 +1,5 @@
 pub mod activity;
+pub mod approval;
 mod error;
 pub mod prompt;
 pub mod tools;
@@ -7,6 +8,7 @@ pub mod vectordb;
 pub use crate::state::SharedCave;
 pub use activity::{thought_label, THOUGHT_TAIL_LINES};
 pub use activity::{tool_phrase, ReplyActivity};
+pub use approval::{ApprovalRequest, Approver, DeleteSubject};
 pub use error::AgentError;
 
 use granit_types::AttachedNote;
@@ -48,6 +50,8 @@ const ANTHROPIC_FALLBACK_MAX_TOKENS: u64 = 64_000;
 #[derive(Clone)]
 pub struct Agent {
     inner: rig_agent::Agent,
+    /// The cave the tools work on, which the delete approval reads too.
+    cave: SharedCave,
     /// The conversation so far, oldest turn first.
     turns: VecDeque<Vec<Message>>,
     /// The number of messages in `turns`.
@@ -125,7 +129,7 @@ impl Agent {
         // The toolset gets the vector index in both modes (semantic_search
         // is read-only); the Ask-only gate below applies to the automatic
         // RAG dynamic context.
-        let cave_tools = tools::build_toolset(cave, config, vector_index.as_ref());
+        let cave_tools = tools::build_toolset(cave.clone(), config, vector_index.as_ref());
         let rag_top_n = config.rag.top_n;
         // Automatic RAG context injection is only used in Ask mode.
         let vector_index = match config.mode {
@@ -141,14 +145,36 @@ impl Agent {
             reasoning_options(config.reasoning),
         );
 
-        Ok(Self::with_inner(inner, config))
+        Ok(Self::with_inner(inner, cave, config))
     }
 
-    /// An agent over the built rig agent `inner`, with an empty history and
-    /// `config`'s limits.
-    fn with_inner(inner: rig_agent::Agent, config: &AgentConfig) -> Self {
+    /// An agent over `model` instead of a configured provider: `config`'s
+    /// toolset (without semantic search) and limits, `system_prompt` as it
+    /// is, and no reasoning option. For tests, which pass rig's
+    /// `MockCompletionModel`, and hosts that bring a model of their own.
+    pub fn with_model(
+        model: impl Into<DynModel<Completion>>,
+        cave: SharedCave,
+        config: &AgentConfig,
+        system_prompt: &str,
+    ) -> Self {
+        let inner = configure_agent(
+            model.into(),
+            tools::build_toolset(cave.clone(), config, None),
+            system_prompt,
+            None,
+            0,
+            None,
+        );
+        Self::with_inner(inner, cave, config)
+    }
+
+    /// An agent over the built rig agent `inner`, whose tools work on
+    /// `cave`, with an empty history and `config`'s limits.
+    fn with_inner(inner: rig_agent::Agent, cave: SharedCave, config: &AgentConfig) -> Self {
         Self {
             inner,
+            cave,
             turns: VecDeque::new(),
             history_len: 0,
             max_history: config.max_history,
@@ -199,7 +225,10 @@ impl Agent {
     /// Stream a prompt through the underlying provider agent.
     ///
     /// Returns a type-erased stream that yields the same items
-    /// regardless of provider.
+    /// regardless of provider. Its deletes wait for the user
+    /// ([`approval`]): a host that asks takes the stream's
+    /// [`AgentStream::approver`] before polling it; without one they are
+    /// denied.
     pub async fn stream_with_history(
         &self,
         prompt: &str,
@@ -207,18 +236,29 @@ impl Agent {
     ) -> Result<AgentStream, AgentError> {
         use futures::StreamExt;
 
+        let (approvals, requests) = approval::Approvals::new();
         let stream = self
             .inner
             .prompt(prompt)
+            .add_hook(approval::DeleteApproval {
+                cave: self.cave.clone(),
+                approvals: approvals.clone(),
+            })
             .history(history)
             .max_turns(self.max_turns)
             .stream();
-        let mut items = ItemMapper::default();
+        let mut items = ItemMapper {
+            approvals: Some(approvals.clone()),
+            ..ItemMapper::default()
+        };
         Ok(AgentStream {
             inner: Box::pin(stream.map(move |item| {
                 item.map(|item| items.map(item))
                     .map_err(|e| AgentError::Stream(e.to_string()))
             })),
+            approvals,
+            requests: Some(requests),
+            approver: approval::ApproverSlot::default(),
         })
     }
 }
@@ -237,6 +277,8 @@ struct ItemMapper {
     /// Per id, the calls that ended with a live item and whose committed
     /// `ToolResult` is still to come (it must then not end a call again).
     ended_live: HashMap<String, usize>,
+    /// The run's approvals, which know the calls the user denied.
+    approvals: Option<std::sync::Arc<approval::Approvals>>,
 }
 
 impl ItemMapper {
@@ -251,8 +293,9 @@ impl ItemMapper {
     ///   running) ends with its committed `ToolResult`, which for a call
     ///   that ended live is `Other`. Whether it failed is the result's
     ///   `is_error`, which rig sets for a tool error, a refused call and a
-    ///   call that never ran, whatever text the model gets. Calls of one id
-    ///   end in the order they were committed.
+    ///   call that never ran, whatever text the model gets; whether the user
+    ///   denied it, the run's approvals. Calls of one id end in the order
+    ///   they were committed.
     /// - The model opening a tool-call part (`StreamEvent::Start` of
     ///   `PartKind::ToolCall`, before its arguments stream) is
     ///   [`AgentStreamItem::ToolCallOpened`].
@@ -337,10 +380,18 @@ impl ItemMapper {
                 name: result.name.as_str().to_string(),
                 param: None,
             });
+        // rig reports a refusal as an error; whether the user refused is
+        // the approvals' to say.
+        let denied = result.is_error
+            && self
+                .approvals
+                .as_ref()
+                .is_some_and(|approvals| approvals.take_denied(&id));
         AgentStreamItem::ToolEnded {
             id,
             call,
             failed: result.is_error,
+            denied,
         }
     }
 }
@@ -574,12 +625,18 @@ pub enum AgentStreamItem {
     },
     /// A tool call ended, once per call: as soon as it is done, not when
     /// its batch settles. `failed` when the tool failed, was refused or
-    /// never ran. A call that never started can still end.
+    /// never ran; `denied` (with `failed`) when the user declined it
+    /// ([`approval`]). A call that never started can still end.
     ToolEnded {
         id: String,
         call: ToolCallInfo,
         failed: bool,
+        denied: bool,
     },
+    /// A delete waits for the user: answer it through the stream's
+    /// [`AgentStream::approver`]. The reply goes on once it is answered;
+    /// until then the stream's waits are not timed.
+    ApprovalRequested(ApprovalRequest),
     /// The run finished; the last item of a successful stream.
     Done(FinishedTurn),
     Other,
@@ -600,6 +657,11 @@ pub struct FinishedTurn {
 pub struct AgentStream {
     inner:
         std::pin::Pin<Box<dyn futures::Stream<Item = Result<AgentStreamItem, AgentError>> + Send>>,
+    /// The run's delete approvals ([`approval`]).
+    approvals: std::sync::Arc<approval::Approvals>,
+    /// Where the run's hook hands its requests to the stream.
+    requests: Option<tokio::sync::mpsc::UnboundedReceiver<ApprovalRequest>>,
+    approver: approval::ApproverSlot,
 }
 
 impl AgentStream {
@@ -611,22 +673,48 @@ impl AgentStream {
     /// A stream that yields `items`, for hosts that replay a canned response
     /// (tests) instead of calling a provider.
     pub fn from_items(items: Vec<Result<AgentStreamItem, AgentError>>) -> Self {
+        let (approvals, _) = approval::Approvals::new();
         Self {
             inner: Box::pin(futures::stream::iter(items)),
+            approvals,
+            requests: None,
+            approver: approval::ApproverSlot::default(),
         }
     }
 
+    /// How the host answers the stream's
+    /// [`AgentStreamItem::ApprovalRequested`]: taking it is what makes the
+    /// run ask, so take it before polling the stream. Without it every
+    /// delete is denied, and once every clone of it is dropped so is the
+    /// request that waits and any later one. Asking again while it lives
+    /// hands out a clone.
+    pub fn approver(&mut self) -> Approver {
+        self.approver.get(&self.approvals)
+    }
+
     /// Wait for the next item, bounded by [`Self::ITEM_TIMEOUT`] like
-    /// [`Self::collect_with`]. `None` once the stream has ended.
+    /// [`Self::collect_with`], except while a delete waits for the user's
+    /// answer: that wait has no limit, and the bound applies again from the
+    /// answer on. `None` once the stream has ended.
     ///
     /// Hosts that hand items to a UI one at a time use this instead of
     /// `collect_with`; it must run on the tokio runtime.
     pub async fn next_item(&mut self) -> Option<Result<AgentStreamItem, AgentError>> {
         use futures::StreamExt;
 
-        match tokio::time::timeout(Self::ITEM_TIMEOUT, self.next()).await {
-            Ok(item) => item,
-            Err(_) => Some(Err(AgentError::StreamTimeout(Self::ITEM_TIMEOUT.as_secs()))),
+        loop {
+            if self.approvals.waiting() {
+                let approvals = self.approvals.clone();
+                tokio::select! {
+                    item = self.next() => return item,
+                    // Answered: the wait goes on with its bound.
+                    _ = approvals.answered.notified() => continue,
+                }
+            }
+            return match tokio::time::timeout(Self::ITEM_TIMEOUT, self.next()).await {
+                Ok(item) => item,
+                Err(_) => Some(Err(AgentError::StreamTimeout(Self::ITEM_TIMEOUT.as_secs()))),
+            };
         }
     }
 
@@ -655,10 +743,12 @@ impl AgentStream {
                 }
                 Some(Ok(AgentStreamItem::Done(_))) | None => break,
                 Some(Err(e)) => return Err(e),
+                // Nobody took the approver, so no request is ever made.
                 Some(Ok(
                     AgentStreamItem::Other
                     | AgentStreamItem::ToolCallOpened
-                    | AgentStreamItem::Reasoning(_),
+                    | AgentStreamItem::Reasoning(_)
+                    | AgentStreamItem::ApprovalRequested(_),
                 )) => {}
             }
         }
@@ -669,10 +759,23 @@ impl AgentStream {
 impl futures::Stream for AgentStream {
     type Item = Result<AgentStreamItem, AgentError>;
 
+    /// A request of the run's hook comes first: the run waits for its
+    /// answer, so nothing else would come.
     fn poll_next(
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Option<Self::Item>> {
+        use std::task::Poll;
+
+        if let Some(requests) = self.requests.as_mut() {
+            match requests.poll_recv(cx) {
+                Poll::Ready(Some(request)) => {
+                    return Poll::Ready(Some(Ok(AgentStreamItem::ApprovalRequested(request))))
+                }
+                Poll::Ready(None) => self.requests = None,
+                Poll::Pending => {}
+            }
+        }
         self.inner.as_mut().poll_next(cx)
     }
 }
@@ -1174,6 +1277,7 @@ mod tests {
             id: "call-1".into(),
             call: info.clone(),
             failed: false,
+            denied: false,
         };
         let result = read.result(vec![ToolResultContent::text("body")]);
         for (index, expected) in [ended, AgentStreamItem::Other].into_iter().enumerate() {
@@ -1228,6 +1332,7 @@ mod tests {
                     param: None,
                 },
                 failed: false,
+                denied: false,
             }
         );
 
@@ -1301,6 +1406,7 @@ mod tests {
                     param: None,
                 },
                 failed: false,
+                denied: false,
             }),
             Ok(AgentStreamItem::Text("lo".into())),
             Ok(AgentStreamItem::Done(FinishedTurn::default())),
@@ -1404,15 +1510,7 @@ mod tests {
             ],
         ]);
         let config = AgentConfig::default();
-        let inner = configure_agent(
-            model.clone().into(),
-            tools::build_toolset(cave, &config, None),
-            "You are a test.",
-            None,
-            0,
-            None,
-        );
-        let mut agent = Agent::with_inner(inner, &config);
+        let mut agent = Agent::with_model(model.clone(), cave, &config, "You are a test.");
 
         let (running, history) = agent.snapshot();
         let mut stream = running
@@ -1623,15 +1721,7 @@ mod tests {
             ],
         ]);
         let config = AgentConfig::default();
-        let inner = configure_agent(
-            model.into(),
-            tools::build_toolset(cave, &config, None),
-            "You are a test.",
-            None,
-            0,
-            None,
-        );
-        let agent = Agent::with_inner(inner, &config);
+        let agent = Agent::with_model(model, cave, &config, "You are a test.");
 
         let mut stream = agent
             .stream_with_history("Read target and ghost", Vec::new())
@@ -1643,9 +1733,9 @@ mod tests {
                 AgentStreamItem::ToolStarted { id, call } => {
                     tools.push(format!("start {id} {}", call.param.unwrap()))
                 }
-                AgentStreamItem::ToolEnded { id, call, failed } => {
-                    tools.push(format!("end {id} {} {failed}", call.param.unwrap()))
-                }
+                AgentStreamItem::ToolEnded {
+                    id, call, failed, ..
+                } => tools.push(format!("end {id} {} {failed}", call.param.unwrap())),
                 _ => {}
             }
         }
@@ -1710,7 +1800,7 @@ mod tests {
             0,
             reasoning_options(config.reasoning),
         );
-        let agent = Agent::with_inner(inner, &config);
+        let agent = Agent::with_inner(inner, empty_cave(), &config);
 
         let mut stream = agent
             .stream_with_history("Think hard", Vec::new())

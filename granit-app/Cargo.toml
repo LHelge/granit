@@ -48,6 +48,9 @@ arboard = { version = "3.6", default-features = false, features = ["wayland-data
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
 gpui-kit = { version = "0.10", features = ["test-support"] }
 tempfile = "3.27.0"
+# rig's scripted completion model, for chat replies whose tools really run
+# (the delete approval) without a provider.
+rig-agent = { version = "0.47.1", features = ["test-utils"] }
 
 # Embeds the icon in the Windows executable (`build.rs`).
 [target.'cfg(windows)'.build-dependencies]

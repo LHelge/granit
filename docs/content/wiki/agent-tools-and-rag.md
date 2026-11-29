@@ -44,19 +44,21 @@ When a tool call fails, the agent is told why, for example "Note not found: meet
 > [!WARNING]
 > In Agent mode the agent can create, edit, move, and delete notes and folders. These actions write to your files. Review what the agent proposes, and keep your cave under version control or backed up if you let the agent make changes unattended.
 
+`delete_note` and `delete_folder` never run without your approval: before each call the chat asks you, and a call you deny reaches the agent as declined by you, not as a failed tool, with nothing deleted. A call naming a note or folder that does not exist is not asked about; the agent gets the tool's own error. A folder that cannot be read is not deleted, and the agent is told so. See [[ai-agent#approving-deletes]].
+
 # Reviewed edits {#reviewed-edits}
 
 With `agent.review_edits` on (the default, see [[configuration]]), `edit_note` and `update_note` do not write the note's text: they stage the new text, and the note on disk keeps its old text until the change is kept. The agent is told so in its tool results (`"staged": true`) and in the [[system-prompt|default system prompt]]. Several edits to the same note in one conversation add up to one set of changes against the text the note had before the first of them.
 
 - `read_note` returns the staged text of a note that has unreviewed changes and says so, so the agent's next edit builds on its earlier ones. The other read tools (`search_content`, `list_todos`, `semantic_search`) read the notes on disk and do not see staged text.
-- Only the text is staged. An icon or presentation change in `update_note` is written at once, as are creating, renaming, moving and deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
+- Only the text is staged. An icon or presentation change in `update_note` is written at once, as are creating, renaming, moving and (once you approve it) deleting notes and folders, `open_daily_note`, `toggle_todo` and `write_agent_doc`. The agent's `toggle_todo` refuses a note that has unreviewed changes; the agent changes such a checkbox with `edit_note`, which is staged with the rest.
 - Renaming or moving a note keeps its staged changes; deleting it drops them. Staged changes are kept in memory only, so Granit asks what to do with them before another cave opens or the app closes.
 
 You keep or reject the staged changes in the note itself; see [[ai-agent#reviewing-edits]].
 
 With `review_edits` off, both tools write the note at once.
 
-# Disabling tools
+# Disabling tools {#disabling-tools}
 
 You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
 

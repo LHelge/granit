@@ -79,11 +79,22 @@ Things to know:
 
 - Your own unsaved edits are written before a message goes to the agent, so it works on the note as you see it.
 - If the note changes on disk after the agent edited it (for example a todo ticked from the sidebar), the changes no longer fit and can only be rejected; ask the agent again. **Keep all** in the chat keeps the other notes and leaves such a note on the card with the reason.
-- Only changes to a note's text are reviewed. Creating, renaming, moving and deleting notes, and ticking todos, happen at once.
+- Only changes to a note's text are reviewed. Creating, renaming, moving notes, and ticking todos, happen at once; deleting asks first (see [[#approving-deletes]]).
 - Unreviewed changes are kept in memory only. Before another cave opens or Granit closes, it asks whether to keep them all or discard them. A backup cannot be restored while changes wait for review.
 - To have the agent's edits written at once instead, turn off **Review edits** on the **Agent** page of the settings (`agent.review_edits`, see [[configuration]]). Like other agent settings, changing it starts a new conversation.
 
 What the agent's tools see of staged text is described in [[agent-tools-and-rag#reviewed-edits]].
+
+# Approving deletes {#approving-deletes}
+
+A delete cannot be undone, so before the agent deletes a note or a folder it asks you. The reply pauses, the status line says **Waiting for you…**, and a card above the message box says what would go: "Delete the note Volvo?", or for a folder everything in it, since deleting a folder removes all of it: "Delete the folder Projects/Old with 3 notes, 40 other files and 2 folders?" (images, attachments and hidden files and folders count too; "empty" means there is nothing in it at all). If the chat panel is hidden, it opens for the question.
+
+- **Delete** deletes it, and the reply goes on.
+- **Deny** leaves everything as it is. The tool call's line ends in "— denied", and the agent is told that you declined, so it carries on without it. Escape on the card denies too.
+
+If you were in the chat when the question came, **Deny** has the focus, so Enter or Escape picks it; if you were typing in a note, the focus stays there and your keys go to the note, never to the card. After you answer, the focus goes back where it was.
+
+If the agent deletes several things in one reply, it asks about each in turn. A question can wait as long as you like; the reply does not time out meanwhile. Stopping the reply, starting a new conversation, changing the provider, model or mode, opening another cave or restoring a backup counts as Deny, and nothing is deleted afterwards. If the note or folder the agent names does not exist, there is nothing to ask and the agent is told so; if a folder cannot be read, it is not deleted, you are not asked, and the agent is told why. There is no setting to skip the question; to keep the agent from deleting at all, disable the two tools (see [[agent-tools-and-rag#disabling-tools]]). In Ask mode the agent has no delete tools.
 
 # Making it yours
 

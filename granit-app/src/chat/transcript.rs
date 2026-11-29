@@ -29,18 +29,21 @@ pub enum ToolOutcome {
     Done,
     /// It failed, was refused or never ran: " — failed".
     Failed,
+    /// The user declined it (a delete the agent asked about): " — denied".
+    Denied,
     /// It was still running when the reply was stopped or failed: "—
     /// stopped", since a tool that writes may already have acted.
     Stopped,
 }
 
 impl ToolOutcome {
-    /// The outcome of a call that ended, `failed` or not.
-    pub fn ended(failed: bool) -> Self {
-        if failed {
-            Self::Failed
-        } else {
-            Self::Done
+    /// The outcome of a call that ended, `failed` or not, `denied` by the
+    /// user or not.
+    pub fn ended(failed: bool, denied: bool) -> Self {
+        match (failed, denied) {
+            (_, true) => Self::Denied,
+            (true, false) => Self::Failed,
+            (false, false) => Self::Done,
         }
     }
 
@@ -49,6 +52,7 @@ impl ToolOutcome {
         match self {
             Self::Done => "",
             Self::Failed => " — failed",
+            Self::Denied => " — denied",
             Self::Stopped => " — stopped",
         }
     }
@@ -262,6 +266,7 @@ mod tests {
         pushed.push_str(&transcript.push_tool_call(&read("a"), ToolOutcome::Done));
         pushed.push_str(&transcript.push_tool_call(&read("ghost"), ToolOutcome::Failed));
         pushed.push_str(&transcript.push_tool_call(&read("slow"), ToolOutcome::Stopped));
+        pushed.push_str(&transcript.push_tool_call(&read("kept"), ToolOutcome::Denied));
         pushed.push_str(&transcript.push_reply("Done, see [["));
         pushed.push_str(&transcript.push_reply("b]]"));
         pushed.push_str(&transcript.finish_reply());
@@ -272,6 +277,7 @@ mod tests {
             "Reading \n\n> [!tool]\n> `read_note(a)`\n\n",
             "> [!tool]\n> `read_note(ghost)` — failed\n\n",
             "> [!tool]\n> `read_note(slow)` — stopped\n\n",
+            "> [!tool]\n> `read_note(kept)` — denied\n\n",
             "Done, see [b](<wiki:b>)\n\n> [!error]\n> Boom \\*bold\\*\n\n",
         );
         assert_eq!(transcript.source(), expected);
