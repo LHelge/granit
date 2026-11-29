@@ -776,6 +776,49 @@ fn number_fields_commit_on_enter_and_blur(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_rag_context_limits_are_typed_fields_that_reset_the_agent(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    // Tall enough for the RAG group under the system prompt: the page only
+    // keeps the state of the groups it draws.
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(2400.)));
+    open_settings(&app, 2, cx);
+    let score = probe::input("rag-min-score").expect("the minimum score field is drawn");
+    let chars = probe::input("rag-max-context-chars").expect("the context cap field is drawn");
+    let rag =
+        |cx: &mut TestAppContext| cx.update(|cx| Host::core(cx).lock_config().agent.rag.clone());
+    let value = |input: &Entity<gpui_kit::component::input::InputState>,
+                 cx: &mut TestAppContext| {
+        cx.read_entity(input, |input, _| input.value().to_string())
+    };
+    assert_eq!(value(&score, cx), "0.30", "two decimals");
+    assert_eq!(value(&chars, cx), "6000");
+    let generation = agent_generation(cx);
+
+    // Rounded to two decimals and clamped to 0–1.
+    type_into(&app, &score, &["0.", "0.4", "0.456"], cx);
+    assert_eq!(rag(cx).min_score, 0.46);
+    type_into(&app, &score, &["3"], cx);
+    assert_eq!(rag(cx).min_score, 1.0);
+    type_into(&app, &score, &["0.35"], cx);
+    type_into(&app, &chars, &["100000"], cx);
+    assert_eq!(rag(cx).max_context_chars, 50_000);
+    type_into(&app, &chars, &["2500"], cx);
+    assert_eq!(agent_generation(cx), generation, "not saved while typing");
+
+    pause(cx);
+    let saved = saved_config(&dir);
+    assert!(saved.contains("min_score: 0.35"), "{saved}");
+    assert!(saved.contains("max_context_chars: 2500"), "{saved}");
+    assert_eq!(
+        agent_generation(cx),
+        generation + 1,
+        "one reset for the edits"
+    );
+}
+
+#[gpui::test]
 fn the_reasoning_segments_save_at_once_and_reset_the_agent(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let app = App::with_cave(dir.path(), cx);

@@ -60,7 +60,7 @@ Once the chat panel is shown, Granit asks the active provider for the models it 
 
 The agent operates in one of two modes, switched with the mode picker in the chat panel.
 
-- **Ask mode** is for questions about your existing notes. Relevant notes are retrieved from your cave and injected into the conversation as context, so the model can answer from what you have written. Ask mode is read-only — it does not modify your cave.
+- **Ask mode** is for questions about your existing notes. The passages of your notes that match each message are added to it as context, so the model can answer from what you have written. Ask mode is read-only — it does not modify your cave.
 - **Agent mode** gives the model the full toolset, so it can create, edit, move, and delete notes and folders, manage daily notes and todos, search, and fetch from the web. No retrieval context is injected automatically in Agent mode; the model gathers what it needs through tools instead, including semantic search over the retrieval index.
 
 The agent is told which mode it is in, so it will not offer edits it cannot perform in Ask mode. The retrieval mechanism and the available tools are described in [[agent-tools-and-rag]].

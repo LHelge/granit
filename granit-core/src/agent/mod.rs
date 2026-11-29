@@ -1,5 +1,6 @@
 pub mod activity;
 pub mod approval;
+pub mod context;
 mod error;
 pub mod prompt;
 pub mod tools;
@@ -133,22 +134,15 @@ impl Agent {
         );
         // The toolset gets the vector index in both modes (semantic_search
         // is read-only); the Ask-only gate below applies to the automatic
-        // RAG dynamic context.
+        // note context.
         let cave_tools = tools::build_toolset(cave.clone(), config, vector_index.as_ref());
-        let rag_top_n = config.rag.top_n;
-        // Automatic RAG context injection is only used in Ask mode.
-        let vector_index = match config.mode {
-            AgentMode::Ask => vector_index,
-            AgentMode::Agent => None,
-        };
         let model = completion_model(&entry.provider, model);
         let window = context_window(&model);
         let inner = configure_agent(
             model,
             cave_tools,
             &system_prompt,
-            vector_index,
-            rag_top_n,
+            ask_context(config, vector_index),
             generation_options(config.reasoning, caches_prompts(&entry.provider)),
         );
 
@@ -173,7 +167,6 @@ impl Agent {
             tools::build_toolset(cave.clone(), config, None),
             system_prompt,
             None,
-            0,
             generation_options(config.reasoning, true),
         );
         Self::with_inner(inner, cave, config, window)
@@ -538,22 +531,36 @@ fn anthropic_completion_model(
     completion_model
 }
 
+/// The automatic note context of `config`'s mode: the matching passages of
+/// `vector_index` in Ask mode ([`context::PassageContext`], limited by
+/// `config.rag`), none in Agent mode or without an index.
+fn ask_context(
+    config: &AgentConfig,
+    vector_index: Option<CaveVectorIndex>,
+) -> Option<context::PassageContext> {
+    match config.mode {
+        AgentMode::Ask => vector_index.map(|index| {
+            context::PassageContext::new(index, context::ContextLimits::from_config(&config.rag))
+        }),
+        AgentMode::Agent => None,
+    }
+}
+
 /// Apply the provider-independent agent configuration — preamble, toolset,
-/// optional RAG dynamic context and the generation options (see
-/// [`generation_options`]) — to a rig agent over `model`.
+/// Ask mode's note context ([`ask_context`]) and the generation options
+/// (see [`generation_options`]) — to a rig agent over `model`.
 fn configure_agent(
     model: DynModel<Completion>,
     cave_tools: ToolServer,
     system_prompt: &str,
-    vector_index: Option<CaveVectorIndex>,
-    rag_top_n: usize,
+    note_context: Option<context::PassageContext>,
     options: GenerationOptions,
 ) -> rig_agent::Agent {
     let mut builder = rig_agent::AgentBuilder::new(model)
         .preamble(system_prompt)
         .options(options);
-    if let Some(index) = vector_index {
-        builder = builder.dynamic_context(rag_top_n, index);
+    if let Some(note_context) = note_context {
+        builder = builder.add_hook(note_context);
     }
     builder.tool_server_handle(cave_tools.run()).build()
 }
@@ -2197,7 +2204,6 @@ mod tests {
             tools::build_toolset(empty_cave(), &config, None),
             "You are a test.",
             None,
-            0,
             generation_options(config.reasoning, true),
         );
         let agent = Agent::with_inner(inner, empty_cave(), &config, None);

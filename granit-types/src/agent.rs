@@ -39,7 +39,7 @@ A note can be presented as slides. To make a note presentable, pass the presenta
 You are operating in Ask mode (read-only): mutating tools are unavailable. Answer using the provided note context and read-only tools, and do not offer to modify notes.
 
 {% if rag %}
-Excerpts from the most relevant notes are included automatically with each user message{% if "semantic_search" in tools %}; call the semantic_search tool if you need to find notes beyond those excerpts{% endif %}.
+Passages of the user's notes that match the message are included automatically with it, each headed by its note's wiki-link, the headings it is under and its first line (e.g. [[volvo]] > Service > Brakes (line 12)); a message that matches no note has none. They are excerpts: call read_note to read the whole note, or from that line on{% if "semantic_search" in tools %}, and call the semantic_search tool to find passages beyond them{% endif %}.
 {% endif %}
 {% endif %}
 
@@ -462,22 +462,66 @@ pub struct RagConfig {
     /// Whether RAG is enabled.
     #[serde(default = "RagConfig::default_enabled")]
     pub enabled: bool,
-    /// Number of similar notes to retrieve per agent query.
+    /// The most passages Ask mode adds to a message, and the default number
+    /// of `semantic_search` results.
     #[serde(default = "RagConfig::default_top_n")]
     pub top_n: usize,
     /// fastembed model identifier (e.g. "AllMiniLML6V2").
     /// When `None`, the built-in default model is used.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub embedding_model: Option<String>,
+    /// The lowest similarity (cosine, 0–1) a passage needs to be added to
+    /// a message in Ask mode; read through [`RagConfig::min_score`].
+    #[serde(default = "RagConfig::default_min_score")]
+    pub min_score: f64,
+    /// The most characters of note text Ask mode adds to one message; read
+    /// through [`RagConfig::max_context_chars`].
+    #[serde(default = "RagConfig::default_max_context_chars")]
+    pub max_context_chars: usize,
 }
 
 impl RagConfig {
+    /// The values [`RagConfig::min_score`] can take.
+    pub const MIN_SCORE_RANGE: (f64, f64) = (0.0, 1.0);
+    /// The values [`RagConfig::max_context_chars`] can take.
+    pub const MAX_CONTEXT_CHARS_RANGE: (usize, usize) = (500, 50_000);
+
     fn default_enabled() -> bool {
         true
     }
 
     fn default_top_n() -> usize {
         5
+    }
+
+    /// Measured with the bundled model on a small fixture cave and two real
+    /// caves: the passage answering a query scored 0.305–0.64, the best
+    /// passage for an unrelated query 0.075–0.215, and off-topic passages
+    /// under a related query up to 0.28.
+    fn default_min_score() -> f64 {
+        0.30
+    }
+
+    fn default_max_context_chars() -> usize {
+        6_000
+    }
+
+    /// The score threshold, within [`Self::MIN_SCORE_RANGE`] (a hand-edited
+    /// value outside it, or not a number, reads as the nearest end or the
+    /// default).
+    pub fn min_score(&self) -> f64 {
+        let (min, max) = Self::MIN_SCORE_RANGE;
+        if self.min_score.is_nan() {
+            return Self::default_min_score();
+        }
+        self.min_score.clamp(min, max)
+    }
+
+    /// The context cap in characters, within
+    /// [`Self::MAX_CONTEXT_CHARS_RANGE`].
+    pub fn max_context_chars(&self) -> usize {
+        let (min, max) = Self::MAX_CONTEXT_CHARS_RANGE;
+        self.max_context_chars.clamp(min, max)
     }
 }
 
@@ -487,6 +531,8 @@ impl Default for RagConfig {
             enabled: Self::default_enabled(),
             top_n: Self::default_top_n(),
             embedding_model: None,
+            min_score: Self::default_min_score(),
+            max_context_chars: Self::default_max_context_chars(),
         }
     }
 }
@@ -1125,6 +1171,47 @@ mod tests {
         }
         let parsed: AgentConfig = serde_yml::from_str("reasoning: ' HIGH '\n").unwrap();
         assert_eq!(parsed.reasoning, ReasoningEffort::High);
+    }
+
+    #[test]
+    fn the_rag_context_limits_have_defaults_and_round_trip() {
+        let rag = RagConfig::default();
+        assert_eq!(rag.top_n, 5);
+        assert_eq!(rag.min_score, 0.30);
+        assert_eq!(rag.max_context_chars, 6_000);
+
+        // A config written before the fields existed gets the defaults.
+        let parsed: AgentConfig =
+            serde_yml::from_str("rag:\n  enabled: true\n  top_n: 3\n").unwrap();
+        assert_eq!(parsed.rag.top_n, 3);
+        assert_eq!(parsed.rag.min_score, 0.30);
+        assert_eq!(parsed.rag.max_context_chars, 6_000);
+
+        let rag = RagConfig {
+            min_score: 0.45,
+            max_context_chars: 2_500,
+            ..RagConfig::default()
+        };
+        let yaml = serde_yml::to_string(&rag).unwrap();
+        assert!(yaml.contains("min_score: 0.45"), "{yaml}");
+        assert!(yaml.contains("max_context_chars: 2500"), "{yaml}");
+        assert_eq!(serde_yml::from_str::<RagConfig>(&yaml).unwrap(), rag);
+    }
+
+    #[test]
+    fn the_rag_context_limits_are_read_within_their_ranges() {
+        let read = |min_score: f64, max_context_chars: usize| {
+            let rag = RagConfig {
+                min_score,
+                max_context_chars,
+                ..RagConfig::default()
+            };
+            (rag.min_score(), rag.max_context_chars())
+        };
+        assert_eq!(read(0.3, 6_000), (0.3, 6_000));
+        assert_eq!(read(-0.5, 10), (0.0, 500));
+        assert_eq!(read(1.5, 1_000_000), (1.0, 50_000));
+        assert_eq!(read(f64::NAN, 500).0, 0.30);
     }
 
     #[test]

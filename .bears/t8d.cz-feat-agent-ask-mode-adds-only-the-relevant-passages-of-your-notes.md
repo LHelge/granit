@@ -1,10 +1,10 @@
 ---
 id: t8d.cz
 title: "feat(agent): Ask mode adds only the relevant passages of your notes"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T01:00:10.673970416Z"
-updated: "2026-11-29T01:00:10.673970416Z"
+updated: "2026-11-29T07:28:29.322707254Z"
 tags:
   - agent
   - backend
@@ -12,6 +12,7 @@ tags:
 depends_on:
   - t8d.3v
   - t8d.e4
+attempts: 1
 ---
 
 ## Summary

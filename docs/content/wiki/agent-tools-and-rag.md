@@ -79,9 +79,21 @@ The embedding model reads only the first few hundred words of a text, so a note 
 > [!NOTE]
 > Caches written before the passage index are discarded: the first time a cave opens after the update, every note is embedded again in the background. Until that has finished, `semantic_search` and Ask mode find nothing, or only the notes embedded so far.
 
-When you ask a question, the notes with the most similar passages are retrieved and injected into the conversation as context. The **Embeddings (RAG)** group of the **Agent** settings page turns this on or off (**Note context**), sets how many notes are injected per query (**Notes per message**, the `rag.top_n` key), and picks the embedding model; changing the model embeds every note again. A higher note count gives the model more context at the cost of a larger prompt.
+In Ask mode, each message you send is searched for in the index, and the passages that match it are added to the request, not whole notes. Only passages scoring at least the minimum score are added, best first, at most two of any one note, and only as many as fit in the size limit: a passage that does not fit is left out whole, never cut. A message that matches nothing, such as "hi", gets no note context at all. Each passage reaches the model headed by its note as a wiki-link, the headings it lies under and its first line, for example `[[volvo]] > Service > Brakes (line 12)`, so the model can link to the note and read the whole of it with `read_note`. The default system prompt explains this to the model; a cave whose `system.md` was seeded before keeps its own wording until you reset it (see [[system-prompt]]). Passages come from the notes on disk; an agent edit still waiting for review is not in them.
 
-The same index also powers the `semantic_search` tool, which is available in **both** modes whenever retrieval is enabled. In Agent mode, where no context is injected automatically, this is how the model finds notes by meaning on its own initiative; in Ask mode it lets the model dig beyond the automatically injected excerpts. The [[system-prompt|default system prompt]] explains this arrangement to the model, and only when it is actually true.
+The **Embeddings (RAG)** group of the **Agent** settings page holds the settings:
+
+| Setting | Key | Default | What it does |
+|---|---|---|---|
+| **Note context** | `rag.enabled` | on | Builds the index and adds passages in Ask mode. |
+| **Passages per message** | `rag.top_n` | 5 | The most passages added to one message. |
+| **Minimum score** | `rag.min_score` | 0.30 | Passages scoring below this are left out (0–1). |
+| **Max context characters** | `rag.max_context_chars` | 6000 | The most note text added to one message (500–50000). |
+| **Embedding model** | `rag.embedding_model` | built-in | Changing it embeds every note again. |
+
+With the built-in model, the passage that answers a question typically scores between 0.3 and 0.65, and the best passage for a question your notes say nothing about stays below about 0.2. Raise the minimum score if unrelated passages show up; lower it if a short question on a short note finds nothing. Changing the passage count, the minimum score or the size limit starts a new conversation, as other agent settings do, but embeds nothing again.
+
+The same index also powers the `semantic_search` tool, which is available in **both** modes whenever retrieval is enabled. In Agent mode, where no context is injected automatically, this is how the model finds notes by meaning on its own initiative; in Ask mode it lets the model dig beyond the automatically added passages. The [[system-prompt|default system prompt]] explains this arrangement to the model, and only when it is actually true.
 
 The index is built or rebuilt in the background when a cave is opened or when the RAG configuration changes. After that it is updated incrementally as you work: creating, saving, renaming, or deleting a note updates only that note's passages (all of them together) rather than rebuilding the whole index. On open, only notes changed since they were last embedded are embedded again.
 

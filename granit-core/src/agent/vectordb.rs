@@ -556,22 +556,6 @@ impl CaveVectorIndex {
         Ok(out)
     }
 
-    /// Embed a query and find the top N most similar notes, each scored by
-    /// its best passage, with at least `threshold` when one is given.
-    pub async fn search(
-        &self,
-        query: &str,
-        n: usize,
-        threshold: Option<f64>,
-    ) -> Result<Vec<(f64, String)>, AgentError> {
-        Ok(self
-            .search_passages(query, n, 1, threshold)
-            .await?
-            .into_iter()
-            .map(|found| (found.score, found.slug))
-            .collect())
-    }
-
     async fn embed_query(&self, query: &str) -> Result<Vec<f32>, AgentError> {
         self.embed_batch(vec![query.to_string()])
             .await?
@@ -618,71 +602,6 @@ impl CaveVectorIndex {
             Ok(Err(e)) => warn!("failed to save embedding cache: {e}"),
             Err(e) => warn!("save_cache task panicked: {e}"),
         }
-    }
-}
-
-// ---------------------------------------------------------------------------
-// VectorStoreIndex implementation
-// ---------------------------------------------------------------------------
-
-use rig_core::vector_store::request::{Filter, VectorSearchRequest};
-use rig_core::vector_store::{
-    VectorSearchIdResult, VectorSearchResult, VectorStoreError, VectorStoreIndex,
-};
-
-impl VectorStoreIndex for CaveVectorIndex {
-    type Filter = Filter<serde_json::Value>;
-
-    async fn top_n<T: serde::de::DeserializeOwned + Send>(
-        &self,
-        req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<VectorSearchResult<T>>, VectorStoreError> {
-        let results = self
-            .search(req.query(), req.samples() as usize, req.threshold())
-            .await
-            .map_err(|e| VectorStoreError::DatastoreError(Box::new(e)))?;
-
-        let mut out = Vec::with_capacity(results.len());
-        for (score, slug) in results {
-            // Load note content from cave at query time.
-            let content = {
-                let cave_guard = self.inner.cave.lock();
-                match cave_guard.as_ref() {
-                    Some(cave) => cave.read_note(&slug).ok().map(|d| d.content),
-                    None => None,
-                }
-            };
-
-            let doc_value = serde_json::json!({
-                "slug": slug,
-                "content": content.unwrap_or_default(),
-            });
-
-            let document: T =
-                serde_json::from_value(doc_value).map_err(VectorStoreError::JsonError)?;
-
-            out.push(VectorSearchResult {
-                score,
-                id: slug,
-                document,
-            });
-        }
-
-        Ok(out)
-    }
-
-    async fn top_n_ids(
-        &self,
-        req: VectorSearchRequest<Self::Filter>,
-    ) -> Result<Vec<VectorSearchIdResult>, VectorStoreError> {
-        let results = self
-            .search(req.query(), req.samples() as usize, req.threshold())
-            .await
-            .map_err(|e| VectorStoreError::DatastoreError(Box::new(e)))?;
-        Ok(results
-            .into_iter()
-            .map(|(score, id)| VectorSearchIdResult { score, id })
-            .collect())
     }
 }
 
@@ -1199,10 +1118,11 @@ mod tests {
             top.score
         );
 
-        // Notes rank by their best passage.
-        let notes = index.search(query, 2, None).await.unwrap();
-        assert_eq!(notes[0].1, "garden-journal");
+        // One passage per note: notes rank by their best passage.
+        let notes = index.search_passages(query, 2, 1, None).await.unwrap();
+        assert_eq!(notes[0].slug, "garden-journal");
         assert_eq!(notes.len(), 2);
+        assert_ne!(notes[1].slug, "garden-journal");
     }
 
     #[tokio::test(flavor = "multi_thread")]
