@@ -6,6 +6,14 @@ pub enum CaveError {
     #[error("Note not found: {0}")]
     NotFound(String),
 
+    #[error("Folder not found: {0}")]
+    FolderNotFound(String),
+
+    /// A call (from the agent's tools) that asks for nothing or for
+    /// something contradictory; the message says what to pass instead.
+    #[error("Invalid arguments: {0}")]
+    InvalidArguments(String),
+
     #[error("Template not found: {0}")]
     TemplateNotFound(String),
 

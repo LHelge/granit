@@ -15,24 +15,119 @@ use super::AgentStreamItem;
 pub const THINKING: &str = "Thinking…";
 
 /// The tool name of `call` and its main argument, as the chat shows it.
+///
+/// Most tools show one argument as it was given. Two kinds of tool show
+/// what the call asks for, which [`tool_phrase`] reads back:
+///
+/// - `list_notes`: its `query`, else `#tag`, else `folder/`; nothing
+///   without a filter.
+/// - `move_note` / `move_folder`: the note or folder, then ` → ` and the
+///   target: the new name alone for a rename (`Volvo → Saab`), the folder
+///   with a trailing `/` for a move (`Volvo → projects/`, `/` for the cave
+///   root), the folder and the name for both (`Volvo → projects/Saab`).
 pub(crate) fn tool_call_info(call: &ToolCall) -> ToolCallInfo {
     let name = call.function.name.as_str().to_string();
     let args = &call.function.arguments;
 
     let key = match name.as_str() {
-        "read_note" | "update_note" | "delete_note" | "edit_note" | "move_note" | "rename_note"
-        | "list_todos" | "toggle_todo" => Some("slug"),
-        "search_notes" | "search_content" | "semantic_search" | "web_search" => Some("query"),
+        "read_note" | "update_note" | "delete_note" | "edit_note" | "list_todos"
+        | "toggle_todo" => Some("slug"),
+        "search_content" | "semantic_search" | "web_search" => Some("query"),
         "web_fetch" => Some("url"),
         "open_daily_note" => Some("date"),
         "create_note" | "use_skill" | "read_agent_doc" | "write_agent_doc" => Some("name"),
-        "create_folder" | "rename_folder" | "move_folder" | "delete_folder" => Some("path"),
+        "create_folder" | "delete_folder" => Some("path"),
         _ => None,
     };
 
-    let param = key.and_then(|k| args.get(k)?.as_str().map(String::from));
+    let param = match name.as_str() {
+        "list_notes" => list_notes_param(args),
+        "move_note" => move_param(args, "slug", "folder"),
+        "move_folder" => move_param(args, "path", "parent"),
+        _ => key.and_then(|k| args.get(k)?.as_str().map(String::from)),
+    };
 
     ToolCallInfo { name, param }
+}
+
+/// The arguments of a tool call.
+type Args = serde_json::Map<String, serde_json::Value>;
+
+/// The string argument `key` of `args`, trimmed, `None` when blank.
+fn arg<'a>(args: &'a Args, key: &str) -> Option<&'a str> {
+    args.get(key)?
+        .as_str()
+        .map(str::trim)
+        .filter(|a| !a.is_empty())
+}
+
+/// What a `list_notes` call filters by (see [`tool_call_info`]).
+fn list_notes_param(args: &Args) -> Option<String> {
+    if let Some(query) = arg(args, "query") {
+        return Some(query.to_string());
+    }
+    if let Some(tag) = arg(args, "tag") {
+        return Some(format!("#{}", tag.trim_start_matches('#')));
+    }
+    arg(args, "folder")
+        .map(|folder| folder.trim_matches('/'))
+        .filter(|folder| !folder.is_empty())
+        .map(|folder| format!("{folder}/"))
+}
+
+/// What a `move_note` / `move_folder` call does (see [`tool_call_info`]):
+/// `source` names the note or folder, `target` the folder it goes to.
+fn move_param(args: &Args, source: &str, target: &str) -> Option<String> {
+    let source = arg(args, source)?;
+    let new_name = arg(args, "new_name");
+    // An empty folder is the cave root, so it counts as given.
+    let folder = args
+        .get(target)
+        .and_then(|f| f.as_str())
+        .map(|f| f.trim().trim_matches('/'));
+    let to = match (folder, new_name) {
+        (None, None) => return Some(source.to_string()),
+        (None, Some(name)) => name.to_string(),
+        (Some(""), name) => format!("/{}", name.unwrap_or_default()),
+        (Some(folder), name) => format!("{folder}/{}", name.unwrap_or_default()),
+    };
+    Some(format!("{source} → {to}"))
+}
+
+/// The phrase of a `move_note` / `move_folder` call whose argument
+/// [`move_param`] made, `what` naming the moved thing ("" or "the folder ").
+fn move_phrase(param: Option<&str>, what: &str, without: &str) -> String {
+    let Some(param) = param else {
+        return without.to_string();
+    };
+    let Some((source, to)) = param.split_once(" → ") else {
+        return format!("Moving {what}{param}");
+    };
+    let Some((folder, name)) = to.rsplit_once('/') else {
+        return format!("Renaming {what}{source} to {to}");
+    };
+    let folder = if folder.is_empty() {
+        "the cave root"
+    } else {
+        folder
+    };
+    match name {
+        "" => format!("Moving {what}{source} to {folder}"),
+        name => format!("Moving {what}{source} to {folder} as {name}"),
+    }
+}
+
+/// The phrase of a `list_notes` call whose argument [`list_notes_param`]
+/// made.
+fn list_notes_phrase(param: Option<&str>) -> String {
+    match param {
+        None => "Listing notes".to_string(),
+        Some(p) if p.starts_with('#') && p.len() > 1 => format!("Listing notes tagged {}", &p[1..]),
+        Some(p) if p.ends_with('/') && p.len() > 1 => {
+            format!("Listing the notes in {}", p.trim_end_matches('/'))
+        }
+        Some(p) => format!("Searching note names for “{p}”"),
+    }
 }
 
 /// What the tool call `call` is doing, as a verb phrase with its main
@@ -48,16 +143,14 @@ pub fn tool_phrase(call: &ToolCallInfo) -> String {
     let quoted = || param.map(|p| format!("“{p}”"));
     let phrase = match call.name.as_str() {
         "read_note" => with(param, "Reading", "Reading the open note"),
-        "list_notes" => "Listing notes".to_string(),
+        "list_notes" => list_notes_phrase(param),
         "create_note" => with(param, "Creating", "Creating a note"),
         "update_note" => with(param, "Rewriting", "Rewriting a note"),
         "edit_note" => with(param, "Editing", "Editing the open note"),
         "delete_note" => with(param, "Deleting", "Deleting a note"),
-        "move_note" => with(param, "Moving", "Moving a note"),
-        "rename_note" => with(param, "Renaming", "Renaming a note"),
+        "move_note" => move_phrase(param, "", "Moving a note"),
         "create_folder" => with(param, "Creating the folder", "Creating a folder"),
-        "rename_folder" => with(param, "Renaming the folder", "Renaming a folder"),
-        "move_folder" => with(param, "Moving the folder", "Moving a folder"),
+        "move_folder" => move_phrase(param, "the folder ", "Moving a folder"),
         "delete_folder" => with(param, "Deleting the folder", "Deleting a folder"),
         "open_daily_note" => with(
             param,
@@ -65,11 +158,6 @@ pub fn tool_phrase(call: &ToolCallInfo) -> String {
             "Opening today's daily note",
         ),
         "list_folders" => "Listing folders".to_string(),
-        "search_notes" => with(
-            quoted().as_deref(),
-            "Searching note names for",
-            "Searching note names",
-        ),
         "search_content" => with(
             quoted().as_deref(),
             "Searching notes for",
@@ -348,6 +436,87 @@ mod tests {
             .is_some();
             assert_eq!(picks, shown != without, "{}", tool.name);
         }
+    }
+
+    /// The status phrase of a call of `name` with `args`.
+    fn phrase_of(name: &str, args: serde_json::Value) -> (Option<String>, String) {
+        let info = tool_call_info(&rig_core::message::ToolCall::from_wire(
+            "c",
+            rig_core::message::ToolFunction::new(
+                rig_core::message::ToolName::new(name).unwrap(),
+                args,
+            ),
+        ));
+        let phrase = tool_phrase(&info);
+        (info.param, phrase)
+    }
+
+    #[test]
+    fn list_notes_says_what_it_filters_by() {
+        use serde_json::json;
+        assert_eq!(
+            phrase_of("list_notes", json!({})),
+            (None, "Listing notes…".to_string())
+        );
+        assert_eq!(
+            phrase_of("list_notes", json!({ "query": "volvo", "tag": "car" })),
+            (
+                Some("volvo".to_string()),
+                "Searching note names for “volvo”…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of("list_notes", json!({ "tag": "#car", "folder": "work" })),
+            (
+                Some("#car".to_string()),
+                "Listing notes tagged car…".to_string()
+            )
+        );
+        assert_eq!(
+            phrase_of(
+                "list_notes",
+                json!({ "folder": "/work/", "sort": "modified" })
+            ),
+            (
+                Some("work/".to_string()),
+                "Listing the notes in work…".to_string()
+            )
+        );
+        assert_eq!(phrase_of("list_notes", json!({ "folder": "/" })).0, None);
+    }
+
+    #[test]
+    fn move_note_and_move_folder_tell_a_rename_from_a_move() {
+        use serde_json::json;
+        let rename = phrase_of("move_note", json!({ "slug": "Volvo", "new_name": "Saab" }));
+        assert_eq!(rename.0.as_deref(), Some("Volvo → Saab"));
+        assert_eq!(rename.1, "Renaming Volvo to Saab…");
+        let moved = phrase_of("move_note", json!({ "slug": "Volvo", "folder": "cars/" }));
+        assert_eq!(moved.0.as_deref(), Some("Volvo → cars/"));
+        assert_eq!(moved.1, "Moving Volvo to cars…");
+        let root = phrase_of("move_note", json!({ "slug": "Volvo", "folder": "" }));
+        assert_eq!(root.0.as_deref(), Some("Volvo → /"));
+        assert_eq!(root.1, "Moving Volvo to the cave root…");
+        let both = phrase_of(
+            "move_note",
+            json!({ "slug": "Volvo", "new_name": "Saab", "folder": "cars" }),
+        );
+        assert_eq!(both.0.as_deref(), Some("Volvo → cars/Saab"));
+        assert_eq!(both.1, "Moving Volvo to cars as Saab…");
+        let both_root = phrase_of(
+            "move_note",
+            json!({ "slug": "Volvo", "new_name": "Saab", "folder": "" }),
+        );
+        assert_eq!(both_root.1, "Moving Volvo to the cave root as Saab…");
+        let neither = phrase_of("move_note", json!({ "slug": "Volvo" }));
+        assert_eq!(neither.1, "Moving Volvo…");
+        assert_eq!(phrase_of("move_note", json!({})).1, "Moving a note…");
+
+        let rename = phrase_of("move_folder", json!({ "path": "a/b", "new_name": "c" }));
+        assert_eq!(rename.1, "Renaming the folder a/b to c…");
+        let moved = phrase_of("move_folder", json!({ "path": "a/b", "parent": "x" }));
+        assert_eq!(moved.1, "Moving the folder a/b to x…");
+        assert_eq!(phrase_of("move_folder", json!({})).1, "Moving a folder…");
     }
 
     fn started(id: &str, name: &str, param: &str) -> AgentStreamItem {

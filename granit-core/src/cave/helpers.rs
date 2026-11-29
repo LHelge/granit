@@ -4,6 +4,29 @@ use super::CaveError;
 
 pub use granit_types::{Document, DocumentMeta, RenderedDocument};
 
+/// Whether `a` and `b` name the same existing file or folder, as on a
+/// case-insensitive file system (APFS, NTFS) `volvo.md` and `Volvo.md` do.
+///
+/// On Unix this compares the device and inode; elsewhere (Windows, where
+/// std has no stable file id) two paths that differ only in case count as
+/// the same file when both exist.
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::metadata(a), std::fs::metadata(b)) {
+            (Ok(a), Ok(b)) => a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        a.exists()
+            && b.exists()
+            && a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    }
+}
+
 /// Write `bytes` to `path` atomically.
 ///
 /// Delegates to [`atomic_write_file`], which creates a hidden sibling
@@ -210,6 +233,28 @@ pub fn normalize_note_name(name: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_same_file_tells_one_file_under_two_names_from_two_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("volvo.md");
+        let b = dir.path().join("saab.md");
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        assert!(is_same_file(&a, &a));
+        assert!(!is_same_file(&a, &b));
+        assert!(!is_same_file(&a, &dir.path().join("missing.md")));
+        assert!(is_same_file(dir.path(), dir.path()));
+        // A second name for the same file, as `Volvo.md` is for `volvo.md`
+        // on a case-insensitive file system (a hard link, so the test also
+        // runs on a case-sensitive one).
+        #[cfg(unix)]
+        {
+            let alias = dir.path().join("volvo-alias.md");
+            std::fs::hard_link(&a, &alias).unwrap();
+            assert!(is_same_file(&alias, &a));
+        }
+    }
 
     #[test]
     fn test_validate_name_valid() {

@@ -18,7 +18,38 @@ pub struct LineMatch {
     pub text: String,
 }
 
+/// The result of [`Cave::search_content_bounded`]: the first notes by slug
+/// that match, and how many matched in all.
+#[derive(Clone, Debug)]
+pub struct ContentSearch {
+    pub matches: Vec<ContentMatch>,
+    pub total: usize,
+}
+
+impl ContentSearch {
+    /// Whether more notes matched than were returned.
+    pub fn truncated(&self) -> bool {
+        self.total > self.matches.len()
+    }
+}
+
 impl Cave {
+    /// Search note bodies like [`Cave::search_content`], returning the
+    /// first `limit` matching notes by slug (case-insensitive) and the
+    /// number of notes that matched in all. Unlike `max_results` of
+    /// `search_content`, which stops at the first notes found, every note
+    /// is searched, so the notes returned do not depend on the index order.
+    pub fn search_content_bounded(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> Result<ContentSearch, CaveError> {
+        let mut matches = self.search_content(query, None)?;
+        let total = matches.len();
+        matches.truncate(limit);
+        Ok(ContentSearch { matches, total })
+    }
+
     /// Search note bodies for a query string (case-insensitive substring match).
     ///
     /// Returns up to `max_results` matches, each with the note's slug and
@@ -144,5 +175,25 @@ mod tests {
 
         let results = cave.search_content("findme", Some(3)).unwrap();
         assert_eq!(results.len(), 3);
+    }
+
+    #[test]
+    fn test_search_content_bounded_returns_the_first_notes_by_slug() {
+        let dir = tempfile::tempdir().unwrap();
+        for i in 0..8 {
+            std::fs::write(dir.path().join(format!("note-{i}.md")), "findme\n").unwrap();
+        }
+        std::fs::write(dir.path().join("other.md"), "nothing\n").unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let search = cave.search_content_bounded("FINDME", 3).unwrap();
+        let slugs: Vec<&str> = search.matches.iter().map(|m| m.slug.as_str()).collect();
+        assert_eq!(slugs, ["note-0", "note-1", "note-2"]);
+        assert_eq!(search.total, 8);
+        assert!(search.truncated());
+
+        let all = cave.search_content_bounded("findme", 50).unwrap();
+        assert_eq!(all.matches.len(), 8);
+        assert!(!all.truncated());
     }
 }

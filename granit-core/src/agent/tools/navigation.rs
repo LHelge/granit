@@ -3,22 +3,65 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{model_error, with_shared_cave, SharedCave};
-use crate::cave::CaveError;
+use crate::cave::{CaveError, NoteFilter, NoteSort};
+
+/// How many notes `list_notes` returns without a `limit`.
+pub const LIST_NOTES_LIMIT: usize = 200;
+/// How many matching notes `search_content` returns without a `limit`.
+pub const SEARCH_CONTENT_LIMIT: usize = 50;
+/// The largest `limit` either tool accepts; a larger one is lowered to it.
+pub const MAX_LIMIT: usize = 1000;
+
+/// A requested `limit`, or `default`, kept within 1 ..= [`MAX_LIMIT`].
+fn bounded(limit: Option<usize>, default: usize) -> usize {
+    limit.unwrap_or(default).clamp(1, MAX_LIMIT)
+}
 
 // ── list_notes ─────────────────────────────────────────────────────
 
-#[derive(Deserialize)]
-pub struct ListNotesArgs {}
-
-#[derive(Serialize)]
-pub struct ListNotesOutput {
-    notes: Vec<NoteEntry>,
+/// The order of `list_notes`.
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ListNotesSort {
+    #[default]
+    Name,
+    Modified,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Default, Deserialize)]
+pub struct ListNotesArgs {
+    /// A case-insensitive substring of the slug.
+    #[serde(default)]
+    query: Option<String>,
+    /// Only notes in this folder or below it.
+    #[serde(default)]
+    folder: Option<String>,
+    /// Only notes carrying this tag.
+    #[serde(default)]
+    tag: Option<String>,
+    #[serde(default)]
+    sort: ListNotesSort,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ListNotesOutput {
+    notes: Vec<NoteEntry>,
+    /// How many notes matched, of which `notes` are the first.
+    total: usize,
+    /// More notes matched than are listed: narrow the call or raise `limit`.
+    truncated: bool,
+}
+
+#[derive(Debug, Serialize)]
 struct NoteEntry {
     slug: String,
     relative_path: String,
+    /// The day the note was last modified (local time, `YYYY-MM-DD`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    modified: Option<String>,
+    tags: Vec<String>,
 }
 
 pub struct ListNotesTool {
@@ -36,13 +79,45 @@ impl Tool for ListNotesTool {
     }
 
     fn description(&self) -> String {
-        "List all notes in the cave with their slugs and paths".to_string()
+        format!(
+            "List the notes of the cave with their slug, path, last-modified date and tags. \
+             Without arguments it lists every note by name; narrow it with query (part of the \
+             note's name), folder (that folder and its subfolders) and tag, which combine. \
+             sort \"modified\" lists the most recently changed notes first (e.g. what was worked \
+             on this week). At most limit notes are listed (default {LIST_NOTES_LIMIT}); total \
+             says how many matched and truncated whether some were left out. To search inside \
+             note text use search_content."
+        )
     }
 
     fn parameters(&self) -> serde_json::Value {
         json!({
             "type": "object",
-            "properties": {},
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "Only notes whose name (slug) contains this text, case-insensitive"
+                },
+                "folder": {
+                    "type": "string",
+                    "description": "Only notes in this folder (relative path from the cave root) or its subfolders"
+                },
+                "tag": {
+                    "type": "string",
+                    "description": "Only notes carrying this frontmatter tag"
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": ["name", "modified"],
+                    "description": "\"name\" (default) or \"modified\" (newest first)"
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LIMIT,
+                    "description": format!("The most notes to list (default {LIST_NOTES_LIMIT})")
+                }
+            },
             "required": []
         })
     }
@@ -50,16 +125,36 @@ impl Tool for ListNotesTool {
     async fn call(
         &self,
         _context: &mut ToolContext,
-        _args: Self::Args,
+        args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        let filter = NoteFilter {
+            query: args.query.as_deref(),
+            folder: args.folder.as_deref(),
+            tag: args.tag.as_deref(),
+        };
+        let sort = match args.sort {
+            ListNotesSort::Name => NoteSort::Name,
+            ListNotesSort::Modified => NoteSort::Modified,
+        };
+        let limit = bounded(args.limit, LIST_NOTES_LIMIT);
         with_shared_cave(&self.cave, |cave| {
-            let notes = cave.list_notes()?;
+            let listing = cave.find_notes(filter, sort, limit)?;
+            let truncated = listing.truncated();
             Ok(ListNotesOutput {
-                notes: notes
+                total: listing.total,
+                truncated,
+                notes: listing
+                    .notes
                     .into_iter()
                     .map(|n| NoteEntry {
                         slug: n.slug,
                         relative_path: n.relative_path,
+                        modified: n.modified.map(|at| {
+                            at.with_timezone(&chrono::Local)
+                                .format("%Y-%m-%d")
+                                .to_string()
+                        }),
+                        tags: n.tags,
                     })
                     .collect(),
             })
@@ -115,91 +210,26 @@ impl Tool for ListFoldersTool {
     }
 }
 
-// ── search_notes ───────────────────────────────────────────────────
-
-#[derive(Deserialize)]
-pub struct SearchNotesArgs {
-    /// Search query to match against note slugs (case-insensitive substring match).
-    query: String,
-}
-
-#[derive(Serialize)]
-pub struct SearchNotesOutput {
-    matches: Vec<SearchMatch>,
-}
-
-#[derive(Serialize)]
-struct SearchMatch {
-    slug: String,
-    relative_path: String,
-}
-
-pub struct SearchNotesTool {
-    pub cave: SharedCave,
-}
-
-impl Tool for SearchNotesTool {
-    const NAME: &'static str = "search_notes";
-    type Error = CaveError;
-    type Args = SearchNotesArgs;
-    type Output = SearchNotesOutput;
-
-    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
-        model_error(error)
-    }
-
-    fn description(&self) -> String {
-        "Search for notes by slug/filename (case-insensitive substring match)".to_string()
-    }
-
-    fn parameters(&self) -> serde_json::Value {
-        json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query to match against note filenames"
-                }
-            },
-            "required": ["query"]
-        })
-    }
-
-    async fn call(
-        &self,
-        _context: &mut ToolContext,
-        args: Self::Args,
-    ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
-            let all_notes = cave.list_notes()?;
-            let query_lower = args.query.to_lowercase();
-            let matches = all_notes
-                .into_iter()
-                .filter(|n| n.slug.to_lowercase().contains(&query_lower))
-                .map(|n| SearchMatch {
-                    slug: n.slug,
-                    relative_path: n.relative_path,
-                })
-                .collect();
-            Ok(SearchNotesOutput { matches })
-        })
-    }
-}
-
 // ── search_content ─────────────────────────────────────────────────
 
 #[derive(Deserialize)]
 pub struct SearchContentArgs {
     /// Search query to match against note body text (case-insensitive substring match).
     query: String,
+    #[serde(default)]
+    limit: Option<usize>,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 pub struct SearchContentOutput {
     matches: Vec<ContentHit>,
+    /// How many notes matched, of which `matches` are the first by name.
+    total: usize,
+    /// More notes matched than are listed.
+    truncated: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Serialize)]
 struct ContentHit {
     slug: String,
     snippets: Vec<String>,
@@ -220,8 +250,12 @@ impl Tool for SearchContentTool {
     }
 
     fn description(&self) -> String {
-        "Search for text inside note bodies (case-insensitive full-text search). Returns matching notes with a context snippet."
-                    .to_string()
+        format!(
+            "Search for text inside note bodies (case-insensitive full-text search). Returns the \
+             matching notes by name, each with its matching lines, at most limit notes (default \
+             {SEARCH_CONTENT_LIMIT}); total says how many notes matched and truncated whether \
+             some were left out. To find notes by name, folder or tag use list_notes."
+        )
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -231,6 +265,12 @@ impl Tool for SearchContentTool {
                 "query": {
                     "type": "string",
                     "description": "Text to search for inside note bodies"
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": MAX_LIMIT,
+                    "description": format!("The most notes to return (default {SEARCH_CONTENT_LIMIT})")
                 }
             },
             "required": ["query"]
@@ -242,16 +282,22 @@ impl Tool for SearchContentTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
+        let limit = bounded(args.limit, SEARCH_CONTENT_LIMIT);
         with_shared_cave(&self.cave, |cave| {
-            let hits = cave.search_content(&args.query, Some(20))?;
-            let matches = hits
-                .into_iter()
-                .map(|h| ContentHit {
-                    slug: h.slug,
-                    snippets: h.snippets,
-                })
-                .collect();
-            Ok(SearchContentOutput { matches })
+            let search = cave.search_content_bounded(&args.query, limit)?;
+            let truncated = search.truncated();
+            Ok(SearchContentOutput {
+                total: search.total,
+                truncated,
+                matches: search
+                    .matches
+                    .into_iter()
+                    .map(|h| ContentHit {
+                        slug: h.slug,
+                        snippets: h.snippets,
+                    })
+                    .collect(),
+            })
         })
     }
 }
@@ -263,8 +309,8 @@ pub struct ListTagsArgs {}
 
 #[derive(Debug, Serialize)]
 pub struct ListTagsOutput {
-    /// Tag name → slugs of the notes carrying it.
-    tags: std::collections::BTreeMap<String, Vec<String>>,
+    /// Tag name → the number of notes carrying it.
+    tags: std::collections::BTreeMap<String, usize>,
 }
 
 pub struct ListTagsTool {
@@ -282,7 +328,7 @@ impl Tool for ListTagsTool {
     }
 
     fn description(&self) -> String {
-        "List all frontmatter tags used in the cave, with the slugs of the notes carrying each tag. Use this to find notes by tag or to reuse existing tags instead of inventing new ones."
+        "List all frontmatter tags used in the cave, with the number of notes carrying each tag (tags are compared and listed in lowercase). Use this to reuse existing tags instead of inventing new ones; list a tag's notes with list_notes and its tag argument."
             .to_string()
     }
 
@@ -300,13 +346,8 @@ impl Tool for ListTagsTool {
         _args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         with_shared_cave(&self.cave, |cave| {
-            let map = cave.list_tags()?;
             Ok(ListTagsOutput {
-                tags: map
-                    .tags
-                    .into_iter()
-                    .map(|(tag, notes)| (tag, notes.into_iter().map(|n| n.slug).collect()))
-                    .collect(),
+                tags: cave.tag_counts()?,
             })
         })
     }
@@ -368,27 +409,190 @@ mod tests {
     use parking_lot::Mutex;
     use std::sync::Arc;
 
-    #[tokio::test]
-    async fn list_tags_tool_maps_tags_to_note_slugs() {
+    fn cave_with(files: &[(&str, &str)]) -> (tempfile::TempDir, SharedCave) {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("a.md"),
-            "---\ntags: [projekt, viktigt]\n---\nA",
-        )
-        .unwrap();
-        std::fs::write(dir.path().join("b.md"), "---\ntags: [projekt]\n---\nB").unwrap();
+        for (name, text) in files {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
         let cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
-        let tool = ListTagsTool {
-            cave: Arc::new(Mutex::new(Some(cave))),
-        };
+        (dir, Arc::new(Mutex::new(Some(cave))))
+    }
+
+    async fn list(cave: &SharedCave, args: serde_json::Value) -> serde_json::Value {
+        let tool = ListNotesTool { cave: cave.clone() };
+        let args = serde_json::from_value(args).unwrap();
+        let output = tool.call(&mut ToolContext::default(), args).await.unwrap();
+        serde_json::to_value(output).unwrap()
+    }
+
+    fn slugs(output: &serde_json::Value) -> Vec<&str> {
+        output["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n["slug"].as_str().unwrap())
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn list_tags_tool_counts_the_notes_of_each_tag() {
+        let (_dir, cave) = cave_with(&[
+            ("a.md", "---\ntags: [projekt, viktigt]\n---\nA"),
+            ("b.md", "---\ntags: [projekt]\n---\nB"),
+        ]);
+        let tool = ListTagsTool { cave };
 
         let output = tool
             .call(&mut ToolContext::default(), ListTagsArgs {})
             .await
             .unwrap();
-        let mut projekt = output.tags.get("projekt").cloned().unwrap();
-        projekt.sort();
-        assert_eq!(projekt, vec!["a".to_string(), "b".to_string()]);
-        assert_eq!(output.tags.get("viktigt").unwrap(), &vec!["a".to_string()]);
+        assert_eq!(
+            serde_json::to_value(output).unwrap(),
+            json!({ "tags": { "projekt": 2, "viktigt": 1 } })
+        );
+    }
+
+    #[tokio::test]
+    async fn list_notes_without_arguments_lists_every_note_with_its_details() {
+        let (_dir, cave) = cave_with(&[
+            (
+                "work/plan.md",
+                "---\ntags: [work]\nmodified_at: 2026-11-20T12:00:00Z\n---\nPlan",
+            ),
+            ("Alpha.md", "No frontmatter"),
+        ]);
+        let output = list(&cave, json!({})).await;
+        assert_eq!(slugs(&output), ["Alpha", "plan"]);
+        assert_eq!(output["total"], 2);
+        assert_eq!(output["truncated"], false);
+        let plan = &output["notes"][1];
+        assert_eq!(plan["relative_path"], "work/plan.md");
+        assert_eq!(plan["tags"], json!(["work"]));
+        let day = "2026-11-20T12:00:00Z"
+            .parse::<chrono::DateTime<chrono::Utc>>()
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%Y-%m-%d")
+            .to_string();
+        assert_eq!(plan["modified"], day.as_str());
+        assert!(output["notes"][0]["modified"].is_string());
+    }
+
+    #[tokio::test]
+    async fn list_notes_filters_by_query_folder_and_tag() {
+        let (_dir, cave) = cave_with(&[
+            ("work/Volvo.md", "---\ntags: [car]\n---\n"),
+            ("work/deep/volvo-v70.md", "---\ntags: [car, old]\n---\n"),
+            ("home/saab.md", "---\ntags: [car]\n---\n"),
+            ("volvo-notes.md", ""),
+        ]);
+        assert_eq!(
+            slugs(&list(&cave, json!({ "query": "VOLVO" })).await),
+            ["Volvo", "volvo-notes", "volvo-v70"]
+        );
+        assert_eq!(
+            slugs(&list(&cave, json!({ "folder": "work" })).await),
+            ["Volvo", "volvo-v70"]
+        );
+        assert_eq!(
+            slugs(&list(&cave, json!({ "tag": "car" })).await),
+            ["saab", "Volvo", "volvo-v70"]
+        );
+        assert_eq!(
+            slugs(
+                &list(
+                    &cave,
+                    json!({ "query": "volvo", "folder": "work", "tag": "old" })
+                )
+                .await
+            ),
+            ["volvo-v70"]
+        );
+    }
+
+    #[tokio::test]
+    async fn list_notes_tells_the_model_about_a_missing_folder() {
+        let (_dir, cave) = cave_with(&[("a.md", "")]);
+        let tool = ListNotesTool { cave };
+        let args = serde_json::from_value(json!({ "folder": "nope" })).unwrap();
+        let error = tool
+            .call(&mut ToolContext::default(), args)
+            .await
+            .unwrap_err();
+        assert_eq!(error.to_string(), "Folder not found: nope");
+    }
+
+    #[tokio::test]
+    async fn list_notes_sorts_by_modified_newest_first() {
+        let (_dir, cave) = cave_with(&[
+            ("old.md", "---\nmodified_at: 2025-01-01T12:00:00Z\n---\n"),
+            ("new.md", "---\nmodified_at: 2026-11-28T12:00:00Z\n---\n"),
+            ("mid.md", "---\nmodified_at: 2026-03-01T12:00:00Z\n---\n"),
+        ]);
+        assert_eq!(
+            slugs(&list(&cave, json!({ "sort": "modified" })).await),
+            ["new", "mid", "old"]
+        );
+        assert_eq!(
+            slugs(&list(&cave, json!({ "sort": "name" })).await),
+            ["mid", "new", "old"]
+        );
+        assert!(serde_json::from_value::<ListNotesArgs>(json!({ "sort": "size" })).is_err());
+    }
+
+    #[tokio::test]
+    async fn list_notes_returns_the_first_200_by_name_of_a_large_cave() {
+        let names: Vec<String> = (0..250).map(|i| format!("note-{i:03}.md")).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
+        let (_dir, cave) = cave_with(&files);
+
+        let output = list(&cave, json!({})).await;
+        assert_eq!(output["notes"].as_array().unwrap().len(), LIST_NOTES_LIMIT);
+        assert_eq!(output["total"], 250);
+        assert_eq!(output["truncated"], true);
+        assert_eq!(slugs(&output)[0], "note-000");
+        assert_eq!(slugs(&output)[199], "note-199");
+
+        let output = list(&cave, json!({ "limit": 5 })).await;
+        assert_eq!(
+            slugs(&output),
+            ["note-000", "note-001", "note-002", "note-003", "note-004"]
+        );
+        assert_eq!(output["truncated"], true);
+        let output = list(&cave, json!({ "limit": 0 })).await;
+        assert_eq!(output["notes"].as_array().unwrap().len(), 1, "at least one");
+        let output = list(&cave, json!({ "limit": 5000 })).await;
+        assert_eq!(output["notes"].as_array().unwrap().len(), 250);
+        assert_eq!(output["truncated"], false);
+    }
+
+    #[tokio::test]
+    async fn search_content_is_bounded_by_its_limit() {
+        let names: Vec<String> = (0..60).map(|i| format!("n-{i:02}.md")).collect();
+        let files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "needle\n")).collect();
+        let (_dir, cave) = cave_with(&files);
+        let tool = SearchContentTool { cave };
+        async fn run(tool: &SearchContentTool, args: serde_json::Value) -> serde_json::Value {
+            let args = serde_json::from_value(args).unwrap();
+            let output = tool.call(&mut ToolContext::default(), args).await;
+            serde_json::to_value(output.unwrap()).unwrap()
+        }
+        let search = |args| run(&tool, args);
+
+        let output = search(json!({ "query": "needle" })).await;
+        assert_eq!(
+            output["matches"].as_array().unwrap().len(),
+            SEARCH_CONTENT_LIMIT
+        );
+        assert_eq!(output["matches"][0]["slug"], "n-00");
+        assert_eq!(output["matches"][0]["snippets"], json!(["needle"]));
+        assert_eq!(output["total"], 60);
+        assert_eq!(output["truncated"], true);
+
+        let output = search(json!({ "query": "needle", "limit": 100 })).await;
+        assert_eq!(output["matches"].as_array().unwrap().len(), 60);
+        assert_eq!(output["truncated"], false);
     }
 }

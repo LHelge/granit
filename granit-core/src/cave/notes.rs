@@ -5,7 +5,7 @@ use super::helpers::{
 use super::{Cave, CaveError};
 use granit_types::{Document, DocumentMeta};
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The outcome of a note-rewrite closure: the new body plus optional
 /// frontmatter changes, as accepted by [`crate::markdown::Markdown::rebuild`].
@@ -283,17 +283,7 @@ impl Cave {
             .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
             .clone();
 
-        let dest_dir = if let Some(d) = destination {
-            super::helpers::validate_folder_path(d)?;
-            let abs = self.path.join(d);
-            if !abs.is_dir() {
-                return Err(CaveError::NotFound(d.to_string_lossy().into_owned()));
-            }
-            self.check_containment(&abs)?;
-            abs
-        } else {
-            self.path.clone()
-        };
+        let dest_dir = self.note_destination(destination)?;
 
         let filename = old_abs
             .file_name()
@@ -318,6 +308,109 @@ impl Cave {
 
         let rel = self.relative_path(&new_abs);
         Ok(note_meta_with_frontmatter(&rel, &new_abs))
+    }
+
+    /// The absolute folder a note moved to `destination` (a relative path
+    /// from the cave root, `None` for the root) goes into, once it is known
+    /// to be a folder inside the cave.
+    fn note_destination(&self, destination: Option<&Path>) -> Result<PathBuf, CaveError> {
+        let Some(d) = destination else {
+            return Ok(self.path.clone());
+        };
+        super::helpers::validate_folder_path(d)?;
+        let abs = self.path.join(d);
+        if !abs.is_dir() {
+            return Err(CaveError::NotFound(d.to_string_lossy().into_owned()));
+        }
+        self.check_containment(&abs)?;
+        Ok(abs)
+    }
+
+    /// Rename a note, move it to another folder, or both, in one step:
+    /// `new_name` is its new name (`None` keeps it), `folder` the folder it
+    /// goes to (`None` keeps its folder, an empty path is the cave root).
+    ///
+    /// Everything that can be checked is checked before anything changes
+    /// (the note, the new name and that no note has it, the folder, a file
+    /// in the way), so a refused call changes nothing. A rename rewrites the
+    /// wiki-links to the note and its staged edits follow it, as
+    /// [`Cave::rename_note`] does. Neither given is
+    /// [`CaveError::InvalidArguments`].
+    pub fn relocate_note(
+        &mut self,
+        slug: &str,
+        new_name: Option<&str>,
+        folder: Option<&Path>,
+    ) -> Result<DocumentMeta, CaveError> {
+        validate_name(slug)?;
+        let old_abs = self
+            .notes
+            .get(slug)
+            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
+            .clone();
+        if new_name.is_none() && folder.is_none() {
+            return Err(CaveError::InvalidArguments(
+                "nothing to change: give a new name, a folder or both".to_string(),
+            ));
+        }
+
+        let new_name = new_name.map(normalize_note_name);
+        if let Some(name) = new_name {
+            validate_name(name)?;
+        }
+        let renamed = new_name.filter(|name| *name != slug);
+        if let Some(name) = renamed {
+            if self.notes.contains_key(name) {
+                return Err(CaveError::AlreadyExists(ensure_md_extension(name)));
+            }
+        }
+
+        let old_dir = old_abs.parent().unwrap_or(&self.path).to_path_buf();
+        let dest_dir = match folder {
+            Some(f) if f.as_os_str().is_empty() => self.path.clone(),
+            Some(f) => self.note_destination(Some(f))?,
+            None => old_dir.clone(),
+        };
+        let final_abs = match renamed {
+            Some(name) => dest_dir.join(ensure_md_extension(name)),
+            None => dest_dir.join(old_abs.file_name().unwrap_or_default()),
+        };
+        // A name that differs only in case is the note itself on a
+        // case-insensitive file system, not a file in the way.
+        if final_abs != old_abs
+            && final_abs.exists()
+            && !super::helpers::is_same_file(&final_abs, &old_abs)
+        {
+            return Err(CaveError::AlreadyExists(
+                final_abs.to_string_lossy().into_owned(),
+            ));
+        }
+
+        let slug = match renamed {
+            Some(name) => self.rename_note(slug, name)?.slug,
+            None => slug.to_string(),
+        };
+        if dest_dir == old_dir {
+            return self.read_note(&slug).map(|n| n.meta);
+        }
+        let destination = (dest_dir != self.path).then(|| self.relative_path(&dest_dir));
+        match self.move_note(&slug, destination.as_deref()) {
+            Ok(meta) => Ok(meta),
+            Err(error) => {
+                // Put the name back, so a failed call changes nothing.
+                if renamed.is_some() {
+                    let original = old_abs
+                        .file_stem()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    if let Err(undo) = self.rename_note(&slug, &original) {
+                        log::warn!("could not undo the rename of {slug} to {original}: {undo}");
+                    }
+                }
+                Err(error)
+            }
+        }
     }
 
     /// Rename an existing note in-place (same directory, new filename).
@@ -1224,6 +1317,126 @@ mod tests {
 
         let err = cave.move_note("note", Some(Path::new("sub"))).unwrap_err();
         assert!(matches!(err, CaveError::AlreadyExists(_)));
+    }
+
+    // ── relocate_note ──────────────────────────────────────────────
+
+    #[test]
+    fn test_relocate_note_renames_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("sub/old.md"), "# Old\n").unwrap();
+        std::fs::write(dir.path().join("links.md"), "See [[old]].\n").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave.relocate_note("old", Some("new"), None).unwrap();
+        assert_eq!(meta.slug, "new");
+        assert_eq!(meta.relative_path, "sub/new.md");
+        assert!(dir.path().join("sub/new.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("links.md")).unwrap(),
+            "See [[new]].\n"
+        );
+    }
+
+    #[test]
+    fn test_relocate_note_moves_and_to_the_root() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        std::fs::write(dir.path().join("a/note.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave
+            .relocate_note("note", None, Some(Path::new("b")))
+            .unwrap();
+        assert_eq!(meta.relative_path, "b/note.md");
+        let meta = cave
+            .relocate_note("note", None, Some(Path::new("")))
+            .unwrap();
+        assert_eq!(meta.relative_path, "note.md");
+        assert!(dir.path().join("note.md").exists());
+    }
+
+    #[test]
+    fn test_relocate_note_renames_and_moves_keeping_staged_edits() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("dest")).unwrap();
+        std::fs::write(dir.path().join("old.md"), "Body\n").unwrap();
+        std::fs::write(dir.path().join("links.md"), "[[old]]\n").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.stage_note_body("old", "Body\nMore\n").unwrap();
+
+        let meta = cave
+            .relocate_note("old", Some("new.md"), Some(Path::new("dest")))
+            .unwrap();
+        assert_eq!(meta.slug, "new");
+        assert_eq!(meta.relative_path, "dest/new.md");
+        assert!(!dir.path().join("old.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("links.md")).unwrap(),
+            "[[new]]\n"
+        );
+        assert_eq!(cave.staged_or_disk_body("new").unwrap(), "Body\nMore\n");
+    }
+
+    #[test]
+    fn test_relocate_note_changes_only_the_case_of_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("volvo.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave.relocate_note("volvo", Some("Volvo"), None).unwrap();
+        assert_eq!(meta.slug, "Volvo");
+        assert_eq!(meta.relative_path, "Volvo.md");
+        let names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".md"))
+            .collect();
+        assert_eq!(names, ["Volvo.md"]);
+    }
+
+    #[test]
+    fn test_relocate_note_without_a_change_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave.relocate_note("note", None, None).unwrap_err();
+        assert!(matches!(err, CaveError::InvalidArguments(_)));
+    }
+
+    #[test]
+    fn test_relocate_note_refused_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("dest")).unwrap();
+        std::fs::write(dir.path().join("note.md"), "x").unwrap();
+        std::fs::write(dir.path().join("taken.md"), "y").unwrap();
+        std::fs::write(dir.path().join("dest/fresh.md"), "z").unwrap();
+        std::fs::write(dir.path().join("links.md"), "[[note]]\n").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        // The new name is taken.
+        let err = cave.relocate_note("note", Some("taken"), None).unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)));
+        // The folder does not exist: the rename is not done either.
+        let err = cave
+            .relocate_note("note", Some("other"), Some(Path::new("missing")))
+            .unwrap_err();
+        assert!(matches!(err, CaveError::NotFound(_)));
+        // A note of that name is already in the folder.
+        let err = cave
+            .relocate_note("note", Some("fresh"), Some(Path::new("dest")))
+            .unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)));
+
+        assert!(dir.path().join("note.md").exists());
+        assert!(!dir.path().join("other.md").exists());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("links.md")).unwrap(),
+            "[[note]]\n"
+        );
     }
 
     // ── rename_note ────────────────────────────────────────────────

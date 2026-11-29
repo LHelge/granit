@@ -13,23 +13,20 @@ The agent has access to the following tools. Read-only tools are available in bo
 | Tool | What it does |
 |------|--------------|
 | `read_note` | Read a note's content and backlinks by slug, or the currently active note |
-| `list_notes` | List all notes in the cave with their slugs |
+| `list_notes` | List notes with their path, last-modified date and tags; narrowed by part of the name, a folder (with its subfolders) or a tag, sorted by name or most recently modified first; at most 200 notes unless the agent asks for more |
 | `create_note` | Create a new markdown note in the cave |
 | `update_note` | Replace the entire body of a note |
 | `edit_note` | Find and replace text within a note's body |
 | `delete_note` | Delete a note from the cave |
-| `move_note` | Move a note to a different folder |
-| `rename_note` | Rename a note in-place |
+| `move_note` | Rename a note, move it to another folder, or both; links to a renamed note are updated |
 | `create_folder` | Create a new folder in the cave |
-| `rename_folder` | Rename a folder in-place |
-| `move_folder` | Move a folder under a new parent |
+| `move_folder` | Rename a folder, move it under another parent, or both |
 | `delete_folder` | Delete a folder and all its notes |
 | `open_daily_note` | Open or create a daily note — today's, or any date passed as `YYYY-MM-DD` |
 | `list_folders` | List all folders in the cave |
 | `list_templates` | List the cave's note [[templates]] |
-| `list_tags` | List all note tags with the notes carrying each tag |
-| `search_notes` | Search notes by slug (case-insensitive) |
-| `search_content` | Search inside note bodies (full-text) |
+| `list_tags` | List all note tags with the number of notes carrying each tag |
+| `search_content` | Search inside note bodies (full-text); at most 50 notes unless the agent asks for more |
 | `semantic_search` | Find notes related to a query by meaning, using the retrieval index |
 | `list_todos` | List todo checkboxes from notes, with optional filtering |
 | `toggle_todo` | Toggle the completion status of a todo checkbox in a note |
@@ -39,7 +36,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `web_fetch` | Fetch a webpage and return its content as markdown |
 | `web_search` | Search the web using Brave Search |
 
-`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
+`create_note` accepts an optional template slug, so the agent can seed new notes from your [[templates]]. When `list_notes` or `search_content` finds more notes than it returns, it tells the agent how many matched, so the agent can narrow its search. A few tools are registered only when their requirements are met: `web_search` needs a Brave Search API key, and `semantic_search` needs retrieval to be enabled (see below). `web_fetch` is always available and needs no API key.
 
 When a tool call fails, the agent is told why, for example "Note not found: meeting" or "Text to replace not found in note", so it can correct the call and try again. These messages name notes and folders, never your API keys.
 
@@ -63,6 +60,9 @@ With `review_edits` off, both tools write the note at once.
 You can keep specific tools from being registered with their switches in the **Tools** group of the **Agent** settings page, which also holds the Brave Search API key and the limits of `web_search` and `web_fetch`. A disabled tool is never offered to the model, regardless of mode. For example, you might disable `delete_note` and `delete_folder` to keep the agent from removing anything. The switches write the `disabled_tools` list of the cave's config — see [[configuration]].
 
 Note that switching to Ask mode already removes every cave-modifying tool, so `disabled_tools` is mainly for restricting Agent mode further.
+
+> [!NOTE]
+> Earlier versions had `search_notes`, `rename_note` and `rename_folder`; `list_notes`, `move_note` and `move_folder` replace them. A `disabled_tools` entry with an old name is ignored and does not disable the new tool, so switch the new one off if you want it off. A system prompt, skill or task of your own that names an old tool is not rewritten: change it to the new name.
 
 # Retrieval (RAG)
 

@@ -180,6 +180,80 @@ impl Cave {
         Ok(())
     }
 
+    /// Rename a folder, move it under another parent, or both, in one step:
+    /// `new_name` is its new name (just the final component; `None` keeps
+    /// it), `parent` the folder it goes into (`None` keeps its parent, an
+    /// empty path is the cave root). Returns the folder's new relative path,
+    /// with `/` separators.
+    ///
+    /// The source, the name, the parent and the target are checked before
+    /// anything changes, so a refused call changes nothing. Neither given is
+    /// [`CaveError::InvalidArguments`].
+    pub fn relocate_folder(
+        &mut self,
+        source: &Path,
+        new_name: Option<&str>,
+        parent: Option<&Path>,
+    ) -> Result<String, CaveError> {
+        validate_folder_path(source)?;
+        let src_abs = self.path.join(source);
+        if !src_abs.is_dir() {
+            return Err(CaveError::NotFound(source.to_string_lossy().into_owned()));
+        }
+        self.check_containment(&src_abs)?;
+        if new_name.is_none() && parent.is_none() {
+            return Err(CaveError::InvalidArguments(
+                "nothing to change: give a new name, a parent folder or both".to_string(),
+            ));
+        }
+        if let Some(name) = new_name {
+            validate_name(name)?;
+        }
+
+        let name = match new_name {
+            Some(name) => std::ffi::OsString::from(name),
+            None => source
+                .file_name()
+                .ok_or_else(|| CaveError::InvalidName("folder has no name".into()))?
+                .to_os_string(),
+        };
+        let old_parent = src_abs.parent().unwrap_or(&self.path).to_path_buf();
+        let new_parent = match parent {
+            Some(p) if p.as_os_str().is_empty() => self.path.clone(),
+            Some(p) => {
+                validate_folder_path(p)?;
+                let abs = self.path.join(p);
+                if !abs.is_dir() {
+                    return Err(CaveError::NotFound(p.to_string_lossy().into_owned()));
+                }
+                self.check_containment(&abs)?;
+                abs
+            }
+            None => old_parent.clone(),
+        };
+        let new_abs = new_parent.join(&name);
+
+        if new_abs != src_abs {
+            if new_abs.starts_with(&src_abs) {
+                return Err(CaveError::InvalidName(
+                    "cannot move a folder into itself".into(),
+                ));
+            }
+            // A name that differs only in case is the folder itself on a
+            // case-insensitive file system, not a folder in the way.
+            if new_abs.exists() && !super::helpers::is_same_file(&new_abs, &src_abs) {
+                return Err(CaveError::AlreadyExists(
+                    new_abs.to_string_lossy().into_owned(),
+                ));
+            }
+            // One rename does both, and the index follows.
+            std::fs::rename(&src_abs, &new_abs)?;
+            self.update_child_paths(&src_abs, &new_abs);
+        }
+
+        Ok(self.relative_dir(&new_abs))
+    }
+
     /// Update indexed note paths after a folder is moved or renamed.
     /// Replaces `old_prefix` with `new_prefix` for every note under the old location.
     pub fn update_child_paths(&mut self, old_prefix: &Path, new_prefix: &Path) {
@@ -364,6 +438,78 @@ mod tests {
             .move_folder(Path::new("nope"), Some(Path::new("dest")))
             .unwrap_err();
         assert!(matches!(err, CaveError::NotFound(_)));
+    }
+
+    // ── relocate_folder ────────────────────────────────────────────
+
+    #[test]
+    fn test_relocate_folder_renames_moves_or_both() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/src")).unwrap();
+        std::fs::create_dir(dir.path().join("dest")).unwrap();
+        std::fs::write(dir.path().join("a/src/note.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let path = cave
+            .relocate_folder(Path::new("a/src"), Some("renamed"), None)
+            .unwrap();
+        assert_eq!(path, "a/renamed");
+        let path = cave
+            .relocate_folder(Path::new("a/renamed"), None, Some(Path::new("dest")))
+            .unwrap();
+        assert_eq!(path, "dest/renamed");
+        let path = cave
+            .relocate_folder(Path::new("dest/renamed"), Some("top"), Some(Path::new("")))
+            .unwrap();
+        assert_eq!(path, "top");
+        assert!(dir.path().join("top/note.md").exists());
+        assert_eq!(cave.note_dir("note").unwrap(), "top");
+    }
+
+    #[test]
+    fn test_relocate_folder_changes_only_the_case_of_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("work")).unwrap();
+        std::fs::write(dir.path().join("work/note.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let path = cave
+            .relocate_folder(Path::new("work"), Some("Work"), None)
+            .unwrap();
+        assert_eq!(path, "Work");
+        assert_eq!(cave.list_folders().unwrap(), ["Work"]);
+        assert_eq!(cave.note_dir("note").unwrap(), "Work");
+    }
+
+    #[test]
+    fn test_relocate_folder_refusals_change_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/inner")).unwrap();
+        std::fs::create_dir(dir.path().join("b")).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave
+            .relocate_folder(Path::new("a"), None, None)
+            .unwrap_err();
+        assert!(matches!(err, CaveError::InvalidArguments(_)));
+        let err = cave
+            .relocate_folder(Path::new("a"), Some("b"), None)
+            .unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)));
+        let err = cave
+            .relocate_folder(Path::new("a"), None, Some(Path::new("a/inner")))
+            .unwrap_err();
+        assert!(matches!(err, CaveError::InvalidName(_)));
+        let err = cave
+            .relocate_folder(Path::new("a"), Some("c"), Some(Path::new("missing")))
+            .unwrap_err();
+        assert!(matches!(err, CaveError::NotFound(_)));
+        let err = cave
+            .relocate_folder(Path::new("missing"), Some("c"), None)
+            .unwrap_err();
+        assert!(matches!(err, CaveError::NotFound(_)));
+        assert!(dir.path().join("a/inner").is_dir());
+        assert!(!dir.path().join("c").exists());
     }
 
     #[test]

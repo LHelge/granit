@@ -1,16 +1,17 @@
 ---
 id: t8d.57
 title: "feat(agent): fewer, clearer note tools: one to list and search, one to move and rename"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:58:29.759427133Z"
-updated: "2026-11-29T01:20:05.978922095Z"
+updated: "2026-11-29T02:00:56.071848161Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.tz
   - t8d.ch
+attempts: 1
 ---
 
 ## Summary
