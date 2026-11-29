@@ -49,6 +49,8 @@ Summarize {% if input %}{{ input }}{% else %}[[{{ active_note }}]]{% endif %}
 in three bullet points, in the note's own language.
 ```
 
+For a larger worked example, [[second-brain]] gives a skill and four tasks that keep a knowledge base of people, projects and topics from your notes and from the emails, chats and web pages you hand it.
+
 Unlike the [[system-prompt]], a task template that fails to render reports the error in the chat instead of silently sending broken text — guard optional variables like `active_note` with `{% if %}` or the `default` filter.
 
 # Editing and the Agent files tab
