@@ -1,12 +1,13 @@
 ---
 id: gve.r9
 title: "feat(chat): the working status sits below the last entry of the conversation"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T19:32:17.392787464Z"
-updated: "2026-11-29T19:32:17.392787464Z"
+updated: "2026-11-29T19:50:57.069008224Z"
 tags:
   - frontend
+attempts: 1
 ---
 
 ## Summary

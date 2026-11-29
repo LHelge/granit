@@ -2,10 +2,10 @@
 id: gve
 title: "Epic: A second brain: a folder of notes the agent keeps for itself"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-11-29T13:23:38.321083185Z"
-updated: "2026-11-29T19:32:17.416637759Z"
+updated: "2026-11-29T19:50:57.074669649Z"
 tags:
   - agent
   - backend

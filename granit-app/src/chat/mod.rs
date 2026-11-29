@@ -18,12 +18,13 @@
 //! delete first waits for the user's answer on a card above the composer
 //! ([`delete_card`]), and every end announces `CaveEvent::NotesChanged`,
 //! so the explorer and the open note follow what agent tools change. While
-//! the reply runs and none of its text streams, a status row above the
-//! composer says what it is doing (the core's `ReplyActivity`: "Thinking…",
-//! or a running tool's phrase); while the model reasons, the last lines of
-//! its thought show under it. When anything else follows, the thought goes
-//! into the transcript as one "Thought for N s" line (timed on the
-//! executor's clock from its first reasoning item) that a click folds open
+//! the reply runs and none of its text streams, a status row right below
+//! the transcript's last entry ([`after_last`]) says what it is doing (the
+//! core's `ReplyActivity`: "Thinking…", or a running tool's phrase); while
+//! the model reasons, the last lines of its thought show under it. When
+//! anything else follows, the thought goes into the transcript as one
+//! "Thought for N s" line (timed by the core's `ReplyActivity` on the
+//! executor's clock, from when the model began on it) that a click folds open
 //! to the full reasoning ([`thought`]); reasoning is never part of the
 //! reply text the agent records for a stopped reply. A cave switch stops the
 //! reply before the core swaps caves ([`ChatPanel::stop_reply`]), so no tool
@@ -37,6 +38,7 @@
 //! is saved in the cave ([`crate::chat_ops`]) and restored when the cave
 //! opens again.
 
+mod after_last;
 mod delete_card;
 mod links;
 mod model_picker;
@@ -1474,11 +1476,26 @@ impl ChatPanel {
             .into_any_element()
     }
 
-    /// The status row between the transcript and the review card or the
-    /// composer, while a reply runs and none of its text streams: a spinner
-    /// and what the agent is doing, with a shimmer over it. Both animate
-    /// only while the row is drawn, so the window stops repainting for them
-    /// as soon as it is gone.
+    /// The status row in its slot under the transcript, drawn right below
+    /// the transcript's last entry ([`after_last::AfterLast`], whose module
+    /// docs say why it is not a block of the document). The transcript's
+    /// list is read for where its last row ends; an empty transcript shows
+    /// the empty hint instead of the list, so the row stays in its slot.
+    fn render_status_after_last(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        let status = self.render_status(cx)?;
+        if self.transcript.is_empty() {
+            return Some(status.into_any_element());
+        }
+        let list = self.view.read(cx).list_state().clone();
+        Some(after_last::AfterLast::new(list, status).into_any_element())
+    }
+
+    /// The status row, while a reply runs and none of its text streams: a
+    /// spinner and what the agent is doing, with a shimmer over it. Both
+    /// animate only while the row is drawn, so the window stops repainting
+    /// for them as soon as it is gone. It is never part of the transcript's
+    /// document, so neither the saved conversation, a copy nor what the
+    /// agent remembers of a stopped reply holds it.
     ///
     /// While the model thinks, the last lines of its thought show under the
     /// label, aligned with its text: at most [`THOUGHT_TAIL_LINES`] lines,
@@ -2115,7 +2132,7 @@ impl Render for ChatPanel {
             )
             .child(self.render_header(cx))
             .child(self.render_conversation(cx))
-            .children(self.render_status(cx))
+            .children(self.render_status_after_last(cx))
             .children(self.render_delete_card(cx))
             .children(self.render_review_card(cx))
             .children(task_list)
