@@ -94,12 +94,15 @@ fn conversation_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String
                 number_field(
                     "max-turns",
                     "Max turns",
-                    number(1., 100., 1.),
+                    number(1., 1_000., 1.),
                     getter(|config| config.agent.max_turns as f64),
                     ctx.typed_setter(|config, value: f64| config.agent.max_turns = value as usize),
                 ),
             )
-            .description("Tool-call rounds the agent may take per message."),
+            .description(
+                "Rounds of tool calls the agent may take per message; a round may hold \
+                 several calls. A reply that reaches the limit fails.",
+            ),
         )
         .item(
             SettingItem::new(
