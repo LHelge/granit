@@ -245,6 +245,7 @@ impl Workspace {
             PanelEvent::ToggleTodo { item, checked } => this.toggle_todo(item, *checked, cx),
             PanelEvent::OpenTemplate(slug) => this.open_template(slug.clone(), cx),
             PanelEvent::OpenAgentDoc { kind, name } => this.open_agent_doc(*kind, name.clone(), cx),
+            PanelEvent::RunTask { name } => this.run_task(name, cx),
         };
         let subscriptions = vec![
             cx.subscribe(&calendar, move |this, _, event, cx| {
@@ -592,6 +593,14 @@ impl Workspace {
             }
         }
         cx.notify();
+    }
+
+    /// Run the task `name` in the chat (the agent files panel's run
+    /// button): show the chat, then send the task as a typed `/name` would
+    /// be (nothing is sent while a reply runs).
+    pub fn run_task(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.show_chat(cx);
+        self.chat.update(cx, |chat, cx| chat.run_task(name, cx));
     }
 
     fn set_chat_visible(&mut self, visible: bool, cx: &mut Context<Self>) {

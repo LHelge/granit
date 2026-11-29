@@ -646,6 +646,20 @@ impl ChatPanel {
         self.tasks.iter().map(|task| task.name.clone()).collect()
     }
 
+    /// What the input holds, for tests.
+    #[cfg(test)]
+    pub fn input_text(&self, cx: &gpui::App) -> String {
+        self.input.read(cx).value().to_string()
+    }
+
+    /// Put `text` in the input as if typed, for tests.
+    #[cfg(test)]
+    pub fn set_input(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_string();
+        self.input
+            .update(cx, |input, cx| input.set_value(text, window, cx));
+    }
+
     // ── Attached notes ───────────────────────────────────────────────
 
     /// The notes attached to the messages sent.
@@ -819,10 +833,34 @@ impl ChatPanel {
     /// Send `raw` as typed: a `/task` invocation renders the task's prompt
     /// with the rest as its input, anything else is sent as it is.
     pub fn submit(&mut self, raw: String, cx: &mut Context<Self>) {
+        let invocation = parse_task_invocation(&raw, &self.tasks);
+        self.send_message(raw, invocation, cx);
+    }
+
+    /// Run the task `name` with no input, as if `/name` had been typed and
+    /// sent (the agent files panel's run button), without touching what
+    /// the input holds. While a reply runs (or a delete waits for its
+    /// answer) nothing is sent and the reply goes on. A task that no longer
+    /// exists fails to render and shows the usual task error.
+    pub fn run_task(&mut self, name: &str, cx: &mut Context<Self>) {
+        if self.is_streaming() {
+            return;
+        }
+        let invocation = Some((name.to_string(), String::new()));
+        self.send_message(format!("/{name}"), invocation, cx);
+    }
+
+    /// Send `raw` (shown in the transcript as typed): the prompt of the
+    /// task `invocation` names, rendered with its input, or else `raw`.
+    fn send_message(
+        &mut self,
+        raw: String,
+        invocation: Option<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
         if !self.ready_to_send(cx) {
             return;
         }
-        let invocation = parse_task_invocation(&raw, &self.tasks);
         // A new message brings the view back to the bottom.
         self.follow_tail(cx);
         let shown = self.transcript.push_user(&raw);

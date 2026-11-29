@@ -64,6 +64,7 @@ pub enum AppIcon {
     OctagonAlert,
     ArrowUp,
     Square,
+    Play,
     Plug,
     Ollama,
     Anthropic,
@@ -97,7 +98,7 @@ pub fn provider_icon(provider_type: &str) -> AppIcon {
 }
 
 impl AppIcon {
-    const ALL: [AppIcon; 36] = [
+    const ALL: [AppIcon; 37] = [
         AppIcon::FilePlus,
         AppIcon::FolderPlus,
         AppIcon::PanelRight,
@@ -127,6 +128,7 @@ impl AppIcon {
         AppIcon::OctagonAlert,
         AppIcon::ArrowUp,
         AppIcon::Square,
+        AppIcon::Play,
         AppIcon::Plug,
         AppIcon::Ollama,
         AppIcon::Anthropic,
@@ -167,6 +169,7 @@ impl AppIcon {
             AppIcon::OctagonAlert => "octagon-alert",
             AppIcon::ArrowUp => "arrow-up",
             AppIcon::Square => "square",
+            AppIcon::Play => "play",
             AppIcon::Plug => "plug",
             AppIcon::Ollama => "provider-ollama",
             AppIcon::Anthropic => "provider-anthropic",
@@ -235,6 +238,7 @@ impl AppIcon {
             AppIcon::OctagonAlert => icondata_lu::LuOctagonAlert,
             AppIcon::ArrowUp => icondata_lu::LuArrowUp,
             AppIcon::Square => icondata_lu::LuSquare,
+            AppIcon::Play => icondata_lu::LuPlay,
         };
         IconSource::Lucide(data)
     }

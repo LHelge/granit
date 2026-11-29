@@ -1,13 +1,14 @@
 ---
 id: gve.mr
 title: "feat(agent): run a task from the agent files panel"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T13:24:22.521942461Z"
-updated: "2026-11-29T13:24:22.521942461Z"
+updated: "2026-11-29T14:58:09.903982863Z"
 tags:
   - agent
   - frontend
+attempts: 1
 ---
 
 ## Summary
