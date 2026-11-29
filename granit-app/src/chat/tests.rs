@@ -1898,3 +1898,207 @@ async fn the_overflow_error_suggests_a_new_conversation(cx: &mut TestAppContext)
     assert!(source.contains("Start a new conversation"), "{source}");
     assert!(!source.contains("214000"), "{source}");
 }
+
+/// Type `text` into the composer and press Enter, as a person would.
+fn type_and_enter(app: &App, chat: &Entity<ChatPanel>, text: &str, cx: &mut TestAppContext) {
+    cx.update_window(app.window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.set_input(text, window, cx);
+            chat.on_enter(window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// Put `text` in the composer without sending it.
+fn type_text(app: &App, chat: &Entity<ChatPanel>, text: &str, cx: &mut TestAppContext) {
+    cx.update_window(app.window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.set_input(text, window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+/// [`start`], with a task named `clear` in the cave when `clear_task`.
+fn start_with_tasks(
+    clear_task: bool,
+    cx: &mut TestAppContext,
+) -> (tempfile::TempDir, App, Entity<ChatPanel>) {
+    let dir = fixture_cave();
+    let tasks = dir.path().join(".granit/agent/tasks");
+    std::fs::create_dir_all(&tasks).unwrap();
+    std::fs::write(
+        tasks.join("clean-up.md"),
+        "---\ndescription: Tidy a note\n---\n\nTidy it.\n",
+    )
+    .unwrap();
+    if clear_task {
+        std::fs::write(
+            tasks.join("clear.md"),
+            "---\ndescription: Clear the text\n---\n\nMake this clearer: {{ input }}\n",
+        )
+        .unwrap();
+    }
+    let app = App::with_cave(dir.path(), cx);
+    cx.update(|cx| Host::core(cx).lock_config().agent.providers.clear());
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    let chat = cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone());
+    // A listed model, so Enter sends; with no API key the agent then
+    // fails to build, after the prompt is made.
+    with_model(&chat, "claude-sonnet-4-5", cx);
+    chat.update(cx, |chat, cx| {
+        chat.set_models(
+            vec![granit_types::ModelInfo {
+                id: "claude-sonnet-4-5".into(),
+                name: None,
+            }],
+            cx,
+        )
+    });
+    (dir, app, chat)
+}
+
+#[gpui::test]
+fn clear_alone_starts_a_new_conversation_without_sending_anything(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| chat.submit("Hello".into(), cx));
+    cx.run_until_parked();
+    cx.update(|cx| {
+        Host::core(cx).restore_history(vec![vec![
+            Message::user("Hello"),
+            Message::assistant("Hi."),
+        ]])
+    });
+    chat.update(cx, |chat, _| chat.last_prompt = None);
+
+    type_and_enter(&app, &chat, "  /clear \n", cx);
+
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        "",
+        "the transcript is empty, with no /clear bubble"
+    );
+    assert!(cx.update(|cx| Host::core(cx).history_turns().is_empty()));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string)),
+        None,
+        "nothing went to the model"
+    );
+    assert_eq!(cx.read_entity(&chat, |chat, cx| chat.input_text(cx)), "");
+}
+
+#[gpui::test]
+fn clear_stops_a_streaming_reply_like_the_button(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), generation, cx);
+        chat.on_reply_text("Partial", cx);
+    });
+    app.draw(cx);
+    // Only the built-ins are offered while the reply runs.
+    type_text(&app, &chat, "/", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.suggested(cx)),
+        vec!["clear"]
+    );
+    // A plain message waits for the reply to end.
+    type_and_enter(&app, &chat, "later", cx);
+    assert!(cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.input_text(cx)),
+        "later"
+    );
+
+    type_and_enter(&app, &chat, "/clear", cx);
+
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_streaming()));
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        ""
+    );
+    assert!(
+        cx.read_entity(&chat, |chat, _| chat.recorded().is_none()),
+        "the stopped reply is dropped with the conversation"
+    );
+    assert_eq!(cx.read_entity(&chat, |chat, cx| chat.input_text(cx)), "");
+}
+
+#[gpui::test]
+fn clear_with_text_and_no_clear_task_is_a_plain_message(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start_with_tasks(false, cx);
+    type_and_enter(&app, &chat, "/clear the notes", cx);
+    // No provider: the message fails to send but is shown as typed.
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string)),
+        Some("/clear the notes".to_string())
+    );
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with("> [!user]\n> /clear the notes\n"),
+        "{source}"
+    );
+}
+
+#[gpui::test]
+fn clear_with_text_runs_a_clear_task_which_clear_alone_shadows(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start_with_tasks(true, cx);
+    assert!(cx
+        .read_entity(&chat, |chat, _| chat.task_names())
+        .contains(&"clear".to_string()));
+    type_and_enter(&app, &chat, "/clear the notes", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string))
+            .as_deref()
+            .map(str::trim),
+        Some("Make this clearer: the notes"),
+        "the task is rendered with the rest as its input"
+    );
+
+    chat.update(cx, |chat, _| chat.last_prompt = None);
+    type_and_enter(&app, &chat, "/clear", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.last_prompt().map(str::to_string)),
+        None,
+        "typed alone, the built-in runs instead of the task"
+    );
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        ""
+    );
+}
+
+#[gpui::test]
+fn the_completion_list_offers_clear_beside_the_tasks(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start_with_tasks(true, cx);
+    type_text(&app, &chat, "/cl", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.suggested(cx)),
+        vec!["clear", "clean-up"],
+        "the built-in first, the task of its name left out"
+    );
+    app.draw(cx);
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    assert!(window.debug_bounds("chat-command-clear").is_some());
+    assert!(window.debug_bounds("chat-task-clean-up").is_some());
+    assert!(window.debug_bounds("chat-task-clear").is_none());
+
+    // Picking the built-in completes it; Enter then runs it.
+    type_and_enter(&app, &chat, "/cl", cx);
+    assert_eq!(
+        cx.read_entity(&chat, |chat, cx| chat.input_text(cx)),
+        "/clear "
+    );
+    chat.update(cx, |chat, cx| chat.submit("Hello".into(), cx));
+    cx.run_until_parked();
+    cx.update_window(app.window, |_, window, cx| {
+        chat.update(cx, |chat, cx| chat.on_enter(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().to_string()),
+        ""
+    );
+}

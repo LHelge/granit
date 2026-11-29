@@ -348,6 +348,27 @@ async fn new_conversation_deletes_the_saved_one(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+async fn clear_typed_in_the_composer_deletes_the_saved_one(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (app, chat) = start(dir.path(), true, cx);
+    canned_reply(&chat, cx).await;
+    assert!(conversation_path(dir.path()).is_file());
+    assert!(!cx.update(|cx| Host::core(cx).history_turns().is_empty()));
+
+    cx.update_window(app.window, |_, window, cx| {
+        chat.update(cx, |chat, cx| {
+            chat.set_input("/clear", window, cx);
+            chat.on_enter(window, cx);
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    assert!(!conversation_path(dir.path()).exists());
+    assert_eq!(transcript(&chat, cx), "");
+    assert!(cx.update(|cx| Host::core(cx).history_turns().is_empty()));
+}
+
+#[gpui::test]
 async fn a_mode_change_deletes_the_saved_one(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let (_app, chat) = start(dir.path(), true, cx);

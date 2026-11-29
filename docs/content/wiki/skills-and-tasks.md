@@ -25,7 +25,7 @@ Skill names are kebab-case: lowercase letters, digits, and hyphens, up to 64 cha
 
 # Tasks
 
-Tasks are Markdown files in `.granit/agent/tasks/`, one per task, with a `description` in the frontmatter and a [Tera](https://keats.github.io/tera/) template as the body. Typing `/` in the chat input opens a list of your tasks with their descriptions, filtered as you type — arrow keys to navigate, Enter or a click to complete, Escape to dismiss. Submitting `/task-name some text` renders the task's template and sends the result as the prompt.
+Tasks are Markdown files in `.granit/agent/tasks/`, one per task, with a `description` in the frontmatter and a [Tera](https://keats.github.io/tera/) template as the body. Typing `/` in the chat input opens a list of your tasks with their descriptions, after the chat's built-in commands (`/clear`, see [[ai-agent]]), filtered as you type — arrow keys to navigate, Enter or a click to complete, Escape to dismiss. Submitting `/task-name some text` renders the task's template and sends the result as the prompt. Avoid naming a task `clear`: `/clear` typed alone is the built-in command that starts a new conversation, so such a task runs only with input after its name or from its **Run task** button.
 
 A task you run often can also be started with one click: point at its row in the **Agent files** tab and click the play button (**Run task**). It is sent as `/task-name` with no input would be, in the chat's current mode, provider and model, with any attached notes; the chat opens if it was hidden, and whatever you were typing in the chat input stays there. While the agent is still replying (or waiting for you to answer a delete question), the button sends nothing.
 
