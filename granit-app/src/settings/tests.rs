@@ -316,6 +316,67 @@ fn api_keys_are_masked_and_saved_without_active_cave(cx: &mut TestAppContext) {
     app.draw(cx);
 }
 
+#[test]
+fn the_type_picker_offers_seven_provider_types() {
+    let labels: Vec<String> = super::agent::provider_types()
+        .into_iter()
+        .map(|(_, label)| label.to_string())
+        .collect();
+    assert_eq!(
+        labels,
+        [
+            "Ollama",
+            "Anthropic",
+            "OpenAI",
+            "Gemini",
+            "Mistral",
+            "OpenRouter",
+            "OpenAI-compatible"
+        ]
+    );
+}
+
+#[gpui::test]
+fn a_hosted_provider_has_a_masked_api_key_and_no_base_url(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    update(cx, |config| config.agent.add_provider());
+    // Only the page's visible groups are drawn, so the one provider below
+    // the default Ollama takes each type in turn.
+    for kind in ["openai-api", "gemini", "openrouter"] {
+        update(cx, |config| config.agent.set_provider_type(1, kind));
+
+        // The Providers page.
+        open_settings(&app, 3, cx);
+        let key = probe::input("provider-1-api-key")
+            .unwrap_or_else(|| panic!("{kind}: the API key field is drawn"));
+        assert!(cx.read_entity(&key, |input, _| input.presentation().is_masked()));
+        assert!(
+            probe::input("provider-1-base-url").is_none(),
+            "{kind} has no base URL"
+        );
+
+        // A typed key is saved under the provider's own tag.
+        let typed = format!("key-for-{kind}");
+        type_into(&app, &key, &[&typed], cx);
+        pause(cx);
+        let yaml = saved_config(&dir);
+        assert!(
+            yaml.contains(&format!("- provider: {kind}\n      api_key: {typed}")),
+            "{yaml}"
+        );
+
+        // Close the settings again.
+        cx.update_window(app.window, |_, window, cx| {
+            app.workspace
+                .update(cx, |workspace, cx| workspace.toggle_settings(window, cx))
+        })
+        .unwrap();
+        cx.run_until_parked();
+    }
+    app.draw(cx);
+}
+
 /// Replace the text of `input` with each of `texts` in turn, as typing does.
 fn type_into(
     app: &App,

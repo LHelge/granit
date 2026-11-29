@@ -1,16 +1,17 @@
 ---
 id: t8d.e4
 title: "feat(agent): OpenAI, Gemini and OpenRouter as providers"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:59:16.451008400Z"
-updated: "2026-11-29T00:59:16.451008400Z"
+updated: "2026-11-29T02:22:30.844670164Z"
 tags:
   - agent
   - backend
   - frontend
 depends_on:
   - t8d.8p
+attempts: 1
 ---
 
 ## Summary

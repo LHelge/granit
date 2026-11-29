@@ -205,8 +205,11 @@ disambiguation) plus a `provider` discriminator that selects the type and its fi
 | --- | --- | --- |
 | `ollama` | `base_url` (optional) | Local Ollama. Defaults to `http://localhost:11434` when omitted. |
 | `anthropic` | `api_key` (required) | Anthropic Claude models. |
+| `openai-api` | `api_key` (required) | OpenAI's own API. |
+| `gemini` | `api_key` (required) | Google Gemini models. |
 | `mistral` | `api_key` (required) | Mistral models. |
-| `openai` | `api_key` (required), `base_url` (required) | Any OpenAI/ChatGPT-compatible endpoint at a custom base URL. |
+| `openrouter` | `api_key` (required) | OpenRouter, which serves models of many vendors. |
+| `openai` | `api_key` (required), `base_url` (required) | Any OpenAI/ChatGPT-compatible endpoint at a custom base URL (**OpenAI-compatible** in the settings). |
 
 ```yml
 providers:
@@ -215,6 +218,12 @@ providers:
   - name: "Claude"
     provider: anthropic
     api_key: "sk-ant-..."
+  - provider: openai-api
+    api_key: "sk-proj-..."
+  - provider: gemini
+    api_key: "AIza..."
+  - provider: openrouter
+    api_key: "sk-or-..."
   - name: "Local LLM"
     provider: openai
     api_key: "sk-..."
@@ -229,8 +238,9 @@ when the list is not valid.
 - `selected_provider` (number, default `0`) — zero-based index into the `providers` list selecting
   the active provider.
 - `selected_model` (string, optional) — last-used model id. When omitted, the active provider's
-  built-in default model is used (for example `claude-sonnet-4-6` for Anthropic, or
-  `mistral-small-latest` for Mistral).
+  built-in default model is used: `qwen3.5:9b` for Ollama, `claude-sonnet-4-6` for Anthropic,
+  `gpt-6.2-sol` for OpenAI and OpenAI-compatible endpoints, `gemini-4-hydrogen` for Gemini,
+  `mistral-small-latest` for Mistral and `anthropic/claude-sonnet-5.5` for OpenRouter.
 
 ## Mode and limits
 

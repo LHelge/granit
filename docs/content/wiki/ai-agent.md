@@ -28,12 +28,15 @@ Attach as many notes as you like, one chip each; remove one with its `×`. Attac
 
 # Choosing a provider
 
-The agent supports four kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one under the chat's input.
+The agent supports seven kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one under the chat's input.
 
 - **Ollama** — a local model server running on your own machine. Free, private, and offline. Defaults to `http://localhost:11434`; set a custom base URL if Ollama runs elsewhere. No API key required.
 - **Anthropic** — Claude models via the Anthropic API. Requires an API key.
+- **OpenAI** — OpenAI's models via OpenAI's own API. Requires an API key.
+- **Gemini** — Google's Gemini models via the Gemini API. Requires an API key (from Google AI Studio).
 - **Mistral** — Mistral models via the Mistral API. Requires an API key.
-- **OpenAI / ChatGPT-compatible** — any endpoint that speaks the OpenAI API. Set a custom base URL plus an API key. This covers OpenAI itself as well as the many self-hosted and third-party servers that expose an OpenAI-compatible interface.
+- **OpenRouter** — models of many vendors through one OpenRouter account. Requires an API key. Its model list is long and sorted by name, so each vendor's models stand together. Some of its models cannot use tools; with one of those the reply fails with OpenRouter's reason.
+- **OpenAI-compatible** — any other endpoint that speaks the OpenAI API, such as a self-hosted or third-party server. Set its base URL plus an API key.
 
 > [!TIP]
 > Ollama is the zero-cost option. It runs entirely on your hardware, needs no API key, and keeps your notes on your machine. If you want to try the agent without signing up for a paid service, install Ollama, pull a model, and point Granit at it.
