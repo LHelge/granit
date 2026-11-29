@@ -1474,6 +1474,55 @@ fn interleaved_redacted_and_stopped_thoughts_each_get_a_line(cx: &mut TestAppCon
     assert!(thoughts(&chat, cx).is_empty());
 }
 
+/// Rig opens a reasoning part with its first text, and one with none
+/// (redacted, or Anthropic's thinking with its display omitted) only as it
+/// closes: its first item comes when the thought is over. The label still
+/// counts from when the model began, the message's send or a tool's end.
+#[gpui::test]
+fn a_thought_is_timed_from_when_the_model_began_not_its_first_item(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    let advance = |secs, cx: &mut TestAppContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(secs))
+    };
+    // Twelve seconds of thinking with nothing streamed, then the part
+    // opens and closes right before the text.
+    advance(12, cx);
+    feed(&chat, Ok(AgentStreamItem::Other), cx);
+    feed(&chat, reasoning(""), cx);
+    feed(&chat, text("Let me look."), cx);
+    // A tool, then a streamed thought that starts after a while.
+    feed(&chat, Ok(AgentStreamItem::ToolCallOpened), cx);
+    feed(&chat, tool_started("1", "read_note", "a"), cx);
+    advance(3, cx);
+    feed(&chat, tool_ended("1", "read_note", "a", false), cx);
+    advance(4, cx);
+    feed(&chat, reasoning(""), cx);
+    feed(&chat, reasoning("It says"), cx);
+    advance(5, cx);
+    feed(&chat, reasoning(" 42."), cx);
+    advance(2, cx);
+    feed(&chat, text("42."), cx);
+    chat.update(cx, |chat, cx| chat.stop_by_user(cx));
+
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with("```granit-thought 12\n```\n\nLet me look."),
+        "{source}"
+    );
+    assert!(
+        source.contains("```granit-thought 11\nIt says 42.\n```\n\n42."),
+        "{source}"
+    );
+    settle(&app, cx);
+    let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
+    assert!(rendered.contains("Thought for 12 s"), "{rendered:?}");
+    assert!(rendered.contains("Thought for 11 s"), "{rendered:?}");
+}
+
 #[gpui::test]
 async fn a_streamed_reply_with_reasoning_ends_its_thought_when_it_finishes(
     cx: &mut TestAppContext,
