@@ -30,6 +30,11 @@ pub enum HeaderEdit {
     AddTag(String),
     /// Remove every occurrence of the tag.
     RemoveTag(String),
+    /// Replace the whole tag list (the agent's `tags` argument): each tag
+    /// normalized by [`normalize_tag`], blank ones and duplicates dropped,
+    /// the first occurrence's order kept. An empty list removes every tag;
+    /// a list equal to the current one changes nothing.
+    SetTags(Vec<String>),
     /// Set the icon id; `None` removes the key.
     Icon(Option<String>),
     /// Set the favorite flag. Templates have none: it changes nothing there.
@@ -48,6 +53,18 @@ pub(super) struct FieldChanges {
 pub fn normalize_tag(raw: &str) -> Option<String> {
     let tag = raw.trim().to_lowercase();
     (!tag.is_empty()).then_some(tag)
+}
+
+/// A whole tag list as it is stored: every tag through [`normalize_tag`],
+/// blank ones and duplicates dropped, in the order they first appear.
+pub fn normalize_tags(raw: &[String]) -> Vec<String> {
+    let mut tags: Vec<String> = Vec::new();
+    for tag in raw.iter().filter_map(|tag| normalize_tag(tag)) {
+        if !tags.contains(&tag) {
+            tags.push(tag);
+        }
+    }
+    tags
 }
 
 impl HeaderEdit {
@@ -70,6 +87,13 @@ impl HeaderEdit {
                 let before = tags.len();
                 tags.retain(|existing| existing != tag);
                 if tags.len() == before {
+                    return None;
+                }
+                changes.tags = Some(tags);
+            }
+            HeaderEdit::SetTags(raw) => {
+                let tags = normalize_tags(raw);
+                if tags == md.tags() {
                     return None;
                 }
                 changes.tags = Some(tags);
@@ -141,6 +165,22 @@ mod tests {
             })
         );
         assert_eq!(HeaderEdit::RemoveTag("zz".into()).changes(&md), None);
+        assert_eq!(
+            HeaderEdit::SetTags(vec![" Work ".into(), "a".into(), "WORK".into(), " ".into()])
+                .changes(&md),
+            Some(FieldChanges {
+                tags: Some(vec!["work".into(), "a".into()]),
+                ..Default::default()
+            })
+        );
+        assert_eq!(HeaderEdit::SetTags(vec!["A".into()]).changes(&md), None);
+        assert_eq!(
+            HeaderEdit::SetTags(Vec::new()).changes(&md),
+            Some(FieldChanges {
+                tags: Some(Vec::new()),
+                ..Default::default()
+            })
+        );
         assert_eq!(
             HeaderEdit::Icon(None).changes(&md),
             Some(FieldChanges {

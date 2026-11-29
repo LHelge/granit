@@ -15,12 +15,12 @@ mod todos;
 pub use error::CaveError;
 pub use folders::FolderContents;
 use granit_types::AppConfig;
-pub use header::{normalize_tag, DocumentHeader, HeaderEdit};
+pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
 pub use helpers::{Document, DocumentMeta, RenderedDocument};
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
-pub use notes::BrokenLink;
+pub use notes::{append_to_body, BrokenLink};
 pub use pending::{
     Change, PendingEdits, PendingError, PendingSummary, SharedPendingEdits, WordRanges,
 };

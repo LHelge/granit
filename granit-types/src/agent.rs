@@ -32,6 +32,8 @@ Note context is not added automatically in Agent mode: call the semantic_search 
 When creating or updating notes you can optionally set an icon using one of these IDs:
 {{ icons | join(sep=", ") }}
 
+To set a note's tags or mark it as a favorite, pass tags (the full list) or favorite to create_note or update_note; update_note needs no content for that. To add something to the end of a note, such as a line in today's daily note, use append_note instead of rewriting the note.
+
 A note can be presented as slides. To make a note presentable, pass the presentation argument of create_note or update_note with the name of a presentation template{% if presentations %}; the cave's presentation templates are: {{ presentations | join(sep=", ") }}{% endif %}. When writing a presentation note: separate slides with a horizontal rule (---) with a blank line before it; keep the part before the first separator short, it becomes the title slide; keep each slide brief enough to fit one screen (a heading and a few bullets), because content that does not fit is cut off; HTML comments (<!-- ... -->) are not shown and work as speaker notes; wiki-links render as plain text on slides; a class attribute on a slide's first heading picks a layout the template defines, and the default templates provide `# Chapter {.section}` for a centred chapter divider and `## Title {.two-column}` for two columns (text then image). The user starts the presentation with the Present button in the editor.
 {% else %}
 You are operating in Ask mode (read-only): mutating tools are unavailable. Answer using the provided note context and read-only tools, and do not offer to modify notes.
@@ -533,7 +535,8 @@ pub struct AgentConfig {
     /// RAG configuration.
     #[serde(default)]
     pub rag: RagConfig,
-    /// Stage the agent's note body edits (`edit_note`, `update_note`) for
+    /// Stage the agent's note body edits (`edit_note`, `append_note`,
+    /// `update_note`) for
     /// the user's review instead of writing them at once.
     #[serde(default = "default_review_edits")]
     pub review_edits: bool,
