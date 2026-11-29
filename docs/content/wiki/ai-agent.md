@@ -28,7 +28,7 @@ Attach as many notes as you like, one chip each; remove one with its `×`. Attac
 
 # Choosing a provider
 
-The agent supports seven kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one under the chat's input.
+The agent supports seven kinds of providers. You configure one or more of them on the **Providers** page of the settings (**Add provider**, then the type, an optional name to tell similar entries apart, and its URL or API key), and pick the active one under the chat's input. Each provider is shown with its type's logo there and in the settings' type picker, so a provider you have renamed is still recognisable; an OpenAI-compatible endpoint gets a plug.
 
 - **Ollama** — a local model server running on your own machine. Free, private, and offline. Defaults to `http://localhost:11434`; set a custom base URL if Ollama runs elsewhere. No API key required.
 - **Anthropic** — Claude models via the Anthropic API. Requires an API key.

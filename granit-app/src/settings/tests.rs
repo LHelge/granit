@@ -336,6 +336,30 @@ fn the_type_picker_offers_seven_provider_types() {
     );
 }
 
+/// The type picker is drawn with the type's icon, and a row of its menu
+/// (icon and label) changes the type.
+#[gpui::test]
+fn the_type_picker_shows_icons_and_picks_a_type(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    // The Providers page, with the default Ollama provider.
+    open_settings(&app, 3, cx);
+    click(&app, "provider-0-type", cx);
+    for (kind, _) in ProviderConfig::TYPES {
+        let selector: &'static str = format!("provider-type-{kind}").leak();
+        let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+        assert!(
+            window.debug_bounds(selector).is_some(),
+            "{kind} is in the menu"
+        );
+    }
+    click(&app, "provider-type-gemini", cx);
+    let provider = cx.update(|cx| Host::core(cx).lock_config().agent.providers[0].clone());
+    assert_eq!(provider.provider.provider_type(), "gemini");
+    assert!(saved_config(&dir).contains("provider: gemini"));
+    app.draw(cx);
+}
+
 #[gpui::test]
 fn a_hosted_provider_has_a_masked_api_key_and_no_base_url(cx: &mut TestAppContext) {
     let dir = fixture_cave();

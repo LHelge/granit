@@ -3,12 +3,18 @@
 //!
 //! The provider and model the chat uses are picked in the chat panel.
 
-use gpui::{div, App, Entity, IntoElement, ParentElement as _, SharedString, Styled as _};
+use std::rc::Rc;
+
+use gpui::{
+    div, prelude::FluentBuilder as _, Anchor, App, Axis, Entity, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _,
+};
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
     input::{Textarea, TextareaState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Disableable as _, IconName, Side, Sizable as _,
 };
 use granit_types::{
     AppConfig, ProviderConfig, ProviderEntry, ReasoningEffort, ToolInfo,
@@ -17,9 +23,10 @@ use granit_types::{
 
 use super::fields::{number_field, reasoning_field, text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
-use crate::assets::AppIcon;
+use crate::assets::{provider_icon, AppIcon};
 use crate::config_ops;
 use crate::host::Host;
+use crate::ui;
 
 /// The `EMBEDDING_MODELS` id standing for the built-in model.
 const DEFAULT_EMBEDDING_MODEL: &str = "default";
@@ -389,22 +396,64 @@ pub(super) fn provider_types() -> Vec<(SharedString, SharedString)> {
         .collect()
 }
 
+/// The type picker of the provider at `index`: the Kit's dropdown field as
+/// a custom field, so that the button and every menu row show the type's
+/// icon ([`provider_icon`]) before its label. A pick saves at once.
+fn provider_type_field(ctx: &SettingsCtx, index: usize) -> SettingField<SharedString> {
+    let get = read_provider(index, |entry| {
+        SharedString::from(entry.provider.provider_type().to_string())
+    });
+    let set = Rc::new(ctx.setter(move |config, kind: SharedString| {
+        config.agent.set_provider_type(index, &kind);
+    }));
+    SettingField::render(move |render, _, cx| {
+        let current = get(cx);
+        let types = provider_types();
+        let label = types
+            .iter()
+            .find(|(kind, _)| *kind == current)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| current.clone());
+        let set = set.clone();
+        Button::new(SharedString::from(format!("provider-{index}-type")))
+            .outline()
+            .with_size(render.size())
+            .when(render.layout() == Axis::Vertical, |button| button.w_full())
+            .disabled(render.is_disabled())
+            .accessibility_label(format!("Type: {label}"))
+            .dropdown_caret(true)
+            // The selectors let tests find the button and the menu's rows.
+            .child(
+                ui::icon_label(provider_icon(&current), label, false, cx)
+                    .debug_selector(move || format!("provider-{index}-type")),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                // The check goes to the right: a row's icon is on the left.
+                types
+                    .iter()
+                    .fold(menu.check_side(Side::Right), |menu, (kind, label)| {
+                        let checked = *kind == current;
+                        let (icon, label) = (provider_icon(kind), label.clone());
+                        let (kind, set) = (kind.clone(), set.clone());
+                        let selector = format!("provider-type-{kind}");
+                        menu.item(
+                            PopupMenuItem::element(move |_, cx| {
+                                let selector = selector.clone();
+                                ui::icon_label(icon, label.clone(), checked, cx)
+                                    .debug_selector(move || selector.clone())
+                            })
+                            .checked(checked)
+                            .on_click(move |_, _, cx| set(kind.clone(), cx)),
+                        )
+                    })
+            })
+    })
+}
+
 fn provider_group(ctx: &SettingsCtx, index: usize, entry: &ProviderEntry) -> SettingGroup {
-    let types = provider_types();
     let mut group = SettingGroup::new()
         .title(format!("Provider {}: {}", index + 1, entry.display_name()))
-        .item(SettingItem::new(
-            "Type",
-            SettingField::dropdown(
-                types,
-                read_provider(index, |entry| {
-                    SharedString::from(entry.provider.provider_type().to_string())
-                }),
-                ctx.setter(move |config, kind: SharedString| {
-                    config.agent.set_provider_type(index, &kind);
-                }),
-            ),
-        ))
+        .item(SettingItem::new("Type", provider_type_field(ctx, index)))
         .item(SettingItem::new(
             "Name",
             text_field(

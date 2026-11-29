@@ -1,16 +1,17 @@
 ---
 id: t8d.pp
 title: "feat(chat): provider icons in the provider picker"
-status: open
+status: done
 priority: P3
 created: "2026-11-29T00:59:42.082361496Z"
-updated: "2026-11-29T00:59:42.082361496Z"
+updated: "2026-11-29T02:38:26.303945098Z"
 tags:
   - agent
   - frontend
   - theme
 depends_on:
   - t8d.e4
+attempts: 1
 ---
 
 ## Summary

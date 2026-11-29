@@ -254,6 +254,32 @@ fn the_header_segments_switch_the_mode(cx: &mut TestAppContext) {
     assert_eq!(mode(cx), AgentMode::Agent);
 }
 
+/// The provider picker shows the selected provider with its icon, and a
+/// row of its menu (icon and name) selects another.
+#[gpui::test]
+fn the_provider_picker_selects_a_provider_from_its_menu(cx: &mut TestAppContext) {
+    let (dir, app, _chat) = start(cx);
+    cx.update(|cx| {
+        crate::config_ops::update_config(cx, |config| {
+            for kind in ["anthropic", "openai"] {
+                config.agent.add_provider();
+                let index = config.agent.providers.len() - 1;
+                config.agent.set_provider_type(index, kind);
+            }
+            config.agent.selected_provider = 0;
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    app.draw(cx);
+
+    click(&app, "chat-provider", cx);
+    click(&app, "chat-provider-1", cx);
+    let selected = cx.update(|cx| Host::core(cx).lock_config().agent.selected_provider);
+    assert_eq!(selected, 1);
+    assert_eq!(saved_config(&dir).agent.selected_provider, 1);
+}
+
 #[gpui::test]
 fn the_send_button_stops_a_running_reply(cx: &mut TestAppContext) {
     let (_dir, app, chat) = start(cx);
