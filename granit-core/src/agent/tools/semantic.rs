@@ -3,10 +3,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::model_error;
-use crate::agent::vectordb::CaveVectorIndex;
+use crate::agent::vectordb::{CaveVectorIndex, PassageMatch};
 use crate::agent::AgentError;
 
 // ── semantic_search ────────────────────────────────────────────────
+
+/// At most this many passages of one note are returned, so one long note
+/// cannot fill the results.
+pub const PASSAGES_PER_NOTE: usize = 2;
+
+/// A snippet is cut after this many characters.
+pub const SNIPPET_CHARS: usize = 600;
 
 #[derive(Deserialize)]
 pub struct SemanticSearchArgs {
@@ -19,8 +26,35 @@ pub struct SemanticSearchArgs {
 #[derive(Debug, Serialize)]
 pub struct SemanticMatch {
     slug: String,
+    /// The headings the passage lies under (`Volvo > Service`); empty
+    /// before the note's first heading.
+    heading: String,
+    /// The passage's first body line, 1-based: `read_note`'s `offset`.
+    line: usize,
+    /// The passage's text, cut after [`SNIPPET_CHARS`] characters.
+    snippet: String,
+    /// `snippet` was cut.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    snippet_truncated: bool,
     /// Cosine similarity in [-1, 1]; higher is more similar.
     score: f64,
+}
+
+impl From<PassageMatch> for SemanticMatch {
+    fn from(found: PassageMatch) -> Self {
+        let (snippet, snippet_truncated) = match found.text.char_indices().nth(SNIPPET_CHARS) {
+            Some((at, _)) => (format!("{}…", &found.text[..at]), true),
+            None => (found.text, false),
+        };
+        Self {
+            slug: found.slug,
+            heading: found.heading_path.join(" > "),
+            line: found.line,
+            snippet,
+            snippet_truncated,
+            score: found.score,
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -44,8 +78,15 @@ impl Tool for SemanticSearchTool {
     }
 
     fn description(&self) -> String {
-        "Find notes semantically related to a query using vector embeddings, ranked by similarity. Use this to locate notes by meaning when keyword search (list_notes/search_content) is too literal; read promising results with read_note. Results may be incomplete while the cave is still being indexed."
-            .to_string()
+        format!(
+            "Find passages of notes semantically related to a query using vector embeddings, best first. \
+             Use this to locate content by meaning when keyword search (list_notes/search_content) is too \
+             literal. Each result is one passage: the note's slug, the heading it is under, line (its first \
+             body line, 1-based: pass it to read_note as offset to read on from there), a snippet of its \
+             text (cut after {SNIPPET_CHARS} characters) and a similarity score; at most \
+             {PASSAGES_PER_NOTE} passages per note. Results may be incomplete while the cave is still being \
+             indexed."
+        )
     }
 
     fn parameters(&self) -> serde_json::Value {
@@ -58,7 +99,7 @@ impl Tool for SemanticSearchTool {
                 },
                 "max_results": {
                     "type": "integer",
-                    "description": "Maximum number of results to return."
+                    "description": "Maximum number of passages to return."
                 }
             },
             "required": ["query"]
@@ -73,11 +114,52 @@ impl Tool for SemanticSearchTool {
         let n = args.max_results.unwrap_or(self.default_top_n).max(1);
         let results = self
             .index
-            .search(&args.query, n, None)
+            .search_passages(&args.query, n, PASSAGES_PER_NOTE, None)
             .await?
             .into_iter()
-            .map(|(score, slug)| SemanticMatch { slug, score })
+            .map(SemanticMatch::from)
             .collect();
         Ok(SemanticSearchOutput { results })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn found(text: &str) -> PassageMatch {
+        PassageMatch {
+            slug: "volvo".into(),
+            heading_path: vec!["Service".into(), "Brakes".into()],
+            line: 12,
+            line_count: 4,
+            text: text.into(),
+            score: 0.61,
+        }
+    }
+
+    #[test]
+    fn a_result_names_the_passage() {
+        let result = serde_json::to_value(SemanticMatch::from(found("Pads replaced."))).unwrap();
+        assert_eq!(
+            result,
+            json!({
+                "slug": "volvo",
+                "heading": "Service > Brakes",
+                "line": 12,
+                "snippet": "Pads replaced.",
+                "score": 0.61,
+            })
+        );
+    }
+
+    #[test]
+    fn a_long_snippet_is_cut() {
+        let text = "å".repeat(SNIPPET_CHARS + 5);
+        let result = SemanticMatch::from(found(&text));
+        assert!(result.snippet_truncated);
+        assert_eq!(result.snippet.chars().count(), SNIPPET_CHARS + 1);
+        let exact = SemanticMatch::from(found(&"a".repeat(SNIPPET_CHARS)));
+        assert!(!exact.snippet_truncated);
     }
 }

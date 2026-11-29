@@ -29,7 +29,7 @@ The agent has access to the following tools. Read-only tools are available in bo
 | `list_tags` | List all note tags with the number of notes carrying each tag |
 | `list_broken_links` | List the wiki-links that point to no note or heading, each with the notes that contain it |
 | `search_content` | Search inside note bodies (full-text); at most 50 notes unless the agent asks for more |
-| `semantic_search` | Find notes related to a query by meaning, using the retrieval index |
+| `semantic_search` | Find passages of notes related to a query by meaning, using the retrieval index: each result names the note, the heading the passage is under, its first line and a snippet of its text |
 | `list_todos` | List todo checkboxes from notes, with optional filtering |
 | `toggle_todo` | Toggle the completion status of a todo checkbox in a note |
 | `use_skill` | Load the full instructions of a [[skills-and-tasks|skill]] by name |
@@ -72,11 +72,18 @@ Note that switching to Ask mode already removes every cave-modifying tool, so `d
 
 In Ask mode the agent answers from your notes using retrieval-augmented generation. Your notes are embedded into vectors locally, on the CPU, using [fastembed](https://github.com/qdrant/fastembed) — no external service is involved and your note content does not leave your machine for embedding. The resulting vectors are cached in `.granit/embeddings.bin` inside the cave so they do not have to be recomputed on every launch.
 
-When you ask a question, the most similar notes are retrieved and injected into the conversation as context. The **Embeddings (RAG)** group of the **Agent** settings page turns this on or off (**Note context**), sets how many notes are injected per query (**Notes per message**, the `rag.top_n` key), and picks the embedding model; changing the model embeds every note again. A higher note count gives the model more context at the cost of a larger prompt.
+The embedding model reads only the first few hundred words of a text, so a note is indexed in passages of at most about 200 words each. A note that short is one passage. A longer one is split along its headings: a section that fits is one passage. A section that is too long is split between its paragraphs, lists, tables and code blocks, and a code block is cut only when it alone is too long. Each passage is embedded together with the note's title and the headings it lies under (for example `Volvo > Service > Brakes`), so a passage deep in a long note is found as easily as its opening. The note's frontmatter is never embedded.
+
+`semantic_search` returns at most two passages of any one note, so a single long note cannot fill the results. Its `line` is the passage's first line, counted like `read_note` counts lines, so the agent can read on from there.
+
+> [!NOTE]
+> Caches written before the passage index are discarded: the first time a cave opens after the update, every note is embedded again in the background. Until that has finished, `semantic_search` and Ask mode find nothing, or only the notes embedded so far.
+
+When you ask a question, the notes with the most similar passages are retrieved and injected into the conversation as context. The **Embeddings (RAG)** group of the **Agent** settings page turns this on or off (**Note context**), sets how many notes are injected per query (**Notes per message**, the `rag.top_n` key), and picks the embedding model; changing the model embeds every note again. A higher note count gives the model more context at the cost of a larger prompt.
 
 The same index also powers the `semantic_search` tool, which is available in **both** modes whenever retrieval is enabled. In Agent mode, where no context is injected automatically, this is how the model finds notes by meaning on its own initiative; in Ask mode it lets the model dig beyond the automatically injected excerpts. The [[system-prompt|default system prompt]] explains this arrangement to the model, and only when it is actually true.
 
-The index is built or rebuilt in the background when a cave is opened or when the RAG configuration changes. After that it is updated incrementally as you work: creating, saving, renaming, or deleting a note updates only the affected entries rather than rebuilding the whole index.
+The index is built or rebuilt in the background when a cave is opened or when the RAG configuration changes. After that it is updated incrementally as you work: creating, saving, renaming, or deleting a note updates only that note's passages (all of them together) rather than rebuilding the whole index. On open, only notes changed since they were last embedded are embedded again.
 
 > [!NOTE]
 > Retrieval context is injected automatically only in Ask mode. In Agent mode the model gathers information through the tools above — including `semantic_search` — instead. See [[ai-agent]] for the mode distinction and [[configuration]] for the RAG settings.

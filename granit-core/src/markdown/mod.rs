@@ -1,6 +1,7 @@
 mod builder;
 mod frontmatter;
 mod links;
+mod passages;
 mod presentation;
 mod render;
 mod stream;
@@ -9,6 +10,7 @@ pub(crate) use builder::splice_frontmatter_scalar;
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
 pub use links::{AnchorHeading, Heading, LinkSpans, WikiLinkSpan};
+pub use passages::{Passage, PASSAGE_WORDS};
 pub use render::{cave_image_path, DocumentStats};
 pub use stream::StreamSpans;
 

@@ -1,15 +1,16 @@
 ---
 id: t8d.3v
 title: "feat(agent): semantic search finds passages anywhere in a note, not only its beginning"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:59:42.102349134Z"
-updated: "2026-11-29T00:59:42.102349134Z"
+updated: "2026-11-29T07:12:03.573752292Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.8f
+attempts: 1
 ---
 
 ## Summary
