@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── list_notes ─────────────────────────────────────────────────────
@@ -30,6 +30,10 @@ impl Tool for ListNotesTool {
     type Error = CaveError;
     type Args = ListNotesArgs;
     type Output = ListNotesOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "List all notes in the cave with their slugs and paths".to_string()
@@ -83,6 +87,10 @@ impl Tool for ListFoldersTool {
     type Args = ListFoldersArgs;
     type Output = ListFoldersOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "List all folders in the cave (relative paths from cave root)".to_string()
     }
@@ -135,6 +143,10 @@ impl Tool for SearchNotesTool {
     type Error = CaveError;
     type Args = SearchNotesArgs;
     type Output = SearchNotesOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Search for notes by slug/filename (case-insensitive substring match)".to_string()
@@ -203,6 +215,10 @@ impl Tool for SearchContentTool {
     type Args = SearchContentArgs;
     type Output = SearchContentOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "Search for text inside note bodies (case-insensitive full-text search). Returns matching notes with a context snippet."
                     .to_string()
@@ -261,6 +277,10 @@ impl Tool for ListTagsTool {
     type Args = ListTagsArgs;
     type Output = ListTagsOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "List all frontmatter tags used in the cave, with the slugs of the notes carrying each tag. Use this to find notes by tag or to reuse existing tags instead of inventing new ones."
             .to_string()
@@ -311,6 +331,10 @@ impl Tool for ListTemplatesTool {
     type Error = CaveError;
     type Args = ListTemplatesArgs;
     type Output = ListTemplatesOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "List the note templates available in the cave. Pass one of these slugs as the template argument of create_note to seed a new note from it."

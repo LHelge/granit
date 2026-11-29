@@ -1,15 +1,16 @@
 ---
 id: t8d.ch
 title: "fix(agent): the model is told why a tool failed"
-status: open
+status: done
 priority: P1
 created: "2026-11-29T01:20:05.927568643Z"
-updated: "2026-11-29T01:20:05.927568643Z"
+updated: "2026-11-29T01:34:56.014977226Z"
 tags:
   - agent
   - backend
 depends_on:
   - t8d.tz
+attempts: 1
 ---
 
 ## Summary

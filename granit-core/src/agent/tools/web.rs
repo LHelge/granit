@@ -1,9 +1,11 @@
 use granit_types::{WebFetchConfig, WebSearchConfig};
 use html_to_markdown_rs::{convert, ConversionOptions, PreprocessingPreset};
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::Deserialize;
 use serde_json::json;
 use std::time::Duration;
+
+use super::model_error;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY_SIZE: usize = 512 * 1024; // 512 KB
@@ -50,6 +52,10 @@ impl Tool for WebFetchTool {
     type Error = WebFetchError;
     type Args = WebFetchArgs;
     type Output = String;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Fetch a webpage and return its content as markdown. Use this to read \
@@ -209,6 +215,10 @@ impl Tool for WebSearchTool {
     type Error = WebSearchError;
     type Args = WebSearchArgs;
     type Output = String;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Search the web using Brave Search. Returns a list of relevant results \

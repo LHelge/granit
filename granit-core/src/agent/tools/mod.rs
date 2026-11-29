@@ -3,6 +3,8 @@ mod organization;
 mod reading;
 mod semantic;
 mod skills;
+#[cfg(test)]
+mod tests;
 mod todos;
 mod web;
 mod writing;
@@ -25,6 +27,32 @@ pub use skills::{ReadAgentDocTool, UseSkillTool, WriteAgentDocTool};
 pub use todos::{ListTodosTool, ToggleTodoTool};
 pub use web::{WebFetchTool, WebSearchTool};
 pub use writing::{CreateNoteTool, EditNoteTool, OpenDailyNoteTool, UpdateNoteTool};
+
+use rig_core::tool::ToolExecutionError;
+
+/// The error of a failed tool call as the model sees it: the `Display` of
+/// the tool's own error, so the model learns why the call failed ("Note not
+/// found: …", "Text to replace not found in note") and can correct itself.
+///
+/// rig's default `Tool::map_error` (`ToolExecutionError::from_error`) shows
+/// the model only "the tool failed". Every tool opts in by overriding it:
+///
+/// ```ignore
+/// fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+///     model_error(error)
+/// }
+/// ```
+///
+/// The result is still a failure for rig (`ToolResult::failed`), so the
+/// tool result in the run's history has `is_error` set. The error itself is
+/// kept as the source for the host. A tool error's `Display` must therefore
+/// hold nothing the model must not see (API keys, request headers).
+pub(crate) fn model_error<E>(error: E) -> ToolExecutionError
+where
+    E: std::error::Error + Send + Sync + 'static,
+{
+    ToolExecutionError::other(error.to_string()).with_source(error)
+}
 
 /// Static metadata about each tool, for the settings UI.
 struct ToolMeta {

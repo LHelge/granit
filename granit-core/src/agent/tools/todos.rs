@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── list_todos ─────────────────────────────────────────────────────
@@ -37,6 +37,10 @@ impl Tool for ListTodosTool {
     type Error = CaveError;
     type Args = ListTodosArgs;
     type Output = ListTodosOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "List todo items (checkboxes) from notes in the cave, pre-split into incomplete and completed. Optionally filter by note slug.".to_string()
@@ -112,6 +116,10 @@ impl Tool for ToggleTodoTool {
     type Error = CaveError;
     type Args = ToggleTodoArgs;
     type Output = ToggleTodoOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Toggle the completion status of a todo checkbox in a note. Use list_todos to find the slug and line number.".to_string()

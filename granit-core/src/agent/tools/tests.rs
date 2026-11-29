@@ -1,0 +1,223 @@
+//! A failed tool call tells the model why it failed ([`super::model_error`]).
+
+use super::*;
+use crate::agent::Message;
+use crate::cave::{Cave, CaveError};
+use futures::StreamExt;
+use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+use rig_core::message::{ToolResult, ToolResultContent, UserContent};
+use rig_core::tool::{Tool, ToolContext};
+use serde_json::json;
+
+fn cave_with(files: &[(&str, &str)]) -> (tempfile::TempDir, SharedCave) {
+    let dir = tempfile::tempdir().unwrap();
+    for (name, text) in files {
+        std::fs::write(dir.path().join(name), text).unwrap();
+    }
+    let cave: SharedCave = std::sync::Arc::new(parking_lot::Mutex::new(Some(
+        Cave::open(dir.path().to_path_buf()).unwrap(),
+    )));
+    (dir, cave)
+}
+
+fn text_of(result: &ToolResult) -> String {
+    result
+        .content
+        .iter()
+        .filter_map(|part| match part {
+            ToolResultContent::Text(text) => Some(text.text.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Runs one call of `tool` with `args` the way the chat does: a (mock)
+/// model asks for it in a streamed multi-turn run over [`build_toolset`],
+/// rig dispatches it, and the model's next request carries its result.
+/// Returns the result the stream reported and the one the model was sent.
+async fn run_call(
+    cave: SharedCave,
+    tool: &str,
+    args: serde_json::Value,
+) -> (ToolResult, ToolResult) {
+    let model = MockCompletionModel::from_stream_turns([
+        vec![
+            MockStreamEvent::tool_call("t1", tool, args),
+            MockStreamEvent::final_response_with_default_usage(),
+        ],
+        vec![
+            MockStreamEvent::text("Understood."),
+            MockStreamEvent::final_response_with_default_usage(),
+        ],
+    ]);
+    let agent = rig_agent::AgentBuilder::new(model.clone())
+        .tool_server_handle(build_toolset(cave, &AgentConfig::default(), None).run())
+        .build();
+    let mut stream = agent.prompt("go").max_turns(3).stream();
+    let mut streamed = None;
+    while let Some(item) = stream.next().await {
+        if let rig_agent::agent::MultiTurnStreamItem::ToolResult { tool_result } = item.unwrap() {
+            streamed = Some(tool_result);
+        }
+    }
+    let streamed = streamed.expect("the stream reports the tool result");
+
+    let requests = model.requests();
+    let sent = requests
+        .last()
+        .unwrap()
+        .chat_history
+        .iter()
+        .find_map(|message| match &**message {
+            Message::User { content } => content.iter().find_map(|part| match part {
+                UserContent::ToolResult(result) => Some(result.clone()),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .expect("the model is sent the tool result");
+    (streamed, sent)
+}
+
+/// Both results are errors, and the model reads `message`.
+fn assert_model_told(streamed: &ToolResult, sent: &ToolResult, message: &str) {
+    assert!(streamed.is_error, "{streamed:?}");
+    assert!(sent.is_error, "{sent:?}");
+    assert_eq!(text_of(sent), message);
+    assert_eq!(text_of(streamed), message);
+}
+
+#[tokio::test]
+async fn an_unknown_slug_reaches_the_model() {
+    let (_dir, cave) = cave_with(&[("present.md", "Here.\n")]);
+    let (streamed, sent) = run_call(cave, "read_note", json!({ "slug": "missing" })).await;
+    assert_model_told(&streamed, &sent, "Note not found: missing");
+}
+
+#[tokio::test]
+async fn edit_note_tells_the_model_its_old_text_was_not_found() {
+    let (_dir, cave) = cave_with(&[("plan.md", "Buy milk.\n")]);
+    let (streamed, sent) = run_call(
+        cave.clone(),
+        "edit_note",
+        json!({ "slug": "plan", "old_text": "Buy bread.", "new_text": "Buy eggs." }),
+    )
+    .await;
+    assert_model_told(&streamed, &sent, &CaveError::EditNotFound.to_string());
+    assert!(cave
+        .lock()
+        .as_ref()
+        .unwrap()
+        .pending_edits()
+        .lock()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn toggle_todo_on_a_staged_note_points_the_model_at_edit_note() {
+    let (_dir, cave) = cave_with(&[("list.md", "- [ ] one\n")]);
+    with_shared_cave(&cave, |cave| {
+        cave.stage_note_body("list", "- [ ] one\n- [ ] two\n")
+    })
+    .unwrap();
+    let (streamed, sent) =
+        run_call(cave, "toggle_todo", json!({ "slug": "list", "line": 1 })).await;
+    let message = CaveError::TodoInStagedNote("list".to_string()).to_string();
+    assert!(message.contains("edit_note"), "{message}");
+    assert_model_told(&streamed, &sent, &message);
+}
+
+/// What `map_error` of `tool` gives the model for `error`.
+fn feedback<T: Tool>(tool: &T, error: T::Error) -> (&'static str, String) {
+    let error = tool.map_error(error);
+    (
+        T::NAME,
+        error.model_feedback().unwrap_or_default().to_string(),
+    )
+}
+
+#[test]
+fn every_tool_hands_its_error_message_to_the_model() {
+    let (_dir, cave) = cave_with(&[]);
+    let c = || cave.clone();
+    let error = || CaveError::NotFound("x".to_string());
+    let expected = error().to_string();
+    let mut seen = vec![
+        feedback(&ReadNoteTool { cave: c() }, error()),
+        feedback(&ListNotesTool { cave: c() }, error()),
+        feedback(&CreateNoteTool { cave: c() }, error()),
+        feedback(
+            &UpdateNoteTool {
+                cave: c(),
+                review_edits: true,
+            },
+            error(),
+        ),
+        feedback(
+            &EditNoteTool {
+                cave: c(),
+                review_edits: true,
+            },
+            error(),
+        ),
+        feedback(&DeleteNoteTool { cave: c() }, error()),
+        feedback(&MoveNoteTool { cave: c() }, error()),
+        feedback(&RenameNoteTool { cave: c() }, error()),
+        feedback(&CreateFolderTool { cave: c() }, error()),
+        feedback(&RenameFolderTool { cave: c() }, error()),
+        feedback(&MoveFolderTool { cave: c() }, error()),
+        feedback(&DeleteFolderTool { cave: c() }, error()),
+        feedback(&OpenDailyNoteTool { cave: c() }, error()),
+        feedback(&ListFoldersTool { cave: c() }, error()),
+        feedback(&SearchNotesTool { cave: c() }, error()),
+        feedback(&SearchContentTool { cave: c() }, error()),
+        feedback(&ListTemplatesTool { cave: c() }, error()),
+        feedback(&ListTagsTool { cave: c() }, error()),
+        feedback(&ListTodosTool { cave: c() }, error()),
+        feedback(&ToggleTodoTool { cave: c() }, error()),
+        feedback(&UseSkillTool { cave: c() }, error()),
+        feedback(&ReadAgentDocTool { cave: c() }, error()),
+        feedback(&WriteAgentDocTool { cave: c() }, error()),
+    ];
+    for (name, message) in &seen {
+        assert_eq!(message, &expected, "{name}");
+    }
+
+    let web_fetch = WebFetchTool::new(&Default::default()).unwrap();
+    let (name, message) = feedback(&web_fetch, web::WebFetchError::Other("status 404".into()));
+    assert_eq!(message, "status 404");
+    seen.push((name, message));
+    let web_search = WebSearchTool::new(&Default::default()).unwrap();
+    let (name, message) = feedback(&web_search, web::WebSearchError::Other("status 500".into()));
+    assert_eq!(message, "status 500");
+    seen.push((name, message));
+
+    // `semantic_search` needs an embedding model to be built; it overrides
+    // `map_error` like the rest.
+    let mut names: Vec<&str> = seen.iter().map(|(name, _)| *name).collect();
+    names.push("semantic_search");
+    for meta in TOOL_CATALOGUE {
+        assert!(names.contains(&meta.name), "{} is not checked", meta.name);
+    }
+}
+
+#[tokio::test]
+async fn a_failed_web_search_does_not_show_the_api_key() {
+    // A key that is not a valid header value fails the request before it
+    // is sent, so no network is reached.
+    let config = granit_types::WebSearchConfig {
+        api_key: Some("secret-brave-key\n".to_string()),
+        ..Default::default()
+    };
+    let tool = WebSearchTool::new(&config).unwrap();
+    let args = serde_json::from_value(json!({ "query": "granit" })).unwrap();
+    let error = tool
+        .call(&mut ToolContext::new(), args)
+        .await
+        .expect_err("an invalid header value fails the request");
+    let error = tool.map_error(error);
+    let shown = error.model_feedback().unwrap();
+    assert!(shown.starts_with("HTTP request failed"), "{shown}");
+    assert!(!shown.contains("secret-brave-key"), "{shown}");
+    assert!(!shown.contains("X-Subscription-Token"), "{shown}");
+}

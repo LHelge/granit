@@ -1,8 +1,8 @@
-use rig_core::tool::{Tool, ToolContext};
+use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── use_skill ──────────────────────────────────────────────────────
@@ -28,6 +28,10 @@ impl Tool for UseSkillTool {
     type Error = CaveError;
     type Args = UseSkillArgs;
     type Output = UseSkillOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Load the full instructions of a skill by name. The available skills and their descriptions are listed in the system prompt; call this before performing a task a skill covers, then follow the returned instructions."
@@ -102,6 +106,10 @@ impl Tool for ReadAgentDocTool {
     type Args = ReadAgentDocArgs;
     type Output = AgentDocOutput;
 
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
+
     fn description(&self) -> String {
         "Read one of your own skills or slash-command tasks for review or improvement: returns its description and body. Skills are reusable instructions loaded via use_skill; tasks are Tera prompt templates the user invokes with /name in the chat."
             .to_string()
@@ -165,6 +173,10 @@ impl Tool for WriteAgentDocTool {
     type Error = CaveError;
     type Args = WriteAgentDocArgs;
     type Output = AgentDocOutput;
+
+    fn map_error(&self, error: Self::Error) -> ToolExecutionError {
+        model_error(error)
+    }
 
     fn description(&self) -> String {
         "Create or update one of your own skills or slash-command tasks. The body replaces the whole body, so call read_agent_doc first when editing. Skill names must be kebab-case (lowercase letters, digits, hyphens). A skill's description should say what it does and when to use it; a task body is a Tera template with access to {{ input }}, {{ active_note }}, and date variables."
