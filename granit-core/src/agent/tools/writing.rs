@@ -2,7 +2,7 @@ use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
 use crate::cave::{append_to_body, Cave, CaveError, HeaderEdit, ReviewPolicy};
 
 /// The frontmatter fields a note tool sets. They are written at once, never
@@ -108,6 +108,8 @@ pub struct CreateNoteOutput {
 
 pub struct CreateNoteTool {
     pub cave: SharedCave,
+    /// Told about the created note.
+    pub index: IndexUpdates,
 }
 
 impl Tool for CreateNoteTool {
@@ -167,7 +169,8 @@ impl Tool for CreateNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let mut created = None;
+        let result = with_shared_cave(&self.cave, |cave| {
             let fields = HeaderFields {
                 tags: args.tags,
                 favorite: args.favorite,
@@ -182,6 +185,8 @@ impl Tool for CreateNoteTool {
                 args.folder.as_deref().map(std::path::Path::new),
                 args.template.as_deref(),
             )?;
+            // The note exists from here on, even if a header field fails.
+            created = Some(meta.slug.clone());
             fields.apply(cave, &meta.slug)?;
             let (tags, favorite) = header_state(cave, &meta.slug)?;
             Ok(CreateNoteOutput {
@@ -190,7 +195,9 @@ impl Tool for CreateNoteTool {
                 tags,
                 favorite,
             })
-        })
+        });
+        self.index.changed(created);
+        result
     }
 }
 
@@ -235,6 +242,8 @@ pub struct UpdateNoteTool {
     /// Which new bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
     pub review: ReviewPolicy,
+    /// Told about a note this tool wrote (not a staged body).
+    pub index: IndexUpdates,
 }
 
 /// What the edit tools' descriptions add while edits are reviewed.
@@ -313,7 +322,8 @@ impl Tool for UpdateNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let mut written = None;
+        let result = with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             let fields = HeaderFields {
                 tags: args.tags,
@@ -329,7 +339,12 @@ impl Tool for UpdateNoteTool {
             fields.validate(cave)?;
             // The frontmatter changes are not reviewed: they are written
             // now, around the body on disk, before the body is written or
-            // staged.
+            // staged. The file changed, so the index reads it again (its
+            // passages come from the body on disk, which a staged body does
+            // not change).
+            if !fields.is_empty() {
+                written = Some(slug.clone());
+            }
             fields.apply(cave, &slug)?;
             let staged = match &args.content {
                 None => false,
@@ -338,6 +353,7 @@ impl Tool for UpdateNoteTool {
                     cave.pending_edits().lock().contains(&slug)
                 }
                 Some(content) => {
+                    written = Some(slug.clone());
                     cave.save_note(&slug, content)?;
                     false
                 }
@@ -351,7 +367,9 @@ impl Tool for UpdateNoteTool {
                 tags,
                 favorite,
             })
-        })
+        });
+        self.index.changed(written);
+        result
     }
 }
 
@@ -378,6 +396,8 @@ pub struct AppendNoteTool {
     /// Which extended bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
     pub review: ReviewPolicy,
+    /// Told about a note this tool wrote (not a staged body).
+    pub index: IndexUpdates,
 }
 
 impl Tool for AppendNoteTool {
@@ -421,7 +441,8 @@ impl Tool for AppendNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let mut written = None;
+        let result = with_shared_cave(&self.cave, |cave| {
             let slug = slug_or_active(cave, args.slug.as_deref())?;
             if args.text.trim().is_empty() {
                 return Err(CaveError::InvalidArguments(
@@ -430,6 +451,7 @@ impl Tool for AppendNoteTool {
             }
             if !cave.stages_agent_edit(&slug, &self.review)? {
                 let meta = cave.append_note(&slug, &args.text)?;
+                written = Some(meta.slug.clone());
                 return Ok(AppendNoteOutput {
                     slug: meta.slug,
                     relative_path: meta.relative_path,
@@ -444,7 +466,9 @@ impl Tool for AppendNoteTool {
                 slug: meta.slug,
                 relative_path: meta.relative_path,
             })
-        })
+        });
+        self.index.changed(written);
+        result
     }
 }
 
@@ -473,6 +497,8 @@ pub struct EditNoteTool {
     /// Which edited bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
     pub review: ReviewPolicy,
+    /// Told about a note this tool wrote (not a staged body).
+    pub index: IndexUpdates,
 }
 
 impl Tool for EditNoteTool {
@@ -520,10 +546,12 @@ impl Tool for EditNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let mut written = None;
+        let result = with_shared_cave(&self.cave, |cave| {
             let slug = slug_or_active(cave, args.slug.as_deref())?;
             if !cave.stages_agent_edit(&slug, &self.review)? {
                 let meta = cave.edit_note(&slug, &args.old_text, &args.new_text)?;
+                written = Some(meta.slug.clone());
                 return Ok(EditNoteOutput {
                     slug: meta.slug,
                     relative_path: meta.relative_path,
@@ -541,7 +569,9 @@ impl Tool for EditNoteTool {
                 slug: meta.slug,
                 relative_path: meta.relative_path,
             })
-        })
+        });
+        self.index.changed(written);
+        result
     }
 }
 
@@ -562,6 +592,8 @@ pub struct OpenDailyNoteOutput {
 
 pub struct OpenDailyNoteTool {
     pub cave: SharedCave,
+    /// Told about a daily note this tool created.
+    pub index: IndexUpdates,
 }
 
 impl Tool for OpenDailyNoteTool {
@@ -597,8 +629,10 @@ impl Tool for OpenDailyNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let mut created = None;
+        let result = with_shared_cave(&self.cave, |cave| {
             let config = cave.load_config()?;
+            let notes_before = cave.note_paths().len();
             let note = match args.date.as_deref() {
                 Some(date) => cave.open_daily_note_for_date(
                     date,
@@ -610,12 +644,17 @@ impl Tool for OpenDailyNoteTool {
                     config.daily_note_template_slug.as_deref(),
                 )?,
             };
+            if cave.note_paths().len() > notes_before {
+                created = Some(note.meta.slug.clone());
+            }
             Ok(OpenDailyNoteOutput {
                 slug: note.meta.slug,
                 relative_path: note.meta.relative_path,
                 content: note.content,
             })
-        })
+        });
+        self.index.changed(created);
+        result
     }
 }
 
@@ -641,6 +680,7 @@ mod tests {
         let cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
         let tool = CreateNoteTool {
             cave: shared_cave(cave),
+            index: IndexUpdates::default(),
         };
 
         let output = tool
@@ -684,7 +724,10 @@ mod tests {
         cave.seed_presentation_defaults().unwrap();
         let cave = shared_cave(cave);
 
-        let create = CreateNoteTool { cave: cave.clone() };
+        let create = CreateNoteTool {
+            cave: cave.clone(),
+            index: IndexUpdates::default(),
+        };
         let output = create
             .call(
                 &mut ToolContext::default(),
@@ -725,6 +768,7 @@ mod tests {
         let update = UpdateNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(false, None),
+            index: IndexUpdates::default(),
         };
         update
             .call(
@@ -783,6 +827,7 @@ mod tests {
         let tool = EditNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
 
         let output = tool
@@ -850,6 +895,7 @@ mod tests {
         let tool = EditNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(false, None),
+            index: IndexUpdates::default(),
         };
         let output = tool
             .call(
@@ -878,6 +924,7 @@ mod tests {
         let tool = UpdateNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
         let output = tool
             .call(
@@ -906,7 +953,10 @@ mod tests {
     async fn create_then_edit_stages_against_the_created_body() {
         let dir = tempfile::tempdir().unwrap();
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
-        let create = CreateNoteTool { cave: cave.clone() };
+        let create = CreateNoteTool {
+            cave: cave.clone(),
+            index: IndexUpdates::default(),
+        };
         create
             .call(
                 &mut ToolContext::default(),
@@ -924,6 +974,7 @@ mod tests {
         let update = UpdateNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
         update
             .call(
@@ -967,6 +1018,7 @@ mod tests {
             let tool = UpdateNoteTool {
                 cave: cave.clone(),
                 review: ReviewPolicy::new(review_edits, None),
+                index: IndexUpdates::default(),
             };
 
             let output = tool
@@ -1032,6 +1084,7 @@ mod tests {
         let tool = UpdateNoteTool {
             cave,
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
         let err = tool
             .call(
@@ -1054,6 +1107,7 @@ mod tests {
         let tool = UpdateNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
         tool.call(
             &mut ToolContext::default(),
@@ -1102,7 +1156,10 @@ mod tests {
     async fn create_note_sets_tags_and_favorite() {
         let dir = tempfile::tempdir().unwrap();
         let cave = shared_cave(crate::cave::Cave::open(dir.path().to_path_buf()).unwrap());
-        let tool = CreateNoteTool { cave: cave.clone() };
+        let tool = CreateNoteTool {
+            cave: cave.clone(),
+            index: IndexUpdates::default(),
+        };
         let output = tool
             .call(
                 &mut ToolContext::default(),
@@ -1154,6 +1211,7 @@ mod tests {
         let tool = AppendNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(false, None),
+            index: IndexUpdates::default(),
         };
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
 
@@ -1200,6 +1258,7 @@ mod tests {
         let tool = AppendNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         };
         let pending = pending_of(&cave);
 
@@ -1255,14 +1314,17 @@ mod tests {
         let edit = EditNoteTool {
             cave: cave.clone(),
             review: review.clone(),
+            index: IndexUpdates::default(),
         };
         let append = AppendNoteTool {
             cave: cave.clone(),
             review: review.clone(),
+            index: IndexUpdates::default(),
         };
         let update = UpdateNoteTool {
             cave: cave.clone(),
             review,
+            index: IndexUpdates::default(),
         };
         let read = |name: &str| std::fs::read_to_string(dir.path().join(name)).unwrap();
         let edit_args = |slug: &str| EditNoteArgs {
@@ -1341,6 +1403,7 @@ mod tests {
         let staging = EditNoteTool {
             cave: cave.clone(),
             review: review.clone(),
+            index: IndexUpdates::default(),
         };
         staging
             .call(
@@ -1376,6 +1439,7 @@ mod tests {
         let output = UpdateNoteTool {
             cave: cave.clone(),
             review,
+            index: IndexUpdates::default(),
         }
         .call(
             &mut ToolContext::default(),
@@ -1407,16 +1471,19 @@ mod tests {
             EditNoteTool {
                 cave: cave.clone(),
                 review: review.clone(),
+                index: IndexUpdates::default(),
             }
             .description(),
             AppendNoteTool {
                 cave: cave.clone(),
                 review: review.clone(),
+                index: IndexUpdates::default(),
             }
             .description(),
             UpdateNoteTool {
                 cave: cave.clone(),
                 review,
+                index: IndexUpdates::default(),
             }
             .description(),
         ];
@@ -1430,6 +1497,7 @@ mod tests {
         let without = EditNoteTool {
             cave: cave.clone(),
             review: ReviewPolicy::new(true, None),
+            index: IndexUpdates::default(),
         }
         .description();
         assert!(!without.contains("brain"), "{without}");
@@ -1437,6 +1505,7 @@ mod tests {
         let off = EditNoteTool {
             cave,
             review: ReviewPolicy::new(false, Some("Brain")),
+            index: IndexUpdates::default(),
         }
         .description();
         assert!(!off.contains("staged"), "{off}");
@@ -1450,6 +1519,7 @@ mod tests {
         cave.ensure_config().unwrap();
         let tool = OpenDailyNoteTool {
             cave: shared_cave(cave),
+            index: IndexUpdates::default(),
         };
 
         let output = tool
@@ -1483,6 +1553,7 @@ mod tests {
         cave.ensure_config().unwrap();
         let tool = OpenDailyNoteTool {
             cave: shared_cave(cave),
+            index: IndexUpdates::default(),
         };
 
         for bad in ["not-a-date", "2026-13-99", "../escape"] {

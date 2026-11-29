@@ -1,9 +1,10 @@
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::collections::HashSet;
 use std::path::Path;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
 use crate::cave::CaveError;
 
 /// A folder argument as a cave path: `None` when it was not given, an empty
@@ -36,6 +37,9 @@ pub struct MoveNoteOutput {
 
 pub struct MoveNoteTool {
     pub cave: SharedCave,
+    /// Told about a renamed note (its old and new slug) and the notes whose
+    /// links to it were rewritten.
+    pub index: IndexUpdates,
 }
 
 impl Tool for MoveNoteTool {
@@ -94,15 +98,28 @@ impl Tool for MoveNoteTool {
                     .to_string(),
             ));
         }
-        with_shared_cave(&self.cave, |cave| {
+        let (output, rewritten) = with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
+            // A rename rewrites the links to the note in these notes.
+            let linking = cave.backlink_slugs(&slug).unwrap_or_default();
             let meta = cave.relocate_note(&slug, new_name, folder)?;
-            Ok(MoveNoteOutput {
-                old_slug: slug,
-                slug: meta.slug,
-                relative_path: meta.relative_path,
-            })
-        })
+            Ok((
+                MoveNoteOutput {
+                    old_slug: slug,
+                    slug: meta.slug,
+                    relative_path: meta.relative_path,
+                },
+                linking,
+            ))
+        })?;
+        // A move keeps the slug and the file, which is all the index knows
+        // of a note; a rename re-keys it.
+        if output.slug != output.old_slug {
+            self.index.removed([output.old_slug.as_str()]);
+            self.index.changed([output.slug.as_str()]);
+            self.index.changed(rewritten);
+        }
+        Ok(output)
     }
 }
 
@@ -121,6 +138,8 @@ pub struct DeleteNoteOutput {
 
 pub struct DeleteNoteTool {
     pub cave: SharedCave,
+    /// Told about the deleted note.
+    pub index: IndexUpdates,
 }
 
 impl Tool for DeleteNoteTool {
@@ -155,11 +174,13 @@ impl Tool for DeleteNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let output = with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             cave.delete_note(&slug)?;
             Ok(DeleteNoteOutput { deleted: slug })
-        })
+        })?;
+        self.index.removed([output.deleted.as_str()]);
+        Ok(output)
     }
 }
 
@@ -327,6 +348,8 @@ pub struct DeleteFolderOutput {
 
 pub struct DeleteFolderTool {
     pub cave: SharedCave,
+    /// Told about the notes deleted with the folder.
+    pub index: IndexUpdates,
 }
 
 impl Tool for DeleteFolderTool {
@@ -361,12 +384,22 @@ impl Tool for DeleteFolderTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        let (output, removed) = with_shared_cave(&self.cave, |cave| {
+            let before: HashSet<String> = cave.note_paths().keys().cloned().collect();
             cave.delete_folder(std::path::Path::new(&args.path))?;
-            Ok(DeleteFolderOutput {
-                deleted: args.path.clone(),
-            })
-        })
+            let removed: Vec<String> = before
+                .into_iter()
+                .filter(|slug| !cave.note_paths().contains_key(slug))
+                .collect();
+            Ok((
+                DeleteFolderOutput {
+                    deleted: args.path.clone(),
+                },
+                removed,
+            ))
+        })?;
+        self.index.removed(removed);
+        Ok(output)
     }
 }
 
@@ -394,7 +427,10 @@ mod tests {
         cave: &SharedCave,
         args: serde_json::Value,
     ) -> Result<MoveNoteOutput, CaveError> {
-        let tool = MoveNoteTool { cave: cave.clone() };
+        let tool = MoveNoteTool {
+            cave: cave.clone(),
+            index: IndexUpdates::default(),
+        };
         let args = serde_json::from_value(args).unwrap();
         tool.call(&mut ToolContext::default(), args).await
     }
