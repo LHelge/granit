@@ -13,7 +13,7 @@ mod web_search_tests;
 
 pub use crate::state::SharedCave;
 pub use activity::{thought_label, THOUGHT_TAIL_LINES};
-pub use activity::{tool_phrase, ReplyActivity};
+pub use activity::{tool_phrase, EndedThought, ReplyActivity};
 pub use approval::{ApprovalRequest, Approver, DeleteSubject};
 pub use error::AgentError;
 pub use models::model_matches;

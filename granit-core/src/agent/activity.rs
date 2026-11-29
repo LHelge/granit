@@ -6,6 +6,8 @@
 //! Every tool of the catalogue (`tools::tool_info_list`) has its main
 //! argument and its phrase here, so the two stay in one place.
 
+use std::time::Instant;
+
 use granit_types::ToolCallInfo;
 use rig_core::message::ToolCall;
 
@@ -339,6 +341,19 @@ const THOUGHT_TAIL_CHARS: usize = 600;
 /// from [`Self::update`]. While it lasts the status says "Thinking…" and
 /// [`Self::thought_tail`] has its last lines. A model that interleaves
 /// reasoning and tool calls has several thoughts in one reply.
+///
+/// **How long a thought took** ([`Self::follow`], [`Self::end_thought_at`]):
+/// from the last instant the model was busy with something else (the reply
+/// was sent, [`Self::started_at`]; or the last item that was neither
+/// reasoning nor `Other`: text, a tool call, a tool's end, after which the
+/// next model call begins) to the item that ends the thought. Not from the
+/// thought's first reasoning item: rig opens a reasoning part
+/// (`StreamEvent::Start`) only with its first text, and one with no text at
+/// all (Anthropic's `redacted_thinking`, or thinking whose display is
+/// omitted, which streams only its signature) only when the part closes,
+/// right before the text or call that follows it. Its first item then
+/// comes when the thought is over, and timing from it read about 0 s. The
+/// length includes the wait for the model's first token.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReplyActivity {
     /// The tool calls running now, by id, in start order.
@@ -349,9 +364,65 @@ pub struct ReplyActivity {
     thought: Option<String>,
     /// A delete waits for the user's answer.
     waiting: bool,
+    /// Since when the model has been working on what it does now: the
+    /// reply's start, else the last item that was neither reasoning nor
+    /// `Other` (see [`Self::follow`]). `None` for an untimed activity.
+    busy_since: Option<Instant>,
+    /// When the thought in progress began, for [`Self::follow`].
+    thought_since: Option<Instant>,
+}
+
+/// A thought that ended, from [`ReplyActivity::follow`] or
+/// [`ReplyActivity::end_thought_at`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EndedThought {
+    /// The reasoning streamed in it (empty when the provider sent none of
+    /// its text).
+    pub reasoning: String,
+    /// How long the model thought, in whole seconds (rounded).
+    pub seconds: u64,
 }
 
 impl ReplyActivity {
+    /// The activity of a reply sent at `now`: its first thought is timed
+    /// from then.
+    pub fn started_at(now: Instant) -> Self {
+        Self {
+            busy_since: Some(now),
+            ..Self::default()
+        }
+    }
+
+    /// Follow one stream item that arrived at `now` ([`Self::update`]),
+    /// and hand back the thought it ended with how long it took (see the
+    /// type's docs for where a thought's time starts).
+    pub fn follow(&mut self, item: &AgentStreamItem, now: Instant) -> Option<EndedThought> {
+        if matches!(item, AgentStreamItem::Reasoning(_)) && !self.is_thinking() {
+            self.thought_since = Some(self.busy_since.unwrap_or(now));
+        }
+        let ended = self.update(item);
+        if !matches!(item, AgentStreamItem::Reasoning(_) | AgentStreamItem::Other) {
+            self.busy_since = Some(now);
+        }
+        ended.map(|reasoning| self.timed(reasoning, now))
+    }
+
+    /// End the thought in progress at `now`, if there is one, and hand it
+    /// back with its length: for a reply that is stopped or fails while the
+    /// model thinks.
+    pub fn end_thought_at(&mut self, now: Instant) -> Option<EndedThought> {
+        let reasoning = self.end_thought()?;
+        Some(self.timed(reasoning, now))
+    }
+
+    /// `reasoning`, the thought that just ended at `now`, with its length.
+    fn timed(&mut self, reasoning: String, now: Instant) -> EndedThought {
+        let seconds = self.thought_since.take().map_or(0, |since| {
+            now.saturating_duration_since(since).as_secs_f64().round() as u64
+        });
+        EndedThought { reasoning, seconds }
+    }
+
     /// Follow one stream item. Returns the thought it ended, the reasoning
     /// streamed since the thought began (empty when the provider sent none
     /// of its text), when `item` is anything but reasoning or an item that
@@ -960,6 +1031,100 @@ mod tests {
         let mut blank = ReplyActivity::default();
         blank.update(&reasoning("  \n "));
         assert_eq!(blank.thought_tail(), None);
+    }
+
+    /// `secs` (tenths of seconds allowed) after `t0`.
+    fn at(t0: Instant, secs: f64) -> Instant {
+        t0 + std::time::Duration::from_secs_f64(secs)
+    }
+
+    #[test]
+    fn a_streamed_thought_lasts_from_the_reply_start_to_its_end() {
+        let t0 = Instant::now();
+        let mut activity = ReplyActivity::started_at(t0);
+        // Anthropic, OpenAI with a summary, Ollama: the part opens with its
+        // first delta, after the model already thought a while.
+        assert_eq!(activity.follow(&reasoning(""), at(t0, 2.0)), None);
+        assert_eq!(activity.follow(&reasoning("Let me "), at(t0, 2.0)), None);
+        assert_eq!(activity.follow(&AgentStreamItem::Other, at(t0, 5.0)), None);
+        assert_eq!(activity.follow(&reasoning("think."), at(t0, 9.0)), None);
+        assert_eq!(
+            activity.follow(&AgentStreamItem::Text("Answer".into()), at(t0, 12.4)),
+            Some(EndedThought {
+                reasoning: "Let me think.".into(),
+                seconds: 12,
+            })
+        );
+        // Text, then a second thought in the same call: from the last text.
+        activity.follow(&AgentStreamItem::Text(" more".into()), at(t0, 20.0));
+        activity.follow(&reasoning("Hmm."), at(t0, 26.0));
+        assert_eq!(
+            activity
+                .follow(&AgentStreamItem::ToolCallOpened, at(t0, 27.6))
+                .map(|t| t.seconds),
+            Some(8)
+        );
+        // After a tool ends the next model call starts: from its end.
+        activity.follow(&started("1", "read_note", "Volvo"), at(t0, 28.0));
+        activity.follow(&ended("1", "read_note"), at(t0, 40.0));
+        activity.follow(&reasoning("Now."), at(t0, 41.0));
+        assert_eq!(
+            activity.end_thought_at(at(t0, 43.0)).map(|t| t.seconds),
+            Some(3),
+            "a stopped reply ends it now"
+        );
+        assert_eq!(activity.end_thought_at(at(t0, 50.0)), None);
+    }
+
+    #[test]
+    fn a_thought_without_text_is_timed_though_it_opens_at_its_end() {
+        // A redacted thought, or one whose display is omitted, opens only
+        // when its part closes, right before the text that follows it.
+        let t0 = Instant::now();
+        let mut activity = ReplyActivity::started_at(t0);
+        activity.follow(&AgentStreamItem::Other, at(t0, 3.0));
+        assert_eq!(activity.follow(&reasoning(""), at(t0, 15.0)), None);
+        assert_eq!(
+            activity.follow(&AgentStreamItem::Text("Hi".into()), at(t0, 15.0)),
+            Some(EndedThought {
+                reasoning: String::new(),
+                seconds: 15,
+            })
+        );
+        // The same after a delete the user took a while to answer: the
+        // tool's end is when the model went on.
+        let mut activity = ReplyActivity::started_at(t0);
+        activity.follow(&started("1", "delete_note", "Volvo"), at(t0, 1.0));
+        activity.follow(
+            &AgentStreamItem::ApprovalRequested(crate::agent::ApprovalRequest {
+                id: 0,
+                subject: crate::agent::DeleteSubject::Note {
+                    slug: "Volvo".into(),
+                },
+            }),
+            at(t0, 1.0),
+        );
+        activity.approval_answered();
+        activity.follow(&ended("1", "delete_note"), at(t0, 60.0));
+        activity.follow(&reasoning(""), at(t0, 64.0));
+        assert_eq!(
+            activity
+                .follow(
+                    &AgentStreamItem::Done(FinishedTurn::default()),
+                    at(t0, 64.0)
+                )
+                .map(|t| t.seconds),
+            Some(4)
+        );
+        // An untimed activity (no start) times from the first reasoning.
+        let mut untimed = ReplyActivity::default();
+        untimed.follow(&reasoning("x"), at(t0, 2.0));
+        assert_eq!(
+            untimed
+                .follow(&AgentStreamItem::ToolCallOpened, at(t0, 5.0))
+                .map(|t| t.seconds),
+            Some(3)
+        );
     }
 
     #[test]

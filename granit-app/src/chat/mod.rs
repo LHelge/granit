@@ -136,40 +136,10 @@ struct Exchange {
     reply: String,
     /// The agent generation the message was sent to.
     generation: u64,
-    /// What the reply is doing, for the status row above the composer.
+    /// What the reply is doing, for the status row, and how long each of
+    /// its thoughts took (timed by the core on the executor's clock, from
+    /// the instant the message was sent: `ReplyActivity::started_at`).
     activity: ReplyActivity,
-    /// When the model's thought in progress began: its first reasoning
-    /// item, on the executor's clock.
-    thought_started: Option<std::time::Instant>,
-}
-
-impl Exchange {
-    /// Follow `item` (see [`ReplyActivity::update`]), and hand back the
-    /// thought it ended with its length in whole seconds, at `now`.
-    fn follow(&mut self, item: &AgentStreamItem, now: std::time::Instant) -> Option<(String, u64)> {
-        if matches!(item, AgentStreamItem::Reasoning(_)) && !self.activity.is_thinking() {
-            self.thought_started = Some(now);
-        }
-        let thought = match item {
-            AgentStreamItem::Text(_) => self.activity.text_arrived(),
-            item => self.activity.update(item),
-        }?;
-        Some((thought, self.thought_seconds(now)))
-    }
-
-    /// End the thought in progress, if there is one: the reply stopped,
-    /// failed or finished while the model thought.
-    fn end_thought(&mut self, now: std::time::Instant) -> Option<(String, u64)> {
-        let thought = self.activity.end_thought()?;
-        Some((thought, self.thought_seconds(now)))
-    }
-
-    /// The whole seconds from the thought's start to `now`.
-    fn thought_seconds(&mut self, now: std::time::Instant) -> u64 {
-        self.thought_started.take().map_or(0, |started| {
-            now.saturating_duration_since(started).as_secs_f64().round() as u64
-        })
-    }
 }
 
 /// What runs before a message is sent, and may refuse it.
@@ -516,8 +486,10 @@ impl ChatPanel {
     /// stopped or failed reply keeps the thoughts that arrived.
     fn push_open_thought(&mut self, running: Option<&mut Exchange>, cx: &gpui::App) -> String {
         let now = cx.background_executor().now();
-        match running.and_then(|exchange| exchange.end_thought(now)) {
-            Some((reasoning, seconds)) => self.transcript.push_thought(seconds, &reasoning),
+        match running.and_then(|exchange| exchange.activity.end_thought_at(now)) {
+            Some(thought) => self
+                .transcript
+                .push_thought(thought.seconds, &thought.reasoning),
             None => String::new(),
         }
     }
@@ -967,8 +939,8 @@ impl ChatPanel {
             message: message.clone(),
             reply: String::new(),
             generation,
-            activity: ReplyActivity::default(),
-            thought_started: None,
+            // The first thought is timed from now: see `ReplyActivity`.
+            activity: ReplyActivity::started_at(cx.background_executor().now()),
         });
         let task = cx.spawn(async move |this, cx| {
             let mut stream = match runtime::spawn_abortable(open).await {
@@ -1103,9 +1075,11 @@ impl ChatPanel {
         let ended = self
             .running
             .as_mut()
-            .and_then(|running| running.follow(item, now));
-        if let Some((reasoning, seconds)) = ended {
-            let pushed = self.transcript.push_thought(seconds, &reasoning);
+            .and_then(|running| running.activity.follow(item, now));
+        if let Some(thought) = ended {
+            let pushed = self
+                .transcript
+                .push_thought(thought.seconds, &thought.reasoning);
             self.push_view(pushed, cx);
         }
     }

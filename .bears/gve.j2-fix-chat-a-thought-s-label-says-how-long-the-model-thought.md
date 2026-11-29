@@ -1,13 +1,14 @@
 ---
 id: gve.j2
 title: "fix(chat): a thought's label says how long the model thought"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T19:32:17.367700491Z"
-updated: "2026-11-29T19:32:17.367700491Z"
+updated: "2026-11-29T19:41:42.853919462Z"
 tags:
   - agent
   - frontend
+attempts: 1
 ---
 
 ## Summary
