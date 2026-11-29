@@ -124,6 +124,15 @@ fn url_host(url: &str) -> String {
         .unwrap_or_else(|| url.to_string())
 }
 
+/// How many lines of the current thought the status line shows at most
+/// ([`ReplyActivity::thought_tail`]).
+pub const THOUGHT_TAIL_LINES: usize = 4;
+
+/// The most characters of the current thought the status line is handed:
+/// more than its [`THOUGHT_TAIL_LINES`] can show wrapped in a narrow panel,
+/// so a long line costs nothing to lay out.
+const THOUGHT_TAIL_CHARS: usize = 600;
+
 /// What a running reply is doing, kept by a host from the stream's items
 /// ([`Self::update`]) for its status line ([`Self::label`]).
 ///
@@ -131,19 +140,48 @@ fn url_host(url: &str) -> String {
 /// begins writing a tool call (thinking again) or a call starts; a running
 /// call shows its phrase, several at once "Running N tools…"; once the
 /// calls end the model is thinking again.
+///
+/// Reasoning the model streams is a thought: it starts with the first
+/// reasoning item and lasts until any other item that reports something
+/// follows (text, a tool call, the end of the run), which hands it back
+/// from [`Self::update`]. While it lasts the status says "Thinking…" and
+/// [`Self::thought_tail`] has its last lines. A model that interleaves
+/// reasoning and tool calls has several thoughts in one reply.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ReplyActivity {
     /// The tool calls running now, by id, in start order.
     running: Vec<(String, ToolCallInfo)>,
     /// Reply text has streamed since the model last began a tool call.
     text: bool,
+    /// The reasoning of the thought in progress (empty for a redacted one).
+    thought: Option<String>,
 }
 
 impl ReplyActivity {
-    /// Follow one stream item.
-    pub fn update(&mut self, item: &AgentStreamItem) {
+    /// Follow one stream item. Returns the thought it ended, the reasoning
+    /// streamed since the thought began (empty when the provider sent none
+    /// of its text), when `item` is anything but reasoning or an item that
+    /// reports nothing (`Other`).
+    pub fn update(&mut self, item: &AgentStreamItem) -> Option<String> {
         match item {
-            AgentStreamItem::Text(_) => self.text_arrived(),
+            AgentStreamItem::Reasoning(delta) => {
+                self.text = false;
+                let thought = self.thought.get_or_insert_default();
+                // An empty item opens a reasoning part: a part after one
+                // with text starts a paragraph of its own, so several parts
+                // of one thought do not run together.
+                if delta.is_empty() && !thought.trim().is_empty() && !thought.ends_with("\n\n") {
+                    thought.push_str(if thought.ends_with('\n') {
+                        "\n"
+                    } else {
+                        "\n\n"
+                    });
+                }
+                thought.push_str(delta);
+                return None;
+            }
+            AgentStreamItem::Other => return None,
+            AgentStreamItem::Text(_) => return self.text_arrived(),
             AgentStreamItem::ToolCallOpened => self.text = false,
             // Ids need not be unique (a provider may reuse one), so a start
             // adds a call and an end removes the oldest call of its id.
@@ -156,13 +194,45 @@ impl ReplyActivity {
                     self.running.remove(at);
                 }
             }
-            AgentStreamItem::Done(_) | AgentStreamItem::Other => {}
+            AgentStreamItem::Done(_) => {}
         }
+        self.end_thought()
     }
 
     /// Reply text arrived: the status hides until a tool call starts.
-    pub fn text_arrived(&mut self) {
+    /// Returns the thought the text ended, as [`Self::update`] does.
+    pub fn text_arrived(&mut self) -> Option<String> {
         self.text = true;
+        self.end_thought()
+    }
+
+    /// End the thought in progress, if there is one, and hand it back: for
+    /// a reply that is stopped or fails while the model thinks.
+    pub fn end_thought(&mut self) -> Option<String> {
+        self.thought.take()
+    }
+
+    /// Whether the model is in a thought.
+    pub fn is_thinking(&self) -> bool {
+        self.thought.is_some()
+    }
+
+    /// The last [`THOUGHT_TAIL_LINES`] lines of the thought in progress,
+    /// for the status line to show under its label (which clips them to
+    /// as many wrapped lines, keeping the newest). `None` while the model
+    /// is not thinking, or its thought has no text yet.
+    pub fn thought_tail(&self) -> Option<&str> {
+        let thought = self.thought.as_deref()?.trim_end();
+        let start = thought
+            .rmatch_indices('\n')
+            .nth(THOUGHT_TAIL_LINES - 1)
+            .map_or(0, |(at, _)| at + 1);
+        let mut tail = &thought[start..];
+        if let Some((cut, _)) = tail.char_indices().rev().nth(THOUGHT_TAIL_CHARS - 1) {
+            tail = &tail[cut..];
+        }
+        let tail = tail.trim_start();
+        (!tail.is_empty()).then_some(tail)
     }
 
     /// The tool calls started and not ended, in start order: what a reply
@@ -179,6 +249,18 @@ impl ReplyActivity {
             [(_, call)] => Some(tool_phrase(call)),
             several => Some(format!("Running {} tools…", several.len())),
         }
+    }
+}
+
+/// What the chat shows for a thought that took `seconds`: "Thought for
+/// 12 s", from a minute on "Thought for 1 min 5 s" (or "Thought for 2 min"
+/// on the minute). A thought shorter than a second shows as 1 s.
+pub fn thought_label(seconds: u64) -> String {
+    let seconds = seconds.max(1);
+    match (seconds / 60, seconds % 60) {
+        (0, s) => format!("Thought for {s} s"),
+        (m, 0) => format!("Thought for {m} min"),
+        (m, s) => format!("Thought for {m} min {s} s"),
     }
 }
 
@@ -340,6 +422,110 @@ mod tests {
         assert_eq!(activity.label().as_deref(), Some("Editing c…"));
         activity.update(&ended("dup", "edit_note"));
         assert_eq!(activity.running().count(), 0);
+    }
+
+    fn reasoning(text: &str) -> AgentStreamItem {
+        AgentStreamItem::Reasoning(text.to_string())
+    }
+
+    #[test]
+    fn a_thought_lasts_until_something_else_follows() {
+        let mut activity = ReplyActivity::default();
+        assert!(!activity.is_thinking());
+        assert_eq!(activity.update(&reasoning("")), None, "the part opens");
+        assert!(activity.is_thinking());
+        assert_eq!(activity.thought_tail(), None, "no text yet");
+        activity.update(&reasoning("First, "));
+        activity.update(&reasoning("look."));
+        assert_eq!(activity.update(&AgentStreamItem::Other), None);
+        assert_eq!(activity.label().as_deref(), Some(THINKING));
+        assert_eq!(activity.thought_tail(), Some("First, look."));
+
+        // A tool call ends the thought and hands it back.
+        assert_eq!(
+            activity.update(&AgentStreamItem::ToolCallOpened).as_deref(),
+            Some("First, look.")
+        );
+        assert!(!activity.is_thinking());
+        activity.update(&started("1", "read_note", "Volvo"));
+        activity.update(&ended("1", "read_note"));
+
+        // A second thought after the call, then text: the text ends it.
+        activity.update(&reasoning("Now answer."));
+        assert_eq!(activity.label().as_deref(), Some(THINKING));
+        assert_eq!(
+            activity
+                .update(&AgentStreamItem::Text("Done.".into()))
+                .as_deref(),
+            Some("Now answer.")
+        );
+        assert_eq!(activity.label(), None);
+        assert_eq!(activity.update(&AgentStreamItem::Text("More".into())), None);
+
+        // Reasoning after text is thinking again; the run's end ends it.
+        activity.update(&reasoning("Hmm."));
+        assert_eq!(activity.label().as_deref(), Some(THINKING));
+        assert_eq!(
+            activity
+                .update(&AgentStreamItem::Done(FinishedTurn::default()))
+                .as_deref(),
+            Some("Hmm.")
+        );
+
+        // A redacted thought has no text, and a stopped reply ends it.
+        activity.update(&reasoning(""));
+        assert_eq!(activity.end_thought().as_deref(), Some(""));
+        assert_eq!(activity.end_thought(), None);
+    }
+
+    #[test]
+    fn reasoning_parts_of_one_thought_are_paragraphs_of_their_own() {
+        let mut activity = ReplyActivity::default();
+        // The first part's start adds nothing before it.
+        activity.update(&reasoning(""));
+        activity.update(&reasoning("Step one."));
+        activity.update(&AgentStreamItem::Other);
+        // The second part starts a paragraph; a start right after a start
+        // adds nothing more.
+        activity.update(&reasoning(""));
+        activity.update(&reasoning(""));
+        activity.update(&reasoning("Next I look."));
+        // A part whose text ends in a newline gets only one more.
+        activity.update(&reasoning("\n"));
+        activity.update(&reasoning(""));
+        activity.update(&reasoning("Last."));
+        assert_eq!(
+            activity
+                .update(&AgentStreamItem::Text("Answer".into()))
+                .as_deref(),
+            Some("Step one.\n\nNext I look.\n\nLast.")
+        );
+    }
+
+    #[test]
+    fn the_thought_tail_keeps_the_last_lines() {
+        let mut activity = ReplyActivity::default();
+        activity.update(&reasoning("one\ntwo\nthree\nfour\nfive\nsix\n\n"));
+        assert_eq!(activity.thought_tail(), Some("three\nfour\nfive\nsix"));
+
+        let mut long = ReplyActivity::default();
+        long.update(&reasoning(&"é".repeat(2_000)));
+        let tail = long.thought_tail().unwrap();
+        assert_eq!(tail.chars().count(), THOUGHT_TAIL_CHARS);
+
+        let mut blank = ReplyActivity::default();
+        blank.update(&reasoning("  \n "));
+        assert_eq!(blank.thought_tail(), None);
+    }
+
+    #[test]
+    fn thought_labels_count_seconds_then_minutes() {
+        assert_eq!(thought_label(0), "Thought for 1 s");
+        assert_eq!(thought_label(12), "Thought for 12 s");
+        assert_eq!(thought_label(59), "Thought for 59 s");
+        assert_eq!(thought_label(60), "Thought for 1 min");
+        assert_eq!(thought_label(65), "Thought for 1 min 5 s");
+        assert_eq!(thought_label(600), "Thought for 10 min");
     }
 
     #[test]

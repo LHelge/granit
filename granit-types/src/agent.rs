@@ -72,6 +72,82 @@ impl AgentMode {
     }
 }
 
+/// How hard a reasoning model thinks before it answers, stored in
+/// [`AgentConfig::reasoning`].
+///
+/// `Auto` sends no reasoning option, so the model does what its provider
+/// defaults to. It is stored as [`ReasoningEffort::config_value`]; a stored
+/// value that is not one of those (or not a string) reads as `Auto`, so
+/// loading a config never fails on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ReasoningEffort {
+    #[default]
+    Auto,
+    Off,
+    Low,
+    Medium,
+    High,
+}
+
+impl ReasoningEffort {
+    /// Every effort, in the order the settings offer them.
+    pub const ALL: [Self; 5] = [Self::Auto, Self::Off, Self::Low, Self::Medium, Self::High];
+
+    /// The value stored in the config.
+    pub fn config_value(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Off => "off",
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+        }
+    }
+
+    /// What the settings call this effort.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Off => "Off",
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+        }
+    }
+
+    /// Read a stored value: one of the [`ReasoningEffort::config_value`]s
+    /// (ignoring case and surrounding space), else `Auto`.
+    pub fn from_config(value: &str) -> Self {
+        let value = value.trim();
+        Self::ALL
+            .into_iter()
+            .find(|effort| effort.config_value().eq_ignore_ascii_case(value))
+            .unwrap_or_default()
+    }
+}
+
+impl Serialize for ReasoningEffort {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.config_value())
+    }
+}
+
+impl<'de> Deserialize<'de> for ReasoningEffort {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// A string, or anything else (which reads as the default).
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Stored {
+            Name(String),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(match Stored::deserialize(deserializer)? {
+            Stored::Name(name) => Self::from_config(&name),
+            Stored::Other(_) => Self::default(),
+        })
+    }
+}
+
 /// Tagged provider configuration.
 ///
 /// Each variant carries only the fields relevant to that provider.
@@ -406,6 +482,10 @@ pub struct AgentConfig {
     /// the user's review instead of writing them at once.
     #[serde(default = "default_review_edits")]
     pub review_edits: bool,
+    /// How hard a reasoning model thinks; `auto` (the default) sends no
+    /// reasoning option.
+    #[serde(default)]
+    pub reasoning: ReasoningEffort,
 }
 
 fn default_review_edits() -> bool {
@@ -516,6 +596,7 @@ impl Default for AgentConfig {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: default_review_edits(),
+            reasoning: ReasoningEffort::default(),
         }
     }
 }
@@ -809,9 +890,11 @@ mod tests {
             },
             rag: RagConfig::default(),
             review_edits: false,
+            reasoning: ReasoningEffort::High,
         };
 
         let yaml = serde_yml::to_string(&config).unwrap();
+        assert!(yaml.contains("reasoning: high"), "{yaml}");
         let parsed: AgentConfig = serde_yml::from_str(&yaml).unwrap();
 
         assert_eq!(parsed.providers.len(), 2);
@@ -819,6 +902,32 @@ mod tests {
         assert_eq!(parsed.max_history, 50);
         assert_eq!(parsed.providers[1].name, Some("Claude".into()));
         assert!(!parsed.review_edits);
+        assert_eq!(parsed, config);
+    }
+
+    #[test]
+    fn reasoning_defaults_to_auto_and_reads_unknown_values_as_auto() {
+        assert_eq!(AgentConfig::default().reasoning, ReasoningEffort::Auto);
+        // A config written before the field existed sends no reasoning option.
+        let parsed: AgentConfig = serde_yml::from_str("max_turns: 3\n").unwrap();
+        assert_eq!(parsed.reasoning, ReasoningEffort::Auto);
+
+        for effort in ReasoningEffort::ALL {
+            let yaml = format!("reasoning: {}\n", effort.config_value());
+            let parsed: AgentConfig = serde_yml::from_str(&yaml).unwrap();
+            assert_eq!(parsed.reasoning, effort, "{yaml}");
+        }
+        for yaml in [
+            "reasoning: extreme\n",
+            "reasoning: 3\n",
+            "reasoning: [high]\n",
+            "reasoning: ~\n",
+        ] {
+            let parsed: AgentConfig = serde_yml::from_str(yaml).unwrap();
+            assert_eq!(parsed.reasoning, ReasoningEffort::Auto, "{yaml}");
+        }
+        let parsed: AgentConfig = serde_yml::from_str("reasoning: ' HIGH '\n").unwrap();
+        assert_eq!(parsed.reasoning, ReasoningEffort::High);
     }
 
     #[test]

@@ -5,6 +5,7 @@ pub mod tools;
 pub mod vectordb;
 
 pub use crate::state::SharedCave;
+pub use activity::{thought_label, THOUGHT_TAIL_LINES};
 pub use activity::{tool_phrase, ReplyActivity};
 pub use error::AgentError;
 
@@ -12,10 +13,11 @@ use granit_types::AttachedNote;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use granit_types::{AgentConfig, AgentMode, ProviderConfig, ToolCallInfo};
+use granit_types::{AgentConfig, AgentMode, ProviderConfig, ReasoningEffort, ToolCallInfo};
 use rig_agent::tool::server::ToolServer;
 /// A conversation message, as the history and [`FinishedTurn`] hold it.
 pub use rig_core::completion::message::Message;
+use rig_core::completion::{Effort, GenerationOptions, OnUnsupported, Reasoning};
 use rig_core::operation::Completion;
 use rig_core::providers::anthropic::{self, Anthropic};
 use rig_core::providers::mistral;
@@ -135,6 +137,7 @@ impl Agent {
             &system_prompt,
             vector_index,
             rag_top_n,
+            reasoning_options(config.reasoning),
         );
 
         Ok(Self::with_inner(inner, config))
@@ -252,11 +255,13 @@ impl ItemMapper {
     /// - The model opening a tool-call part (`StreamEvent::Start` of
     ///   `PartKind::ToolCall`, before its arguments stream) is
     ///   [`AgentStreamItem::ToolCallOpened`].
+    /// - A reasoning part's start is an empty [`AgentStreamItem::Reasoning`]
+    ///   (a redacted thought streams no text), each of its deltas one with
+    ///   the text.
     /// - The committed `ToolCall` only records the call's main argument.
-    /// - The rest of the provider's tool-call events (`StreamEvent::{Start}`
-    ///   of other parts, `Arguments`, `End`), reasoning,
-    ///   `ToolExecutionCommitted`, `CompletionCall` usage and the rest are
-    ///   `Other`.
+    /// - The rest of the provider's events (`StreamEvent::{Start}` of other
+    ///   parts, `Arguments`, `End`), `ToolExecutionCommitted`,
+    ///   `CompletionCall` usage and the rest are `Other`.
     fn map(&mut self, item: rig_agent::agent::MultiTurnStreamItem) -> AgentStreamItem {
         use rig_agent::agent::MultiTurnStreamItem;
         use rig_core::streaming::{Item, PartKind, StreamEvent};
@@ -270,6 +275,16 @@ impl ItemMapper {
                 kind: PartKind::ToolCall,
                 ..
             })) => AgentStreamItem::ToolCallOpened,
+            // A reasoning part opens before its text streams, and a
+            // redacted one streams none: its start is an empty delta.
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Start {
+                kind: PartKind::Reasoning,
+                ..
+            })) => AgentStreamItem::Reasoning(String::new()),
+            MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Reasoning {
+                text,
+                ..
+            })) => AgentStreamItem::Reasoning(text),
             MultiTurnStreamItem::ToolCall { tool_call } => {
                 self.open
                     .entry(tool_call.id.to_string())
@@ -401,19 +416,48 @@ fn anthropic_completion_model(
 }
 
 /// Apply the provider-independent agent configuration — preamble, toolset,
-/// and optional RAG dynamic context — to a rig agent over `model`.
+/// optional RAG dynamic context and the generation options (see
+/// [`reasoning_options`]) — to a rig agent over `model`.
 fn configure_agent(
     model: DynModel<Completion>,
     cave_tools: ToolServer,
     system_prompt: &str,
     vector_index: Option<CaveVectorIndex>,
     rag_top_n: usize,
+    options: Option<GenerationOptions>,
 ) -> rig_agent::Agent {
     let mut builder = rig_agent::AgentBuilder::new(model).preamble(system_prompt);
     if let Some(index) = vector_index {
         builder = builder.dynamic_context(rag_top_n, index);
     }
+    if let Some(options) = options {
+        builder = builder.options(options);
+    }
     builder.tool_server_handle(cave_tools.run()).build()
+}
+
+/// The generation options every request carries for `effort`: none for
+/// `Auto` (the provider's default, as before the setting existed), else
+/// rig's portable reasoning option, `Off` or an effort level, which each
+/// provider maps to its own field (Anthropic's adaptive thinking, Ollama's
+/// `think`, OpenAI's `reasoning_effort`, …).
+///
+/// A model that cannot honour it (one that does not reason, or cannot stop
+/// reasoning) skips it with a warning instead of failing the request
+/// (`OnUnsupported::Ignore`), so it still answers.
+fn reasoning_options(effort: ReasoningEffort) -> Option<GenerationOptions> {
+    let reasoning = match effort {
+        ReasoningEffort::Auto => return None,
+        ReasoningEffort::Off => Reasoning::Off,
+        ReasoningEffort::Low => Reasoning::Effort(Effort::Low),
+        ReasoningEffort::Medium => Reasoning::Effort(Effort::Medium),
+        ReasoningEffort::High => Reasoning::Effort(Effort::High),
+    };
+    Some(
+        GenerationOptions::default()
+            .reasoning(reasoning)
+            .on_unsupported(OnUnsupported::Ignore),
+    )
 }
 
 /// Query the selected provider's API for available models.
@@ -460,6 +504,11 @@ fn dedup_model_infos(
 pub enum AgentStreamItem {
     /// A chunk of the reply text.
     Text(String),
+    /// A chunk of the model's reasoning, never part of the reply text. A
+    /// reasoning part starts with an empty one, so a redacted thought (which
+    /// streams no text) is still seen; the thought lasts until anything but
+    /// reasoning follows ([`ReplyActivity::update`]).
+    Reasoning(String),
     /// The model began writing a tool call: its arguments stream now, and
     /// it starts running later ([`Self::ToolStarted`]).
     ToolCallOpened,
@@ -552,7 +601,11 @@ impl AgentStream {
                 }
                 Some(Ok(AgentStreamItem::Done(_))) | None => break,
                 Some(Err(e)) => return Err(e),
-                Some(Ok(AgentStreamItem::Other | AgentStreamItem::ToolCallOpened)) => {}
+                Some(Ok(
+                    AgentStreamItem::Other
+                    | AgentStreamItem::ToolCallOpened
+                    | AgentStreamItem::Reasoning(_),
+                )) => {}
             }
         }
         Ok(full_response)
@@ -617,7 +670,8 @@ pub fn build_agent_prompt(msg: &str, attached_notes: &[AttachedNote]) -> String 
 mod tests {
     use super::*;
     use granit_types::{
-        AgentMode, AttachedNote, ModelInfo, ProviderConfig, ProviderEntry, RagConfig, ToolsConfig,
+        AgentMode, AttachedNote, ModelInfo, ProviderConfig, ProviderEntry, RagConfig,
+        ReasoningEffort, ToolsConfig,
     };
 
     fn empty_cave() -> SharedCave {
@@ -642,6 +696,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            reasoning: ReasoningEffort::Auto,
         }
     }
 
@@ -658,6 +713,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            reasoning: ReasoningEffort::Auto,
         }
     }
 
@@ -689,6 +745,7 @@ mod tests {
             tool_config: ToolsConfig::default(),
             rag: RagConfig::default(),
             review_edits: true,
+            reasoning: ReasoningEffort::Auto,
         };
         let result = Agent::from_config(&config, empty_cave(), None);
         assert!(result.is_err());
@@ -864,9 +921,10 @@ mod tests {
                 text: "Hmm".to_string(),
             },
         )));
-        assert_eq!(reasoning, AgentStreamItem::Other);
+        assert_eq!(reasoning, AgentStreamItem::Reasoning("Hmm".into()));
 
-        // The model opening a tool-call part is told apart from a text part.
+        // The model opening a tool-call part is told apart from a text part,
+        // and a reasoning part's start is an empty delta.
         let start = |kind| {
             MultiTurnStreamItem::StreamAssistantItem(Item::Event(StreamEvent::Start {
                 part: Part::new(2),
@@ -874,6 +932,10 @@ mod tests {
                 name: None,
             }))
         };
+        assert_eq!(
+            mapper.map(start(rig_core::streaming::PartKind::Reasoning)),
+            AgentStreamItem::Reasoning(String::new())
+        );
         assert_eq!(
             mapper.map(start(rig_core::streaming::PartKind::ToolCall)),
             AgentStreamItem::ToolCallOpened
@@ -1132,6 +1194,7 @@ mod tests {
             "You are a test.",
             None,
             0,
+            None,
         );
         let mut agent = Agent::with_inner(inner, &config);
 
@@ -1350,6 +1413,7 @@ mod tests {
             "You are a test.",
             None,
             0,
+            None,
         );
         let agent = Agent::with_inner(inner, &config);
 
@@ -1377,6 +1441,88 @@ mod tests {
                 "start t2 ghost",
                 "end t2 ghost true",
             ]
+        );
+    }
+
+    #[test]
+    fn each_reasoning_effort_maps_to_rigs_option_and_auto_to_none() {
+        assert_eq!(reasoning_options(ReasoningEffort::Auto), None);
+        let expected = [
+            (ReasoningEffort::Off, Reasoning::Off),
+            (ReasoningEffort::Low, Reasoning::Effort(Effort::Low)),
+            (ReasoningEffort::Medium, Reasoning::Effort(Effort::Medium)),
+            (ReasoningEffort::High, Reasoning::Effort(Effort::High)),
+        ];
+        for (effort, reasoning) in expected {
+            let options = reasoning_options(effort).expect("an option is sent");
+            assert_eq!(options.reasoning, Some(reasoning), "{effort:?}");
+            // A model that cannot honour it still answers.
+            assert_eq!(
+                options.unsupported_policy(),
+                OnUnsupported::Ignore,
+                "{effort:?}"
+            );
+            // Nothing but the reasoning is set.
+            assert_eq!(
+                options,
+                GenerationOptions::default()
+                    .reasoning(reasoning)
+                    .on_unsupported(OnUnsupported::Ignore)
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_run_streams_its_reasoning_apart_from_the_text_and_sends_the_effort() {
+        use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+
+        let model = MockCompletionModel::from_stream_turns([vec![
+            MockStreamEvent::reasoning_delta("Let me "),
+            MockStreamEvent::reasoning_delta("think."),
+            MockStreamEvent::text("The answer."),
+            MockStreamEvent::final_response_with_default_usage(),
+        ]]);
+        let config = AgentConfig {
+            reasoning: ReasoningEffort::High,
+            ..AgentConfig::default()
+        };
+        let inner = configure_agent(
+            model.clone().into(),
+            tools::build_toolset(empty_cave(), &config, None),
+            "You are a test.",
+            None,
+            0,
+            reasoning_options(config.reasoning),
+        );
+        let agent = Agent::with_inner(inner, &config);
+
+        let mut stream = agent
+            .stream_with_history("Think hard", Vec::new())
+            .await
+            .unwrap();
+        let mut reasoning = String::new();
+        let mut text = String::new();
+        let mut started = 0;
+        while let Some(item) = stream.next_item().await {
+            match item.unwrap() {
+                AgentStreamItem::Reasoning(delta) => {
+                    if delta.is_empty() {
+                        started += 1;
+                    }
+                    reasoning.push_str(&delta);
+                }
+                AgentStreamItem::Text(delta) => text.push_str(&delta),
+                _ => {}
+            }
+        }
+        assert_eq!(reasoning, "Let me think.");
+        assert_eq!(text, "The answer.");
+        assert_eq!(started, 1, "the reasoning part's start");
+
+        let requests = model.requests();
+        assert_eq!(
+            requests[0].options.reasoning,
+            Some(Reasoning::Effort(Effort::High))
         );
     }
 

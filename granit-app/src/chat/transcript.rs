@@ -5,13 +5,15 @@
 //! one list. Each turn is appended: the user's message, tool calls and
 //! errors as top-level blockquotes opened by a `[!user]`, `[!tool]` or
 //! `[!error]` marker (drawn as GPUI Kit block surfaces, see
-//! [`super::SURFACES`]), the assistant's reply as plain Markdown between
-//! them. Every method returns the text it appended, for
-//! `TextViewState::push_str`; the document only ever grows until it is
+//! [`super::SURFACES`]), the model's thoughts as fenced blocks the view
+//! draws as foldable lines ([`super::thought`]), the assistant's reply as
+//! plain Markdown between them. Every method returns the text it appended,
+//! for `TextViewState::push_str`; the document only ever grows until it is
 //! cleared.
 
 use granit_types::ToolCallInfo;
 
+use super::thought::{self, OpenThoughts};
 use super::wiki_links::WikiLinkRewriter;
 
 /// The surface name of a user message.
@@ -59,6 +61,10 @@ pub struct Transcript {
     reply: WikiLinkRewriter,
     /// Link targets appended since the last [`Self::take_targets`].
     targets: Vec<String>,
+    /// The source offset of every thought's block, in order.
+    thoughts: Vec<usize>,
+    /// The thoughts shown open, by source offset.
+    open_thoughts: OpenThoughts,
 }
 
 impl Transcript {
@@ -117,6 +123,57 @@ impl Transcript {
         let mut text = self.finish_reply();
         text.push_str(&self.push_block(TOOL_SURFACE, &line));
         text
+    }
+
+    /// Append a thought of the model that took `seconds`, with its
+    /// `reasoning` (empty when the provider sent none of its text), as the
+    /// fenced block [`thought`] draws as one foldable line. Ends the reply
+    /// text before it.
+    pub fn push_thought(&mut self, seconds: u64, reasoning: &str) -> String {
+        let mut text = self.finish_reply();
+        let mut block = self.separator();
+        self.thoughts.push(self.source.len() + block.len());
+        block.push_str(&thought::fence(seconds, reasoning));
+        block.push('\n');
+        text.push_str(&self.append(block));
+        text
+    }
+
+    /// The source offset of every thought, in order: what
+    /// [`Self::toggle_thought`] takes.
+    #[cfg(test)]
+    pub fn thoughts(&self) -> &[usize] {
+        &self.thoughts
+    }
+
+    /// The thoughts shown open, for the view's renderer.
+    pub fn open_thoughts(&self) -> OpenThoughts {
+        self.open_thoughts.clone()
+    }
+
+    /// Open the thought at the source offset `at`, or close it when it is
+    /// open. Returns whether it is open now; an offset that is no thought
+    /// changes nothing.
+    pub fn toggle_thought(&mut self, at: usize) -> bool {
+        if !self.thoughts.contains(&at) {
+            return false;
+        }
+        let Ok(mut open) = self.open_thoughts.lock() else {
+            return false;
+        };
+        if open.remove(&at) {
+            false
+        } else {
+            open.insert(at)
+        }
+    }
+
+    /// Whether the thought at the source offset `at` is shown open.
+    #[cfg(test)]
+    pub fn is_thought_open(&self, at: usize) -> bool {
+        self.open_thoughts
+            .lock()
+            .is_ok_and(|open| open.contains(&at))
     }
 
     /// Append an error message, as plain text. Ends the reply text before
@@ -224,6 +281,44 @@ mod tests {
             "the pushed text is the document"
         );
         assert_eq!(transcript.take_targets(), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn thoughts_are_blocks_of_their_own_that_toggle_open() {
+        let mut transcript = Transcript::default();
+        let mut pushed = transcript.push_user("Why?");
+        pushed.push_str(&transcript.push_thought(4, "Because."));
+        pushed.push_str(&transcript.push_reply("So"));
+        pushed.push_str(&transcript.push_thought(61, ""));
+        pushed.push_str(&transcript.push_reply("it is."));
+        pushed.push_str(&transcript.finish_reply());
+
+        let expected = concat!(
+            "> [!user]\n> Why?\n\n",
+            "```granit-thought 4\nBecause.\n```\n\n",
+            "So\n\n```granit-thought 61\n```\n\n",
+            "it is.",
+        );
+        assert_eq!(transcript.source(), expected);
+        assert_eq!(pushed, transcript.source());
+        let starts: Vec<&str> = transcript
+            .thoughts()
+            .iter()
+            .map(|&at| &transcript.source()[at..at + 18])
+            .collect();
+        assert_eq!(starts, ["```granit-thought ", "```granit-thought "]);
+
+        let first = transcript.thoughts()[0];
+        assert!(transcript.toggle_thought(first));
+        assert!(transcript.is_thought_open(first));
+        assert!(!transcript.toggle_thought(first));
+        assert!(!transcript.is_thought_open(first));
+        assert!(!transcript.toggle_thought(first + 1), "not a thought");
+
+        transcript.toggle_thought(first);
+        transcript.clear();
+        assert!(transcript.thoughts().is_empty());
+        assert!(!transcript.is_thought_open(first));
     }
 
     #[test]

@@ -1064,3 +1064,234 @@ async fn more_than_five_staged_notes_scroll_within_the_card(cx: &mut TestAppCont
     assert!(card.size.height > crate::ui::ROW_HEIGHT * 7., "{card:?}");
     drop(dir);
 }
+
+fn reasoning(delta: &str) -> Result<AgentStreamItem, AgentError> {
+    Ok(AgentStreamItem::Reasoning(delta.to_string()))
+}
+
+fn thought_tail(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Option<String> {
+    cx.read_entity(chat, |chat, _| chat.thought_tail())
+}
+
+fn thoughts(chat: &Entity<ChatPanel>, cx: &mut TestAppContext) -> Vec<usize> {
+    cx.read_entity(chat, |chat, _| chat.thoughts())
+}
+
+/// The debug selector of the thought at `at`, with `suffix`.
+fn thought_selector(at: usize, suffix: &str) -> &'static str {
+    Box::leak(format!("chat-thought-{at}{suffix}").into_boxed_str())
+}
+
+/// The bounds of what `selector` names, if it is drawn.
+fn bounds_of(
+    app: &App,
+    selector: &'static str,
+    cx: &mut TestAppContext,
+) -> Option<gpui::Bounds<gpui::Pixels>> {
+    app.draw(cx);
+    gpui::VisualTestContext::from_window(app.window, cx).debug_bounds(selector)
+}
+
+#[gpui::test]
+fn a_thought_shows_in_the_status_row_then_as_a_line_that_opens(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    let generation = cx.update(|cx| Host::core(cx).agent_generation());
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "Why?".into(), generation, cx)
+    });
+
+    // The reasoning part opens: thinking, nothing to show under it yet.
+    feed(&chat, reasoning(""), cx);
+    assert_eq!(status(&chat, cx).as_deref(), Some("Thinking…"));
+    assert_eq!(thought_tail(&chat, cx), None);
+    assert!(!drawn(&app, "chat-status-thought", cx));
+
+    feed(&chat, reasoning("First, the note.\n"), cx);
+    assert_eq!(thought_tail(&chat, cx).as_deref(), Some("First, the note."));
+    let label = bounds_of(&app, "chat-status-label", cx).unwrap();
+    let one_line = bounds_of(&app, "chat-status-thought", cx).unwrap();
+    let text_bounds = bounds_of(&app, "chat-status-thought-text", cx).unwrap();
+    assert!(one_line.top() >= label.bottom(), "under the label");
+    assert!(
+        (text_bounds.left() - label.left()).abs() < gpui::px(1.),
+        "aligned with the label's text: {text_bounds:?} {label:?}"
+    );
+
+    // Many lines: the row shows the newest four, clipped at the top.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    feed(
+        &chat,
+        reasoning("Then two.\nThree.\nFour.\nFive.\nSix."),
+        cx,
+    );
+    assert_eq!(
+        thought_tail(&chat, cx).as_deref(),
+        Some("Three.\nFour.\nFive.\nSix.")
+    );
+    let tail = bounds_of(&app, "chat-status-thought", cx).unwrap();
+    assert!(tail.size.height > one_line.size.height);
+    assert!(tail.size.height <= gpui::px(16. * 4. + 0.5), "{tail:?}");
+
+    // A long last line wraps past four lines: the top is cut off, the
+    // newest text shows at the bottom.
+    feed(
+        &chat,
+        reasoning(&" and then the model goes on thinking about it".repeat(12)),
+        cx,
+    );
+    let tail = bounds_of(&app, "chat-status-thought", cx).unwrap();
+    let text_bounds = bounds_of(&app, "chat-status-thought-text", cx).unwrap();
+    assert!(tail.size.height <= gpui::px(16. * 4. + 0.5), "{tail:?}");
+    assert!(
+        text_bounds.top() < tail.top(),
+        "{text_bounds:?} in {tail:?}"
+    );
+    assert!(
+        (text_bounds.bottom() - tail.bottom()).abs() < gpui::px(1.),
+        "{text_bounds:?} in {tail:?}"
+    );
+    assert!(
+        cx.read_entity(&chat, |chat, _| chat.transcript().is_empty()),
+        "nothing in the transcript while the model thinks"
+    );
+
+    // Text ends the thought: its line goes above the reply, which never
+    // holds the reasoning.
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(1));
+    feed(&chat, text("Because."), cx);
+    assert_eq!(status(&chat, cx), None);
+    assert!(!drawn(&app, "chat-status", cx));
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with(concat!(
+            "```granit-thought 3\nFirst, the note.\n",
+            "Then two.\nThree.\nFour.\nFive.\nSix. and then",
+        )),
+        "{source}"
+    );
+    assert!(source.contains("thinking about it\n```\n\n"), "{source}");
+    settle(&app, cx);
+    let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
+    assert!(rendered.contains("Thought for 3 s"), "{rendered:?}");
+    assert!(
+        !rendered.contains("First, the note."),
+        "folded: {rendered:?}"
+    );
+
+    // A click opens the reasoning under the line, a second closes it.
+    let at = thoughts(&chat, cx)[0];
+    let line = thought_selector(at, "");
+    let open = thought_selector(at, "-reasoning");
+    assert!(drawn(&app, line, cx));
+    assert!(!drawn(&app, open, cx));
+    let before = bounds_of(&app, line, cx).unwrap();
+    click(&app, line, cx);
+    assert!(cx.read_entity(&chat, |chat, _| chat.is_thought_open(at)));
+    let reasoning_bounds = bounds_of(&app, open, cx).expect("the reasoning is drawn");
+    let after = bounds_of(&app, line, cx).unwrap();
+    assert!(reasoning_bounds.top() >= after.bottom(), "under its line");
+    assert_eq!(after.top(), before.top(), "the line stays where it was");
+    click(&app, line, cx);
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_thought_open(at)));
+    assert!(!drawn(&app, open, cx));
+
+    // Stopped: the agent remembers the prompt and the text, no reasoning.
+    chat.update(cx, |chat, cx| chat.stop_by_user(cx));
+    let recorded = cx.read_entity(&chat, |chat, _| chat.recorded().map(<[Message]>::to_vec));
+    assert_eq!(
+        recorded,
+        Some(vec![Message::user("Why?"), Message::assistant("Because.")])
+    );
+}
+
+#[gpui::test]
+fn opening_a_thought_at_the_bottom_keeps_its_line_in_place(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    // More than fits: the view follows the bottom.
+    for n in 0..60 {
+        feed(&chat, text(&format!("Paragraph {n}.\n\n")), cx);
+    }
+    feed(&chat, reasoning(&"A long thought.\n\n".repeat(30)), cx);
+    feed(&chat, text("Done."), cx);
+    chat.update(cx, |chat, cx| chat.stop_by_user(cx));
+    settle(&app, cx);
+
+    let at = thoughts(&chat, cx)[0];
+    let line = thought_selector(at, "");
+    let before = bounds_of(&app, line, cx).expect("the line is in view at the bottom");
+    click(&app, line, cx);
+    settle(&app, cx);
+    let after = bounds_of(&app, line, cx).expect("the line is still in view");
+    assert_eq!(after.top(), before.top(), "the transcript did not move");
+    assert!(drawn(&app, thought_selector(at, "-reasoning"), cx));
+}
+
+#[gpui::test]
+fn interleaved_redacted_and_stopped_thoughts_each_get_a_line(cx: &mut TestAppContext) {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx)
+    });
+    feed(&chat, reasoning("Look it up."), cx);
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(65));
+    feed(&chat, Ok(AgentStreamItem::ToolCallOpened), cx);
+    feed(&chat, tool_started("1", "read_note", "a"), cx);
+    feed(&chat, tool_ended("1", "read_note", "a", false), cx);
+    // A redacted thought streams no text.
+    feed(&chat, reasoning(""), cx);
+    feed(&chat, text("Found it."), cx);
+    // A thought still running when the reply stops is kept.
+    feed(&chat, reasoning("And also"), cx);
+    chat.update(cx, |chat, cx| chat.stop_by_user(cx));
+
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.starts_with(concat!(
+            "```granit-thought 65\nLook it up.\n```\n\n",
+            "> [!tool]\n> `read_note(a)`\n\n",
+            "```granit-thought 0\n```\n\n",
+            "Found it.\n\n",
+            "```granit-thought 0\nAnd also\n```\n\n",
+        )),
+        "{source}"
+    );
+    assert_eq!(thoughts(&chat, cx).len(), 3);
+    settle(&app, cx);
+    let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
+    assert!(rendered.contains("Thought for 1 min 5 s"), "{rendered:?}");
+
+    // The redacted one has nothing to open.
+    let redacted = thoughts(&chat, cx)[1];
+    click(&app, thought_selector(redacted, ""), cx);
+    assert!(!cx.read_entity(&chat, |chat, _| chat.is_thought_open(redacted)));
+    assert!(!drawn(&app, thought_selector(redacted, "-reasoning"), cx));
+
+    // A new conversation clears them with the transcript.
+    chat.update(cx, |chat, cx| chat.new_conversation(cx));
+    assert!(thoughts(&chat, cx).is_empty());
+}
+
+#[gpui::test]
+async fn a_streamed_reply_with_reasoning_ends_its_thought_when_it_finishes(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, app, chat) = start(cx);
+    let items = vec![
+        reasoning(""),
+        reasoning("Only thinking."),
+        Ok(AgentStreamItem::Done(FinishedTurn::default())),
+    ];
+    stream(&app, &chat, items, cx).await;
+    let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
+    assert!(
+        source.contains("```granit-thought 0\nOnly thinking.\n```\n"),
+        "{source}"
+    );
+    assert_eq!(status(&chat, cx), None);
+}

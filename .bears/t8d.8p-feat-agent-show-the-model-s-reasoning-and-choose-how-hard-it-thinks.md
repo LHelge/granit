@@ -1,16 +1,17 @@
 ---
 id: t8d.8p
 title: "feat(agent): show the model's reasoning and choose how hard it thinks"
-status: open
+status: done
 priority: P2
 created: "2026-11-29T00:58:54.104728657Z"
-updated: "2026-11-29T00:58:54.104728657Z"
+updated: "2026-11-29T02:06:35.190643046Z"
 tags:
   - agent
   - frontend
   - backend
 depends_on:
   - t8d.8w
+attempts: 1
 ---
 
 ## Summary

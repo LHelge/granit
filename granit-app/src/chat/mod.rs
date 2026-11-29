@@ -18,7 +18,12 @@
 //! so the explorer and the open note follow what agent tools change. While
 //! the reply runs and none of its text streams, a status row above the
 //! composer says what it is doing (the core's `ReplyActivity`: "Thinking…",
-//! or a running tool's phrase). A cave switch stops the
+//! or a running tool's phrase); while the model reasons, the last lines of
+//! its thought show under it. When anything else follows, the thought goes
+//! into the transcript as one "Thought for N s" line (timed on the
+//! executor's clock from its first reasoning item) that a click folds open
+//! to the full reasoning ([`thought`]); reasoning is never part of the
+//! reply text the agent records for a stopped reply. A cave switch stops the
 //! reply before the core swaps caves ([`ChatPanel::stop_reply`]), so no tool
 //! call of it reaches the new cave. Changing the provider,
 //! model or mode saves the cave's config, resets the agent and cancels a
@@ -31,6 +36,7 @@
 mod links;
 mod review_card;
 mod tasks;
+mod thought;
 pub mod transcript;
 pub mod wiki_links;
 
@@ -53,7 +59,7 @@ use gpui_kit::component::{
 use gpui_kit::component::{shimmer::ShimmerText, spinner::Spinner};
 use granit_core::agent::{
     build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Message,
-    ReplyActivity,
+    ReplyActivity, THOUGHT_TAIL_LINES,
 };
 use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig};
 use log::warn;
@@ -116,6 +122,38 @@ struct Exchange {
     generation: u64,
     /// What the reply is doing, for the status row above the composer.
     activity: ReplyActivity,
+    /// When the model's thought in progress began: its first reasoning
+    /// item, on the executor's clock.
+    thought_started: Option<std::time::Instant>,
+}
+
+impl Exchange {
+    /// Follow `item` (see [`ReplyActivity::update`]), and hand back the
+    /// thought it ended with its length in whole seconds, at `now`.
+    fn follow(&mut self, item: &AgentStreamItem, now: std::time::Instant) -> Option<(String, u64)> {
+        if matches!(item, AgentStreamItem::Reasoning(_)) && !self.activity.is_thinking() {
+            self.thought_started = Some(now);
+        }
+        let thought = match item {
+            AgentStreamItem::Text(_) => self.activity.text_arrived(),
+            item => self.activity.update(item),
+        }?;
+        Some((thought, self.thought_seconds(now)))
+    }
+
+    /// End the thought in progress, if there is one: the reply stopped,
+    /// failed or finished while the model thought.
+    fn end_thought(&mut self, now: std::time::Instant) -> Option<(String, u64)> {
+        let thought = self.activity.end_thought()?;
+        Some((thought, self.thought_seconds(now)))
+    }
+
+    /// The whole seconds from the thought's start to `now`.
+    fn thought_seconds(&mut self, now: std::time::Instant) -> u64 {
+        self.thought_started.take().map_or(0, |started| {
+            now.saturating_duration_since(started).as_secs_f64().round() as u64
+        })
+    }
 }
 
 /// What runs before a message is sent, and may refuse it.
@@ -296,6 +334,18 @@ impl ChatPanel {
         self.transcript.source()
     }
 
+    /// The source offset of every thought in the conversation, for tests.
+    #[cfg(test)]
+    pub fn thoughts(&self) -> Vec<usize> {
+        self.transcript.thoughts().to_vec()
+    }
+
+    /// Whether the thought at the source offset `at` is open, for tests.
+    #[cfg(test)]
+    pub fn is_thought_open(&self, at: usize) -> bool {
+        self.transcript.is_thought_open(at)
+    }
+
     /// The rendered text of the conversation, for tests.
     #[cfg(test)]
     pub fn rendered_text(&self, cx: &gpui::App) -> String {
@@ -329,15 +379,40 @@ impl ChatPanel {
         drop(self.stream.take()?);
         // A tool that staged an edit before the stop delivered no result.
         self.announce_staged(cx);
-        let running = self.running.take();
+        let mut running = self.running.take();
         #[cfg(test)]
         {
             self.stopped_in = Some(Host::cave_path(cx));
         }
         let mut pushed = self.transcript.finish_reply();
+        pushed.push_str(&self.push_open_thought(running.as_mut(), cx));
         pushed.push_str(&self.push_stopped_calls(running.as_ref()));
         self.push_view(pushed, cx);
         running
+    }
+
+    /// Append the thought `running` is in, if any, as the reply ends: a
+    /// stopped or failed reply keeps the thoughts that arrived.
+    fn push_open_thought(&mut self, running: Option<&mut Exchange>, cx: &gpui::App) -> String {
+        let now = cx.background_executor().now();
+        match running.and_then(|exchange| exchange.end_thought(now)) {
+            Some((reasoning, seconds)) => self.transcript.push_thought(seconds, &reasoning),
+            None => String::new(),
+        }
+    }
+
+    /// Open the thought at the source offset `at`, or close it. Only what
+    /// the view draws for it changes: the view measures its rows again
+    /// without parsing the document, and stops following the bottom for
+    /// it, so the line clicked stays where it is and the reasoning opens
+    /// below it (following resumes once the view is at the bottom again).
+    pub(crate) fn toggle_thought(&mut self, at: usize, cx: &mut Context<Self>) {
+        self.transcript.toggle_thought(at);
+        self.view.update(cx, |view, cx| {
+            view.list_state().pause_following_tail();
+            view.invalidate_inline_layout(cx);
+        });
+        cx.notify();
     }
 
     /// Append a line, marked stopped, for every tool call of `running` that
@@ -639,6 +714,7 @@ impl ChatPanel {
             reply: String::new(),
             generation,
             activity: ReplyActivity::default(),
+            thought_started: None,
         });
         let task = cx.spawn(async move |this, cx| {
             let mut stream = match runtime::spawn_abortable(open).await {
@@ -706,15 +782,14 @@ impl ChatPanel {
 
     /// One item of the running reply: text streams into the transcript, a
     /// tool call's line is appended when it ends (and the views refresh,
-    /// since the tool may have changed the cave), and the status row
-    /// follows what the reply is doing.
+    /// since the tool may have changed the cave), reasoning shows in the
+    /// status row until something else follows, which appends the thought's
+    /// line, and the status row follows what the reply is doing.
     pub(crate) fn on_item(&mut self, item: AgentStreamItem, cx: &mut Context<Self>) {
         match item {
             AgentStreamItem::Text(text) => self.on_reply_text(&text, cx),
             item => {
-                if let Some(running) = &mut self.running {
-                    running.activity.update(&item);
-                }
+                self.follow(&item, cx);
                 if let AgentStreamItem::ToolEnded { call, failed, .. } = &item {
                     let pushed = self
                         .transcript
@@ -729,12 +804,28 @@ impl ChatPanel {
     }
 
     fn on_reply_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        // A thought the text ends goes above it. Reasoning never goes into
+        // the reply, which is what a stopped reply records.
+        self.follow(&AgentStreamItem::Text(String::new()), cx);
         if let Some(running) = &mut self.running {
             running.reply.push_str(text);
-            running.activity.text_arrived();
         }
         let pushed = self.transcript.push_reply(text);
         self.push_view(pushed, cx);
+    }
+
+    /// Follow `item` in the running reply's activity, appending the
+    /// thought it ended.
+    fn follow(&mut self, item: &AgentStreamItem, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        let ended = self
+            .running
+            .as_mut()
+            .and_then(|running| running.follow(item, now));
+        if let Some((reasoning, seconds)) = ended {
+            let pushed = self.transcript.push_thought(seconds, &reasoning);
+            self.push_view(pushed, cx);
+        }
     }
 
     /// What the status row says: what the running reply is doing, `None`
@@ -746,12 +837,23 @@ impl ChatPanel {
         self.running.as_ref()?.activity.label()
     }
 
+    /// The last lines of the thought in progress, which the status row
+    /// shows under its label; `None` while the model is not thinking or
+    /// its thought has no text.
+    pub(crate) fn thought_tail(&self) -> Option<String> {
+        if !self.is_streaming() {
+            return None;
+        }
+        Some(self.running.as_ref()?.activity.thought_tail()?.to_string())
+    }
+
     /// The reply is complete; `turn` is what the agent remembers of it.
     fn finish(&mut self, turn: Vec<Message>, generation: u64, cx: &mut Context<Self>) {
         self.stream = None;
-        self.running = None;
+        let mut running = self.running.take();
         self.announce_staged(cx);
-        let pushed = self.transcript.finish_reply();
+        let mut pushed = self.transcript.finish_reply();
+        pushed.push_str(&self.push_open_thought(running.as_mut(), cx));
         self.push_view(pushed, cx);
         self.record(turn, generation, cx);
         // Whatever the tools did, the views catch up once more at the end.
@@ -763,9 +865,10 @@ impl ChatPanel {
     fn fail(&mut self, message: &str, cx: &mut Context<Self>) {
         warn!("The agent reply failed: {message}");
         self.stream = None;
-        let running = self.running.take();
+        let mut running = self.running.take();
         self.announce_staged(cx);
-        let pushed = self.push_stopped_calls(running.as_ref());
+        let mut pushed = self.push_open_thought(running.as_mut(), cx);
+        pushed.push_str(&self.push_stopped_calls(running.as_ref()));
         self.push_view(pushed, cx);
         self.show_error(message, cx);
     }
@@ -924,51 +1027,57 @@ impl ChatPanel {
     // ── Rendering ────────────────────────────────────────────────────
 
     /// The Markdown extensions of the view: the surfaces of user messages,
-    /// tool calls and errors, and no raw HTML.
-    fn markdown_extensions(&self) -> MarkdownExtensions {
+    /// tool calls and errors, the model's thoughts ([`thought`]), and no
+    /// raw HTML.
+    fn markdown_extensions(&self, cx: &Context<Self>) -> MarkdownExtensions {
         let extensions = MarkdownExtensions::default()
             .parser_revision(1)
-            .raw_html(false)
-            // A user message is a bubble at the right, 85 % of the
-            // transcript wide whatever its length: the Kit gives a surface
-            // the full width (it cannot hug its text), which is capped here
-            // and pushed right by the auto margin.
-            .block_surface(USER_SURFACE, |_, cx| {
-                let theme = cx.theme();
-                div()
-                    .ml_auto()
-                    .max_w(gpui::relative(0.85))
-                    .px_3()
-                    .py_2()
-                    .rounded(px(12.))
-                    .rounded_br(px(4.))
-                    .bg(theme.border)
-                    .text_color(theme.foreground)
-            })
-            // A tool call is one muted line; a long argument is cut off.
-            .block_surface(TOOL_SURFACE, |_, cx| {
-                let theme = cx.theme();
-                h_flex()
-                    .gap_2()
-                    .min_w_0()
-                    .truncate()
-                    .text_size(ui::TEXT_META)
-                    .text_color(theme.muted_foreground)
-                    .child(Icon::new(AppIcon::Wrench).with_size(px(14.)))
-            })
-            // An error keeps its full text.
-            .block_surface(ERROR_SURFACE, |_, cx| {
-                let theme = cx.theme();
-                h_flex()
-                    .items_start()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(ui::RADIUS_CARD)
-                    .bg(theme.danger.opacity(0.12))
-                    .text_color(theme.danger)
-                    .child(Icon::new(AppIcon::CircleAlert).with_size(ui::icon_size()))
-            });
+            .raw_html(false);
+        let extensions = thought::extend(
+            extensions,
+            self.transcript.open_thoughts(),
+            cx.entity().downgrade(),
+        )
+        // A user message is a bubble at the right, 85 % of the
+        // transcript wide whatever its length: the Kit gives a surface
+        // the full width (it cannot hug its text), which is capped here
+        // and pushed right by the auto margin.
+        .block_surface(USER_SURFACE, |_, cx| {
+            let theme = cx.theme();
+            div()
+                .ml_auto()
+                .max_w(gpui::relative(0.85))
+                .px_3()
+                .py_2()
+                .rounded(px(12.))
+                .rounded_br(px(4.))
+                .bg(theme.border)
+                .text_color(theme.foreground)
+        })
+        // A tool call is one muted line; a long argument is cut off.
+        .block_surface(TOOL_SURFACE, |_, cx| {
+            let theme = cx.theme();
+            h_flex()
+                .gap_2()
+                .min_w_0()
+                .truncate()
+                .text_size(ui::TEXT_META)
+                .text_color(theme.muted_foreground)
+                .child(Icon::new(AppIcon::Wrench).with_size(px(14.)))
+        })
+        // An error keeps its full text.
+        .block_surface(ERROR_SURFACE, |_, cx| {
+            let theme = cx.theme();
+            h_flex()
+                .items_start()
+                .gap_2()
+                .px_3()
+                .py_2()
+                .rounded(ui::RADIUS_CARD)
+                .bg(theme.danger.opacity(0.12))
+                .text_color(theme.danger)
+                .child(Icon::new(AppIcon::CircleAlert).with_size(ui::icon_size()))
+        });
         #[cfg(test)]
         let extensions = {
             let probe = self.link_probe.clone();
@@ -1006,7 +1115,7 @@ impl ChatPanel {
             .scrollable(true)
             .selectable(true)
             .stream_fade(true)
-            .markdown_extensions(self.markdown_extensions())
+            .markdown_extensions(self.markdown_extensions(cx))
             .link(move |link, _| links.retarget(link))
             .on_link_click(move |url, _, _, cx| match classify(url) {
                 LinkTarget::Note { slug, anchor } => {
@@ -1030,33 +1139,68 @@ impl ChatPanel {
     /// and what the agent is doing, with a shimmer over it. Both animate
     /// only while the row is drawn, so the window stops repainting for them
     /// as soon as it is gone.
+    ///
+    /// While the model thinks, the last lines of its thought show under the
+    /// label, aligned with its text: at most [`THOUGHT_TAIL_LINES`] lines,
+    /// wrapped and clipped at the top, so the newest text shows and the
+    /// row grows by a line at a time until it has them all.
     fn render_status(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let label = self.status()?;
+        let tail = self.thought_tail();
         let theme = cx.theme();
+        let line_height = px(16.);
         Some(
-            h_flex()
+            v_flex()
                 .id("chat-status")
                 .debug_selector(|| "chat-status".into())
                 .flex_none()
-                .h(ui::ROW_HEIGHT)
                 .px(px(14.))
-                .gap_2()
                 .font_family(theme.font_family.clone())
                 .text_size(ui::TEXT_META)
                 .text_color(theme.muted_foreground)
                 .child(
-                    Spinner::new()
-                        .with_size(px(14.))
-                        .color(theme.muted_foreground),
+                    h_flex()
+                        .h(ui::ROW_HEIGHT)
+                        .gap_2()
+                        .child(
+                            Spinner::new()
+                                .with_size(px(14.))
+                                .color(theme.muted_foreground),
+                        )
+                        .child(
+                            div()
+                                .debug_selector(|| "chat-status-label".into())
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    // One id for every label, so the sweep
+                                    // runs on when the label changes.
+                                    ShimmerText::new(label).id("chat-status-label").truncate(),
+                                ),
+                        ),
                 )
-                .child(
-                    // One id for every label, so the sweep runs on when the
-                    // label changes.
-                    ShimmerText::new(label)
-                        .id("chat-status-label")
-                        .flex_1()
-                        .truncate(),
-                ),
+                .when_some(tail, |row, tail| {
+                    row.child(
+                        // Bottom-aligned in a box of at most four lines: the
+                        // lines that do not fit are cut off at the top.
+                        v_flex()
+                            .debug_selector(|| "chat-status-thought".into())
+                            .justify_end()
+                            .overflow_hidden()
+                            .max_h(line_height * THOUGHT_TAIL_LINES as f32)
+                            // The spinner's width and the row's gap.
+                            .pl(px(14. + 8.))
+                            .mb_1p5()
+                            .line_height(line_height)
+                            .text_color(theme.muted_foreground.opacity(0.75))
+                            .child(
+                                div()
+                                    .debug_selector(|| "chat-status-thought-text".into())
+                                    .flex_none()
+                                    .child(SharedString::from(tail)),
+                            ),
+                    )
+                }),
         )
     }
 
