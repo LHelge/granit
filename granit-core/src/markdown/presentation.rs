@@ -5,10 +5,14 @@
 //! # DOM contract
 //!
 //! The page is a complete HTML document. Its `<head>` carries the built-in
-//! base stylesheet (mechanics only: active-slide toggle, canvas scaling,
-//! overflow clipping, cursor hiding, the "presentation ended" notice)
-//! followed by a `<link>` to the cave's template CSS, so the template always
-//! wins the cascade. The `<body>` holds one
+//! base stylesheet followed by a `<link>` to the cave's template CSS, so the
+//! template always wins the cascade. The base stylesheet first declares the
+//! cascade layers `@layer granit-base, granit-components;`; its unlayered
+//! rules are the mechanics (active-slide toggle, inactive slides hidden with
+//! `!important`, canvas scaling, overflow clipping, cursor hiding, the
+//! "presentation ended" notice), its visual defaults (transitions, steps)
+//! are in `granit-base`, so an unlayered template rule beats them whatever
+//! its specificity. The `<body>` holds one
 //! `<section class="slide" data-index="n" data-number="n+1" data-hash="h">`
 //! per slide containing reader-compatible rendered markdown; exactly one
 //! section has the `active` class. `data-hash` ([`Slide::hash`]) changes
@@ -42,7 +46,8 @@
 //! Wiki-links flatten to their label text, task checkboxes render disabled,
 //! `{#id}` heading anchors are stripped while the `{.class}` attributes of a
 //! slide's first heading move onto the `<section>` as layout classes (any
-//! name except the reserved `slide` and `active`), relative image sources
+//! name except the reserved `slide` and `active`; `steps` is read by the
+//! page script, see below), relative image sources
 //! point at
 //! the cave file route, HTML comments are dropped (so they can hold speaker
 //! notes) and any other raw HTML is escaped. A fenced `mermaid` block is an
@@ -58,7 +63,47 @@
 //! whose `data-hash` is unchanged (copying its `data-index`, `data-number`
 //! and `style` over), adds the new ones, removes the rest in order, sets the
 //! `<body>`'s `style`, points the template `<link>` at `data-template` when
-//! it differs, and shows the current slide again, clamped to the new count.
+//! it differs, and shows the current slide again, clamped to the new count,
+//! without a transition. A kept section keeps its step classes; when the
+//! current slide's section was replaced, the new one gets as many revealed
+//! steps as the old one had, at most as many as it has.
+//!
+//! # Navigation and steps
+//!
+//! The page script (`presentation.js`) keeps a position: the slide index and,
+//! on a slide whose classes include `steps`, how many of its steps are
+//! revealed. Its steps are the section's top-level list items (`li` not
+//! inside another `li`, so a nested list goes with its item); a `steps`
+//! slide without a list is a plain slide. Each step item has the class
+//! `step`; the revealed ones also `step-shown`, and exactly the most
+//! recently revealed one `step-current`. Forward (→, ↓, Page Down, Space,
+//! a click on the right half) reveals the next step, then moves to the next
+//! slide with none revealed; back (←, ↑, Page Up, a click on the left half)
+//! hides the last revealed step, then moves to the previous slide with all
+//! of its steps revealed. Home is the first slide with none revealed, End
+//! the last with all; a changed URL hash enters its slide like forward or
+//! back. A reload starts the hash's slide with no step revealed. The base
+//! stylesheet fades and raises a step in (`.step:not(.step-shown)` is
+//! transparent, hidden and a little lower); a template overrides it.
+//!
+//! # Transitions
+//!
+//! When navigation changes the slide, the script reads the entered slide's
+//! computed `--transition` (`none`, the default, `fade`, `slide` or `zoom`;
+//! any other value is `none`) and `--transition-duration` (default 400 ms,
+//! from the base stylesheet's `:root`). For any but `none`, where the
+//! browser has `document.startViewTransition` and the reader does not
+//! prefer reduced motion, it sets `data-transition="<name>"` and
+//! `data-direction="forward|back"` on `<html>` and the duration as
+//! `--granit-transition-duration` in `<html>`'s style, and switches the
+//! slide inside a view transition; the base stylesheet animates
+//! `::view-transition-old(root)` / `::view-transition-new(root)` by them
+//! (`slide` and `zoom` direction-aware). The attributes are removed when
+//! the transition finished. A change while one runs skips it
+//! (`skipTransition`) and draws the newest position, so no key press is
+//! lost; a step change or a live update runs no view transition. A
+//! template's own `view-transition-name`s (a slide heading, say) morph
+//! between slides; the script does nothing against them.
 
 use granit_types::Frontmatter;
 use pulldown_cmark::{html, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
@@ -589,6 +634,69 @@ mod tests {
         );
         // The heading itself stays plain.
         assert!(page.contains("<h1>Intro</h1>"), "got: {page}");
+    }
+
+    #[test]
+    fn test_steps_class_marks_the_section_and_leaves_the_list_plain() {
+        let md = "## Plan {.steps}\n\n- One\n  - nested\n- Two\n\n---\n\n## No list {.steps .dark}\n\ntext\n";
+        let deck = Markdown::new(md).render_deck("t", None);
+        assert_eq!(deck.slides[0].classes, vec!["steps"]);
+        assert_eq!(deck.slides[1].classes, vec!["steps", "dark"]);
+        let page = deck.page("t.css");
+        assert!(
+            page.contains(r#"<section class="slide active steps" data-index="0""#),
+            "got: {page}"
+        );
+        assert!(
+            page.contains(r#"<section class="slide steps dark" data-index="1""#),
+            "got: {page}"
+        );
+        // The page script marks the steps; the server renders plain items.
+        assert!(deck.slides[0].html.contains("<li>One"), "got: {page}");
+        assert!(!deck.slides[0].html.contains("step"), "got: {page}");
+        // The fragment carries the class too, so a live update keeps it.
+        assert!(
+            deck.fragment("t.css")
+                .contains(r#"<section class="slide steps" data-index="0""#),
+            "got: {page}"
+        );
+        // Turning steps on changes the slide's hash, so its section is
+        // replaced on a live update.
+        let plain = Markdown::new("## Plan\n\n- One\n  - nested\n- Two\n").render_deck("t", None);
+        assert_ne!(plain.slides[0].hash(), deck.slides[0].hash());
+    }
+
+    #[test]
+    fn test_base_css_layers_and_transition_defaults() {
+        // The layer order is declared before any rule, so a later layer
+        // (components) slots in after the base and templates stay unlayered.
+        let first_rule = BASE_CSS.find('{').unwrap();
+        let layers = BASE_CSS
+            .find("@layer granit-base, granit-components;")
+            .expect("layer order");
+        assert!(layers < first_rule);
+        assert!(BASE_CSS.contains("--transition: none;"));
+        assert!(BASE_CSS.contains("--transition-duration: 400ms;"));
+        for name in ["fade", "slide", "zoom"] {
+            assert!(
+                BASE_CSS.contains(&format!("html[data-transition=\"{name}\"]")),
+                "{name}"
+            );
+        }
+        assert!(BASE_CSS.contains(".step:not(.step-shown)"));
+        // The script sets what the stylesheet selects on.
+        for needle in [
+            "\"data-transition\"",
+            "\"data-direction\"",
+            "--granit-transition-duration",
+            "\"step-shown\"",
+            "\"step-current\"",
+            "startViewTransition",
+            "skipTransition",
+            "prefers-reduced-motion",
+        ] {
+            assert!(PAGE_SCRIPT.contains(needle), "{needle}");
+        }
     }
 
     #[test]
