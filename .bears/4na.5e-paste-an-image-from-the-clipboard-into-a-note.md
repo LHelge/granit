@@ -1,15 +1,16 @@
 ---
 id: 4na.5e
 title: Paste an image from the clipboard into a note
-status: open
+status: done
 priority: P1
 created: "2026-12-01T18:28:20.395291206Z"
-updated: "2026-12-01T18:28:20.395291206Z"
+updated: "2026-12-01T22:42:45.214452121Z"
 tags:
   - backend
   - editor
 depends_on:
   - 4na.6m
+attempts: 1
 ---
 
 ## Summary

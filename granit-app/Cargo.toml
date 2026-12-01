@@ -44,8 +44,16 @@ dirs = "6"
 log = "0.4"
 env_logger = "0.11"
 # HTML on the clipboard ("Copy note"), which GPUI's clipboard cannot hold,
-# with Wayland support.
-arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
+# with Wayland support, and the fallback for a pasted image GPUI's
+# clipboard did not read (`image-data`).
+arboard = { version = "3.6", default-features = false, features = [
+    "image-data",
+    "wayland-data-control",
+] }
+# Encodes a pasted image GPUI or arboard hands over as pixels or in a format
+# a browser does not show (BMP, TIFF, ICO, PNM) as PNG. GPUI already builds
+# it with these formats.
+image = { version = "0.25", default-features = false, features = ["bmp", "ico", "png", "pnm", "tiff"] }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }

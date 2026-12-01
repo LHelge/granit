@@ -328,6 +328,13 @@ impl NoteView {
         cx.notify();
     }
 
+    /// Clear the header's error (the action that failed has now worked).
+    pub(super) fn clear_header_error(&mut self, cx: &mut Context<Self>) {
+        if self.header.error.take().is_some() {
+            cx.notify();
+        }
+    }
+
     /// Apply `edit` to the open document's frontmatter, after writing its
     /// pending edits (if they cannot be written, nothing is changed and the
     /// error is shown).

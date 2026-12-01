@@ -102,6 +102,17 @@ Typing `#` where a tag can start offers the cave's tags that can be written as a
 
 An image whose path has no scheme, such as `![diagram](img/diagram.png)`, is loaded from the cave: the path resolves relative to the note's own folder, and a path starting with `/` resolves from the cave root. An image on a line of its own is shown in place in the editor. Images outside the cave cannot be shown.
 
+## Pasting an image {#paste-image}
+
+Paste (Ctrl+V, Cmd+V on macOS) while the clipboard holds a picture, such as a screenshot or an image copied in a browser, and the picture is saved as a file in the cave and linked at the caret on a line of its own, with a blank line before and after it where needed. It shows at once; one undo takes the line out again (the file stays).
+
+- **Where**: in the cave's [[configuration#images-folder|images folder]], created with the first image, and linked from the cave root (`![](/Images/meeting-20261201-142503.png)`), so the link keeps working when the note moves. Without an images folder the file goes beside the note and is linked by its name (`![](meeting-20261201-142503.png)`).
+- **Name**: the note's name, the date and the time, `<note>-<YYYYMMDD>-<HHMMSS>`, with `-2`, `-3`, … when that name is taken. A space, a colon or a parenthesis in the note's name is written `%20`, `%3A`, `%28`, … in the link. Renaming the note later does not rename the file.
+- **Format**: PNG, JPEG, GIF, WebP and SVG are saved as they are; anything else (a BMP, a TIFF, raw pixels) is saved as PNG. Images are not resized or compressed.
+- When the clipboard holds text as well as a picture (a spreadsheet cell, a selection in a browser), the text is pasted, as before.
+- Images can be pasted into notes only: in a template or one of the agent's skills or tasks the paste is refused, with a message under the header. A paste that cannot be saved shows its error there too and inserts nothing.
+- The editor's right-click menu's Paste pastes text only; use the key for a picture.
+
 # Raw HTML
 
 Raw HTML in a note is never run. The editor shows it as written, apart from the underline (`<u>`) and colored-text markup it formats, and the copied rich text sanitizes it, so scripts and dangerous attributes are stripped. Rely on Markdown rather than arbitrary HTML.

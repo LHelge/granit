@@ -152,6 +152,12 @@ impl ImageCache {
         self.entries.borrow_mut().insert(path, entry);
     }
 
+    /// Forget the file at `path`, so the next request reads it again (a
+    /// file just written, such as a pasted image).
+    pub fn forget(&self, path: &Path) {
+        self.entries.borrow_mut().remove(path);
+    }
+
     /// Forget everything, so changed files are read again (on a cave
     /// change).
     pub fn clear(&self) {
@@ -240,6 +246,8 @@ mod tests {
         assert!(cache.request(&note, &["a.png"]).is_empty());
         cache.finish(PathBuf::from("/cave/sub/a.png"), Err("broken".into()));
         assert!(cache.get(Path::new("/cave/sub/a.png")).is_none());
+        cache.forget(Path::new("/cave/sub/a.png"));
+        assert_eq!(cache.request(&note, &["a.png", "b.png"]).len(), 1);
         cache.clear();
         assert_eq!(cache.request(&note, &["a.png"]).len(), 1);
     }
