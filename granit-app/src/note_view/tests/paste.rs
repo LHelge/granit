@@ -1,6 +1,7 @@
 //! Pasting an image from the clipboard: saved into the images folder or
 //! beside the note, linked on its own line, shown, undone in one step; a
-//! failure or a template shows the header's error. Image files pasted or
+//! failure or a template shows the header's error; another note opened
+//! meanwhile gets nothing. Image files pasted or
 //! dropped are copied (or linked where they are in the cave), the others
 //! counted in the header. The clipboard is the
 //! test platform's (GPUI's path) or a fake `arboard` reader, never the real
@@ -14,10 +15,12 @@ use gpui::{
     ImageFormat, TestAppContext, VisualTestContext,
 };
 
-use super::{focus_at_end, open, open_template, template_cave, text, view, App, NOTE_A_BODY};
+use super::{
+    focus_at_end, open, open_template, template_cave, text, view, App, NOTE_A_BODY, NOTE_B,
+};
 use crate::clipboard::{self, ClipboardImage};
 use crate::config_ops;
-use crate::note_view::paste::NOT_A_NOTE;
+use crate::note_view::paste::{Pasted, NOT_A_NOTE};
 use crate::tests::fixture_cave;
 
 /// A small PNG file.
@@ -171,6 +174,75 @@ fn a_failed_save_shows_in_the_header_and_inserts_nothing(cx: &mut TestAppContext
         std::fs::read_to_string(dir.path().join("pictures")).unwrap(),
         "not a folder"
     );
+}
+
+/// Open the note `slug` without letting the tasks already queued run.
+fn open_now(app: &App, slug: &str, cx: &mut TestAppContext) {
+    app.workspace.update(cx, |workspace, cx| {
+        workspace.open_note(Some(slug.to_string()), cx)
+    });
+}
+
+#[gpui::test]
+fn another_note_opened_while_the_clipboard_is_read_saves_nothing(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    let a = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(
+        ImageFormat::Png,
+        png(),
+    )));
+    // The paste starts reading the clipboard; before that is done, another
+    // note opens.
+    cx.update_window(app.window, |_, window, cx| {
+        window.dispatch_action(Box::new(zorite_editor::Paste), cx)
+    })
+    .unwrap();
+    open_now(&app, "b", cx);
+    cx.run_until_parked();
+    app.draw(cx);
+
+    assert_eq!(text(&app, cx), NOTE_B);
+    assert!(!dir.path().join("images").exists(), "nothing was saved");
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.md")).unwrap(), a);
+    assert_eq!(header_error(&app, cx), None);
+}
+
+#[gpui::test]
+fn another_note_opened_while_the_image_is_written_links_nothing(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    let a = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    // The clipboard was read: the write starts on the background executor;
+    // before it is done, another note opens.
+    let view = view(&app, cx);
+    cx.update_window(app.window, |_, window, cx| {
+        view.update(cx, |view, cx| {
+            let generation = view.load_generation;
+            view.finish_image_paste(generation, Pasted::Encoded(Ok((png(), "png"))), window, cx)
+        })
+    })
+    .unwrap();
+    open_now(&app, "b", cx);
+    cx.run_until_parked();
+    app.draw(cx);
+
+    assert_eq!(text(&app, cx), NOTE_B);
+    // The file is in the cave, linked from nothing, as a copied file's is.
+    let saved = files(&dir.path().join("images"));
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert_eq!(
+        std::fs::read(dir.path().join("images").join(&saved[0])).unwrap(),
+        png()
+    );
+    assert_eq!(std::fs::read_to_string(dir.path().join("a.md")).unwrap(), a);
+    assert_eq!(header_error(&app, cx), None);
 }
 
 #[gpui::test]

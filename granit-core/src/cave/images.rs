@@ -7,10 +7,14 @@
 //! images folder it goes beside the note and is linked by its bare file
 //! name. The file is named `<note slug>-<YYYYMMDD>-<HHMMSS>.<ext>` in local
 //! time, `-2`, `-3`, … appended when that name is taken. Nothing is ever
-//! overwritten: the file is created with `create_new`. An image file pasted
-//! or dropped ([`Cave::start_image_copy`], then [`ImageCopy::finish`] without
-//! the cave) is copied under the same rule, unless it is already inside the
-//! cave outside a hidden folder: then it is linked where it is.
+//! overwritten: the file is created with `create_new`.
+//!
+//! Both kinds go in in two steps, so a host writes the bytes without the
+//! cave's lock: pasted image bytes through [`Cave::reserve_image`], then
+//! [`NewImage::write`]; an image file pasted or dropped through
+//! [`Cave::start_image_copy`], then [`ImageCopy::finish`], copied under the
+//! same rule unless it is already inside the cave outside a hidden folder:
+//! then it is linked where it is.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write as _};
@@ -33,16 +37,24 @@ pub struct SavedImage {
     pub link: String,
 }
 
-/// A new image file created (empty, its name taken) in the cave, to be
-/// filled.
+/// A new image file created (empty, its name taken) in the cave by
+/// [`Cave::reserve_image`], to be filled by [`NewImage::write`]. Dropped
+/// unfilled, it leaves an empty file behind.
 #[derive(Debug)]
-struct NewImage {
+pub struct NewImage {
     path: PathBuf,
     file: File,
     saved: SavedImage,
 }
 
 impl NewImage {
+    /// Write `bytes` into the file, sync it and give the image's link.
+    /// Touches no cave state, so a host runs it without the cave's lock; a
+    /// write that fails removes the file again.
+    pub fn write(self, bytes: &[u8]) -> Result<SavedImage, CaveError> {
+        self.fill(|file| file.write_all(bytes))
+    }
+
     /// Fill the file with `write` and sync it; a file whose write fails is
     /// removed again. Needs no cave.
     fn fill(
@@ -130,26 +142,28 @@ fn candidate_stem(base: &str, n: u32) -> String {
 }
 
 impl Cave {
-    /// Write an image for the note `note_slug` (case-insensitive): into
+    /// Create the file for a new image of the note `note_slug`
+    /// (case-insensitive), empty, without writing any bytes:
+    /// [`NewImage::write`] then fills it without the cave, so a host holding
+    /// the cave's lock writes after releasing it. It goes into
     /// `images_folder` (cave-relative, as `AppConfig::images_folder` gives
     /// it; created when missing) or, with `None`, beside the note. Named
     /// `<note slug>-<YYYYMMDD>-<HHMMSS>.<extension>` in local time, with
-    /// `-2`, `-3`, … on a collision; `extension` (ASCII letters and digits,
-    /// stored lowercase) says the format. See [`SavedImage`] for the link.
-    pub fn save_image(
+    /// `-2`, `-3`, … on a collision (created with `create_new`, so the name
+    /// is taken from here on); `extension` (ASCII letters and digits, stored
+    /// lowercase) says the format. See [`SavedImage`] for the link.
+    pub fn reserve_image(
         &self,
         note_slug: &str,
         images_folder: Option<&str>,
-        bytes: &[u8],
         extension: &str,
-    ) -> Result<SavedImage, CaveError> {
+    ) -> Result<NewImage, CaveError> {
         let now = chrono::Local::now().naive_local();
-        self.write_new_image(note_slug, images_folder, extension, now, |file| {
-            file.write_all(bytes)
-        })
+        self.reserve_image_at(note_slug, images_folder, extension, now)
     }
 
-    /// [`Cave::save_image`] at the time `now`, for tests.
+    /// [`Cave::reserve_image`] and [`NewImage::write`] at the time `now`,
+    /// for tests.
     #[cfg(test)]
     fn save_image_at(
         &self,
@@ -159,9 +173,8 @@ impl Cave {
         extension: &str,
         now: NaiveDateTime,
     ) -> Result<SavedImage, CaveError> {
-        self.write_new_image(note_slug, images_folder, extension, now, |file| {
-            file.write_all(bytes)
-        })
+        self.reserve_image_at(note_slug, images_folder, extension, now)?
+            .write(bytes)
     }
 
     /// Decide where the image file at `source` (a pasted or dropped file)
@@ -175,7 +188,7 @@ impl Cave {
     /// starting with `.`, so `.granit/` too), which the presentation server
     /// never serves: such a file is copied like one from outside. For any
     /// other file the target is created empty
-    /// under the naming rule of [`Cave::save_image`] (which reserves the
+    /// under the naming rule of [`Cave::reserve_image`] (which reserves the
     /// name, so files added within one second each get their own), its
     /// extension (stored lowercase) kept, and the source opened
     /// ([`ImageCopy::Copy`]); [`ImageCopy::finish`] copies the bytes and
@@ -222,7 +235,7 @@ impl Cave {
             .and_then(|extension| extension.to_str())
             .unwrap_or_default();
         let from = File::open(&real)?;
-        let target = self.reserve_image(&slug, images_folder, extension, now)?;
+        let target = self.reserve_image_at(&slug, images_folder, extension, now)?;
         Ok(ImageCopy::Copy(PendingCopy { from, target }))
     }
 
@@ -267,25 +280,8 @@ impl Cave {
         })
     }
 
-    /// Create a new image file for `note_slug` named by the rule of
-    /// [`Cave::save_image`] at `now`, and fill it with `write`. A file whose
-    /// write fails is removed again.
-    fn write_new_image(
-        &self,
-        note_slug: &str,
-        images_folder: Option<&str>,
-        extension: &str,
-        now: NaiveDateTime,
-        write: impl FnOnce(&mut File) -> std::io::Result<()>,
-    ) -> Result<SavedImage, CaveError> {
-        self.reserve_image(note_slug, images_folder, extension, now)?
-            .fill(write)
-    }
-
-    /// Create the new, empty image file for `note_slug` named by the rule of
-    /// [`Cave::save_image`] at `now` (`create_new`, so the name is taken),
-    /// to be filled by [`NewImage::fill`].
-    fn reserve_image(
+    /// [`Cave::reserve_image`] at the time `now`.
+    fn reserve_image_at(
         &self,
         note_slug: &str,
         images_folder: Option<&str>,
@@ -644,7 +640,7 @@ mod tests {
         let copy = ImageCopy::Copy(PendingCopy {
             from: File::open(outside.path()).unwrap(),
             target: cave
-                .reserve_image("a", Some("images"), "png", at("2026-12-01 10:00:00"))
+                .reserve_image_at("a", Some("images"), "png", at("2026-12-01 10:00:00"))
                 .unwrap(),
         });
         assert!(matches!(copy.finish(), Err(CaveError::Io(_))));
@@ -780,15 +776,45 @@ mod tests {
     }
 
     #[test]
+    fn the_write_is_finished_without_the_cave() {
+        let (dir, cave) = cave_with(&[("a.md", "")]);
+        let now = at("2026-12-01 10:00:00");
+        let first = cave
+            .reserve_image_at("a", Some("images"), "PNG", now)
+            .unwrap();
+        // The name is taken before any byte is written.
+        let second = cave
+            .reserve_image_at("a", Some("images"), "png", now)
+            .unwrap();
+        assert_eq!(
+            files_under(&dir.path().join("images")),
+            ["a-20261201-100000-2.png", "a-20261201-100000.png"]
+        );
+        drop(cave);
+        let saved = second.write(b"second").unwrap();
+        assert_eq!(saved.relative_path, "images/a-20261201-100000-2.png");
+        assert_eq!(saved.link, "/images/a-20261201-100000-2.png");
+        assert_eq!(
+            first.write(PNG).unwrap().relative_path,
+            "images/a-20261201-100000.png"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("images/a-20261201-100000.png")).unwrap(),
+            PNG
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("images/a-20261201-100000-2.png")).unwrap(),
+            b"second"
+        );
+    }
+
+    #[test]
     fn a_failed_write_leaves_no_file() {
         let (dir, cave) = cave_with(&[("a.md", "")]);
-        let result = cave.write_new_image(
-            "a",
-            Some("images"),
-            "png",
-            at("2026-12-01 10:00:00"),
-            |_| Err(std::io::Error::other("disk full")),
-        );
+        let result = cave
+            .reserve_image_at("a", Some("images"), "png", at("2026-12-01 10:00:00"))
+            .unwrap()
+            .fill(|_| Err(std::io::Error::other("disk full")));
         assert!(matches!(result, Err(CaveError::Io(_))));
         assert_eq!(
             std::fs::read_dir(dir.path().join("images"))

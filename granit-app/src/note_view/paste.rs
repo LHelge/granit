@@ -5,11 +5,14 @@
 //! `NoteView` key context: an image on the clipboard ([`clipboard::image_source`];
 //! the `arboard` fallback read off the UI thread) is encoded off the UI thread
 //! too ([`clipboard::encode_for_saving`]), saved by
-//! the core into the cave's images folder or beside the note
-//! ([`cave_ops::save_image`]), and its link inserted on a line of its own at
-//! the caret ([`NoteView::insert_image_links`], one undo step). A failure
-//! shows as the header's error and inserts nothing. Only notes take a pasted
-//! image; a template, skill or task refuses it with the header's error.
+//! the core into the cave's images folder or beside the note, written off
+//! the UI thread and outside the cave's lock ([`cave_ops::save_image`]), and
+//! its link inserted on a line of its own at the caret
+//! ([`NoteView::insert_image_links`], one undo step). A failure shows as the
+//! header's error and inserts nothing; another document opened before the
+//! clipboard was read saves nothing, one opened while the image was written
+//! links nothing. Only notes take a pasted image; a template, skill or task
+//! refuses it with the header's error.
 //!
 //! Image files work the same way, pasted (files copied in a file manager:
 //! [`clipboard::pasted_paths`]; zorite-editor passes that paste on too) or
@@ -56,7 +59,7 @@ fn files_message(skipped: usize, failed: &[(String, String)]) -> Option<String> 
 }
 
 /// What reading the clipboard off the UI thread found.
-enum Pasted {
+pub(super) enum Pasted {
     /// No image: nothing happens.
     Nothing,
     /// An image, but the open document is not a note.
@@ -169,9 +172,12 @@ impl NoteView {
         .detach();
     }
 
-    /// Save the encoded image for the open note and insert its link, unless
-    /// another document was opened meanwhile (then nothing is saved).
-    fn finish_image_paste(
+    /// Save the encoded image for the open note off the UI thread
+    /// ([`cave_ops::save_image`]) and then insert its link, unless another
+    /// document was opened before the clipboard was read (then nothing is
+    /// saved) or while the image was written (then the file stays in the
+    /// cave, linked from nothing, like a copied file's).
+    pub(super) fn finish_image_paste(
         &mut self,
         generation: u64,
         pasted: Pasted,
@@ -195,25 +201,48 @@ impl NoteView {
         // The open note, under its name now (it may have been renamed).
         let slug = loaded.session.slug().to_string();
         let cave = loaded.cave.clone();
-        let saved = encoded.and_then(|(bytes, extension)| {
+        let saving = encoded.and_then(|(bytes, extension)| {
             if self.review.is_some() {
-                return Err("the agent's changes to the note are being reviewed".into());
+                return Err("the agent's changes to the note are being reviewed".to_string());
             }
             if Host::cave_path(cx).as_ref() != Some(&cave) {
-                return Err("the note's cave is no longer open".into());
+                return Err("the note's cave is no longer open".to_string());
             }
-            cave_ops::save_image(&slug, &bytes, extension, cx).map_err(|err| err.to_string())
+            Ok(cave_ops::save_image(&slug, cave, bytes, extension, cx))
         });
-        match saved {
-            Ok(saved) => {
-                self.clear_header_error(cx);
-                self.insert_image_links(&[saved.link], window, cx);
-            }
+        let saving = match saving {
+            Ok(saving) => saving,
             Err(err) => {
-                warn!("Could not paste an image into {slug}: {err}");
-                self.show_header_error(format!("Could not paste the image: {err}").into(), cx);
+                self.image_paste_failed(&slug, &err, cx);
+                return;
             }
-        }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let saved = saving.await;
+            this.update_in(cx, |this, window, cx| {
+                if this.load_generation != generation
+                    || this.locked.is_some()
+                    || this.review.is_some()
+                {
+                    return;
+                }
+                match saved {
+                    Ok(saved) => {
+                        this.clear_header_error(cx);
+                        this.insert_image_links(&[saved.link], window, cx);
+                    }
+                    Err(err) => this.image_paste_failed(&slug, &err.to_string(), cx),
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Show why the pasted image could not be saved; nothing is inserted.
+    fn image_paste_failed(&mut self, slug: &str, err: &str, cx: &mut Context<Self>) {
+        warn!("Could not paste an image into {slug}: {err}");
+        self.show_header_error(format!("Could not paste the image: {err}").into(), cx);
     }
 
     /// Add the image files of `paths` (pasted or dropped) to the open note:

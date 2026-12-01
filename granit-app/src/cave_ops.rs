@@ -137,20 +137,35 @@ pub fn save_note(slug: &str, body: &str, cx: &mut App) -> Result<DocumentMeta, C
 }
 
 /// Write an image (`bytes` in the format `extension` names) for the note
-/// `slug`: into the cave's images folder (`AppConfig::images_folder`,
-/// created when missing) or, without one, beside the note, under the
-/// core's name (`Cave::save_image`). Announces nothing: no note changed
-/// until the caller inserts the link and the note is saved.
+/// `slug` of the cave at `cave`, on the background executor: into the
+/// cave's images folder (`AppConfig::images_folder`, created when missing)
+/// or, without one, beside the note, under the core's name. The cave is
+/// locked only to create the file (`Cave::reserve_image`); the bytes are
+/// written after it is released (`NewImage::write`), so a large image never
+/// holds up the window or a save on the foreground. Fails with
+/// `CaveError::NoCaveOpen` once the open cave is no longer `cave`.
+/// Announces nothing: no note changed until the caller inserts the link and
+/// the note is saved.
 pub fn save_image(
     slug: &str,
-    bytes: &[u8],
-    extension: &str,
+    cave: PathBuf,
+    bytes: Vec<u8>,
+    extension: &'static str,
     cx: &App,
-) -> Result<SavedImage, CaveError> {
+) -> Task<Result<SavedImage, CaveError>> {
     let core = Host::core(cx);
     // Read the folder first: the config lock is not held with the cave's.
     let folder = core.lock_config().images_folder();
-    core.with_cave(|cave| cave.save_image(slug, folder.as_deref(), bytes, extension))
+    let slug = slug.to_string();
+    cx.background_spawn(async move {
+        core.with_cave(|open| {
+            if open.path() != cave {
+                return Err(CaveError::NoCaveOpen);
+            }
+            open.reserve_image(&slug, folder.as_deref(), extension)
+        })
+        .and_then(|image| image.write(&bytes))
+    })
 }
 
 /// Add the image files `paths` (pasted or dropped) to the note `slug` of
