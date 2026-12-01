@@ -141,4 +141,17 @@ Click a checkbox, or use `Cmd/Ctrl+L` on its line, to toggle it; the change is s
 
 Hovering a code block shows its language and a **Copy** button at its top right. Click the language to pick another one from the list; the choice is written after the opening fence.
 
-A fenced code block tagged `mermaid` shows as an ordinary code block; Granit does not draw Mermaid diagrams.
+A fenced code block tagged `mermaid` is drawn as its [Mermaid](https://mermaid.js.org) diagram while the caret is elsewhere. Move the caret into it with the arrow keys to edit the source; the diagram is drawn again a moment after you stop typing. Notes, note templates, skills and tasks all draw them.
+
+````markdown
+```mermaid
+flowchart LR
+    Idea --> Draft --> Note
+```
+````
+
+- **Diagram types**: flowchart, sequence, class, state, entity-relationship, gantt, pie, mindmap, timeline, git graph, user journey, quadrant chart and XY chart. Other types stay as source.
+- **Colours** follow the app's theme and accent, and change with them: boxes on the panel colour with an accent border, lines and labels in the text colours. Some parts keep Mermaid's own colours: the git graph's branches, pie slices, the gantt chart's critical tasks, and the user journey's faces and actor dots. Colours set in the diagram (`style`, `classDef`) are kept.
+- **When a diagram stays source**: when it has a syntax error, is of a type Granit does not draw, is longer than 32 KB, is too large to draw (a flowchart with well over a thousand edges, say), or takes longer than two seconds. The source stays editable; nothing else tells you why.
+- Granit draws diagrams itself, without Mermaid's JavaScript, so a diagram can look slightly different than on a web page. Labels use Mermaid's default font.
+- On slides a `mermaid` block is shown as code (see [[presentations]]), and the note's copied rich text holds the source.

@@ -1365,6 +1365,174 @@ fn images_follow_a_moved_note(cx: &mut TestAppContext) {
     app.draw(cx);
 }
 
+// ── Diagrams ────────────────────────────────────────────────────────────
+
+const FLOWCHART: &str = "flowchart TD\n    A[Open a cave] --> B[Write a note]\n";
+
+#[gpui::test]
+fn a_mermaid_block_is_drawn_as_its_diagram(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("diagram.md"),
+        format!("# Diagram\n\n```mermaid\n{FLOWCHART}```\n\nText\n"),
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "diagram", cx);
+    cx.run_until_parked();
+    let view = view(&app, cx);
+    assert_eq!(cx.read_entity(&view, |view, _| view.diagrams.ready()), 1);
+    // Keyed by the block's lines, as the editor passes them (no final
+    // newline).
+    let source = FLOWCHART.trim_end();
+    assert!(cx.read_entity(&view, |view, _| view.diagrams.get(source).is_some()));
+
+    app.draw(cx);
+    let editor = editor(&app, cx);
+    let rows = cx.read_entity(&editor, |editor, _| editor.row_layout());
+    let (diagram_row, text_row) = (rows[2].1, rows[7].1);
+    assert!(
+        diagram_row > text_row * 4.,
+        "the block is drawn as the diagram: {rows:?}"
+    );
+}
+
+#[gpui::test]
+fn an_invalid_mermaid_block_stays_its_source(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("broken.md"),
+        "```mermaid\nflowchart TD\n    A[unclosed --> B{{\n```\n\nText\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "broken", cx);
+    cx.run_until_parked();
+    let view = view(&app, cx);
+    assert_eq!(cx.read_entity(&view, |view, _| view.diagrams.ready()), 0);
+    assert_eq!(cx.read_entity(&view, |view, _| view.diagrams.failed()), 1);
+    app.draw(cx);
+    // Still typeable: the source is the editor's text.
+    focus_at_end(&app, cx);
+    type_text(&app, "!", cx);
+    assert!(text(&app, cx).ends_with("Text\n!"));
+}
+
+#[gpui::test]
+fn an_edited_diagram_renders_once_typing_pauses(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(dir.path().join("typing.md"), "Text\n").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "typing", cx);
+    type_at_end(&app, &format!("```mermaid\n{FLOWCHART}```\n"), cx);
+    let view = view(&app, cx);
+    assert_eq!(
+        cx.read_entity(&view, |view, _| view.diagrams.ready()),
+        0,
+        "not while typing"
+    );
+    cx.executor().advance_clock(super::DIAGRAM_DELAY);
+    cx.run_until_parked();
+    assert_eq!(cx.read_entity(&view, |view, _| view.diagrams.ready()), 1);
+}
+
+#[gpui::test]
+fn diagrams_render_again_in_a_new_theme(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("diagram.md"),
+        format!("```mermaid\n{FLOWCHART}```\n"),
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "diagram", cx);
+    let view = view(&app, cx);
+    let before = cx.read_entity(&view, |view, _| view.diagrams.theme());
+    let dark = before.dark;
+    cx.update_window(app.window, |_, window, cx| {
+        let mode = if dark {
+            gpui_kit::component::ThemeMode::Light
+        } else {
+            gpui_kit::component::ThemeMode::Dark
+        };
+        gpui_kit::component::Theme::change(mode, Some(window), cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let after = cx.read_entity(&view, |view, _| view.diagrams.theme());
+    assert_ne!(after.dark, dark);
+    assert_ne!(after.text, before.text);
+    assert_eq!(
+        cx.read_entity(&view, |view, _| view.diagrams.ready()),
+        1,
+        "rendered again"
+    );
+}
+
+/// A diagram's labels are SVG text that GPUI's `SvgRenderer` (resvg with
+/// the system fonts) draws: with the labels in pure red, the bitmap has red
+/// pixels, and none without labels.
+#[gpui::test]
+fn diagram_labels_rasterize_through_gpui(cx: &mut TestAppContext) {
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let theme = granit_core::markdown::MermaidTheme {
+        dark: false,
+        background: "#ffffff".into(),
+        surface: "#ffffff".into(),
+        surface_alt: "#eeeeee".into(),
+        line: "#000000".into(),
+        text: "#ff0000".into(),
+        accent: "#0000ff".into(),
+        font_family: "sans-serif".into(),
+    };
+    let red_pixels = |source: &str| {
+        let diagram = super::diagrams::render_diagram(source, &theme, &svg).expect("rendered");
+        let bytes = diagram.image.as_bytes(0).expect("a frame").to_vec();
+        // BGRA, premultiplied.
+        bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[2] > 200 && p[1] < 60 && p[0] < 60 && p[3] > 200)
+            .count()
+    };
+    let labelled = red_pixels("flowchart LR\n    A[Open a cave] --> B[Write]\n");
+    let blank = red_pixels("flowchart LR\n    A[\" \"] --> B[\" \"]\n");
+    assert!(
+        labelled > 100,
+        "the labels are drawn: {labelled} red pixels"
+    );
+    assert_eq!(blank, 0, "nothing else is in the text colour");
+}
+
+/// A diagram taller than GPUI's bitmap cap (8192 px, 4096 logical px at
+/// 2×) keeps its own size: its bitmap is scaled down, not its layout.
+#[gpui::test]
+fn a_tall_diagram_keeps_its_size(cx: &mut TestAppContext) {
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let theme = super::style::mermaid_theme(&gpui_kit::component::Theme::default());
+    let mut source = String::from("sequenceDiagram\n");
+    for n in 0..200 {
+        source.push_str(&format!("    A->>B: message {n}\n"));
+    }
+    let diagram = super::diagrams::render_diagram(&source, &theme, &svg).expect("rendered");
+    let document = granit_core::markdown::render_mermaid(&source, &theme).unwrap();
+    let (width, height) = granit_core::markdown::mermaid_svg_size(&document).unwrap();
+    assert!(height > 4096., "taller than the cap: {height}");
+    assert!(
+        (diagram.width - width).abs() < 1.,
+        "{} vs {width}",
+        diagram.width
+    );
+    assert!(
+        (diagram.height - height).abs() / height < 0.01,
+        "{} vs {height}",
+        diagram.height
+    );
+    let bitmap = diagram.image.size(0);
+    assert!(i32::from(bitmap.height) <= 8192, "the bitmap is capped");
+}
+
 // ── Round-trip ──────────────────────────────────────────────────────────
 
 /// The edge-case fixtures of the core crate's round-trip tests, opened in

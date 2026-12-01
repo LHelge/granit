@@ -2,6 +2,7 @@ mod builder;
 mod frontmatter;
 mod highlight;
 mod links;
+mod mermaid;
 mod passages;
 mod presentation;
 mod render;
@@ -11,6 +12,10 @@ pub(crate) use builder::splice_frontmatter_scalar;
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
 pub use links::{AnchorHeading, Heading, LinkSpans, TagQuery, TagSpan, WikiLinkSpan};
+pub use mermaid::{
+    mermaid_svg_size, render_mermaid, MermaidError, MermaidTheme, MAX_MERMAID_BYTES,
+    MERMAID_DEADLINE,
+};
 pub use passages::{Passage, PASSAGE_WORDS};
 pub use presentation::{DeckBody, Slide};
 pub use render::{cave_image_path, DocumentStats};

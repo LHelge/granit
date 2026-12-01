@@ -11,6 +11,7 @@ use gpui_kit::component::{
     input::Rope,
     IconNamed as _, Theme,
 };
+use granit_core::markdown::MermaidTheme;
 use granit_types::FontConfig;
 use zorite_editor::{AlertIcons, DiagnosticStyle, LinkHoverStyle, SyntaxStyle};
 
@@ -150,6 +151,43 @@ pub fn link_hover_style(theme: &Theme, link: HoveredLink) -> LinkHoverStyle {
         },
         HoveredLink::Other => LinkHoverStyle::default(),
     }
+}
+
+/// The colours of mermaid diagrams, from the active theme: nodes on the
+/// panel surface (like code blocks) with an accent border, clusters, notes
+/// and sections on the inset surface, edges in the muted text colour, labels
+/// in the text colour. The labels keep Mermaid's own font list, which its
+/// label measurement is made for (`DIAGRAM_FONT`).
+pub fn mermaid_theme(theme: &Theme) -> MermaidTheme {
+    MermaidTheme {
+        dark: theme.is_dark(),
+        background: css_hex(ui::surface_page(theme)),
+        surface: css_hex(ui::surface_panel(theme)),
+        surface_alt: css_hex(ui::surface_inset(theme)),
+        line: css_hex(theme.muted_foreground),
+        text: css_hex(theme.foreground),
+        accent: css_hex(theme.primary),
+        font_family: DIAGRAM_FONT.into(),
+    }
+}
+
+/// The font of diagram labels: Mermaid's default list. Mermaid sizes a
+/// label's box by its own width tables for it, so another font could
+/// overflow the boxes; resvg draws the first family installed, else the
+/// system's sans-serif.
+const DIAGRAM_FONT: &str = "\"trebuchet ms\", verdana, arial, sans-serif";
+
+/// `color` as an opaque CSS `#rrggbb` (diagram colours are never
+/// translucent).
+fn css_hex(color: Hsla) -> String {
+    let rgba = gpui::Rgba::from(color);
+    let channel = |value: f32| (value.clamp(0., 1.) * 255.).round() as u8;
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        channel(rgba.r),
+        channel(rgba.g),
+        channel(rgba.b)
+    )
 }
 
 /// The icons the editor draws beside an alert's title, from the app's
