@@ -12,7 +12,9 @@ Open the note and click **Present** in the bar above it, or press `Cmd/Ctrl+Shif
 
 The slides are served by Granit itself, on your own computer only: the address is a `127.0.0.1` address with a random part that no other program or web page can guess. Presenting the same note again opens the same deck. The deck lives as long as Granit runs; it ends (the page says so) when you open another cave, restore the cave from a backup, or rename or delete the note.
 
-While the note is presented, every change you make in the editor reaches the slides a moment after you stop typing, including changes not saved yet. The browser stays on the slide you were showing. If you switch to another note, the deck keeps its last text and follows again once you edit the note again.
+While the note is presented, every change you make in the editor reaches the slides a moment after you stop typing, including changes not saved yet. The browser also follows the cursor: it shows the slide the cursor is in, with all of its [[#steps|steps]], so you can write a deck without clicking between windows. If you switch to another note, the deck keeps its last text and follows again when you come back to the note. A template set on the note outside the picker, for example by the agent, reaches the deck as well.
+
+Following is per browser tab. Once you move through the slides in a tab yourself, with a key or a click, that tab stops following the cursor and stays where you put it, so a deck shown to an audience is not moved by the editor; press `L` in it to follow again. The choice survives a reload of the tab.
 
 # Writing slides
 
@@ -51,8 +53,9 @@ A fenced code block names its language after the opening fence (` ```rust `, ` `
 | `←`, `↑`, `Page Up` | Previous slide |
 | `Home` / `End` | First / last slide |
 | `F` or `F11` | Full screen on and off |
+| `L` | Follow the editor's cursor again |
 
-A click on the right half of a slide goes forward, on the left half back; a link on a slide opens in a new tab. The slide number is part of the address (`#3`), so a reload stays on the same slide. Slides are laid out on a 1280 × 720 canvas that is scaled to fit the window; what does not fit a slide is cut off.
+A click on the right half of a slide goes forward, on the left half back; a link on a slide opens in a new tab. The slide number is part of the address (`#3`), so a reload stays on the same slide (a tab that follows the cursor goes back to the cursor's slide). Slides are laid out on a 1280 × 720 canvas that is scaled to fit the window; what does not fit a slide is cut off.
 
 # Templates {#templates}
 

@@ -117,6 +117,68 @@ fn an_edit_reaches_the_slides_after_the_pause(cx: &mut TestAppContext) {
     assert!(fetch(&url).contains("Last line."));
 }
 
+fn followed(slug: &str, cx: &mut TestAppContext) -> Option<usize> {
+    cx.update(|cx| present_ops::followed(slug, cx))
+}
+
+#[gpui::test]
+fn a_caret_move_reaches_the_server(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let body = "# One\n\ntext\n\n---\n\n# Two\n\nmore\n\n---\n\n# Three\n";
+    std::fs::write(dir.path().join("deck.md"), body).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "deck", cx);
+    app.draw(cx);
+    click_selector(&app, "note-present", cx);
+    // Presenting pushes the caret with the text: the body's start.
+    assert_eq!(followed("deck", cx), Some(0));
+
+    // A caret move alone, no edit and no pause.
+    super::update_editor(&app, cx, |editor, _, cx| {
+        editor.set_cursor(body.find("# Three").unwrap(), cx)
+    });
+    assert_eq!(followed("deck", cx), Some(2));
+    super::update_editor(&app, cx, |editor, _, cx| {
+        editor.set_cursor(body.find("more").unwrap(), cx)
+    });
+    assert_eq!(followed("deck", cx), Some(1));
+
+    // Typing a new slide: its caret travels with the text after the pause,
+    // so the slide it names is one the deck has.
+    type_at_end(&app, "\n\n---\n\n# Four\n", cx);
+    assert_eq!(followed("deck", cx), Some(2), "the caret at the old end");
+    cx.executor().advance_clock(PRESENT_PUSH_DELAY);
+    cx.run_until_parked();
+    assert_eq!(followed("deck", cx), Some(3));
+    assert!(fetch(&format!("{}/slides", deck_url("deck", cx))).contains("Four"));
+}
+
+#[gpui::test]
+fn a_template_changed_on_disk_reaches_the_deck(cx: &mut TestAppContext) {
+    let dir = cave_with_templates();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    app.draw(cx);
+    click_selector(&app, "note-present", cx);
+    let slides = format!("{}/slides", deck_url("a", cx));
+    assert!(fragment_template(&slides).contains("/builtin/"));
+
+    // An agent tool writes only the frontmatter and announces
+    // `NotesChanged`; the body and the editor are unchanged.
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.set_note_presentation("a", Some("default-dark".into())))
+            .unwrap();
+        crate::events::CaveEvents::emit(crate::events::CaveEvent::NotesChanged, cx);
+    });
+    cx.run_until_parked();
+    assert!(
+        fragment_template(&slides).ends_with("/presentations/default-dark.css"),
+        "{}",
+        fragment_template(&slides)
+    );
+}
+
 #[gpui::test]
 fn a_cave_switch_closes_every_deck(cx: &mut TestAppContext) {
     let dir = fixture_cave();

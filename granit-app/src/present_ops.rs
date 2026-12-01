@@ -6,8 +6,11 @@
 //! the deck's URL and opens it in the browser (only with
 //! [`crate::host::HostOptions::open_browser`], so never in tests). While a
 //! note is presented, the note view hands the editor's body to [`update`]
-//! after a short pause in typing; the deck is rendered on the background
-//! executor and the open pages follow. [`close_all`] runs before another
+//! after a short pause in typing, with the caret's offset, and the caret
+//! alone to [`follow`] when it moves; both go through one queue, rendered
+//! on the background executor in order, so a slide index never reaches the
+//! pages before the body it belongs to. The open pages follow the text and
+//! show the caret's slide. [`close_all`] runs before another
 //! cave is installed and before an in-place restore; a presented note that
 //! is renamed or removed has its deck closed here, from the cave events.
 //!
@@ -35,29 +38,58 @@ struct Presenter {
 
 impl Global for Presenter {}
 
-/// The editor bodies waiting to be rendered into their decks, latest per
-/// slug. A background job takes `rendering` before it drains `waiting`, so a
-/// body never lands after a newer one of the same note: a job that drained
-/// an older body has rendered it before the next job can drain the newer.
+/// The editor bodies and carets waiting to be sent to their decks, latest
+/// per slug. A background job takes `rendering` before it drains `waiting`,
+/// so a push never lands after a newer one of the same note: a job that
+/// drained an older push has sent it before the next job can drain the
+/// newer.
 #[derive(Default)]
 struct Pushes {
-    waiting: Mutex<HashMap<String, String>>,
+    waiting: Mutex<HashMap<String, Push>>,
     rendering: Mutex<()>,
 }
 
+/// What waits to be sent to one deck.
+#[derive(Default)]
+struct Push {
+    /// The editor's body, to render.
+    body: Option<String>,
+    /// The caret's byte offset in the editor's body: in `body` when one
+    /// waits, else in the body last sent. Sent after `body`, so the slide
+    /// it names is one of the deck's.
+    caret: Option<usize>,
+}
+
 impl Pushes {
-    /// Render every waiting body into its deck.
+    /// Queue `push` for `slug`: a body replaces a waiting one (with its
+    /// caret), a caret alone keeps a waiting body.
+    fn queue(&self, slug: &str, push: Push) {
+        let mut waiting = self.waiting.lock().unwrap_or_else(|err| err.into_inner());
+        let entry = waiting.entry(slug.to_lowercase()).or_default();
+        if push.body.is_some() {
+            *entry = push;
+        } else if push.caret.is_some() {
+            entry.caret = push.caret;
+        }
+    }
+
+    /// Send every waiting push to its deck: the body first, then the caret.
     fn render(&self, server: &PresentationServer) {
         let _rendering = self.rendering.lock().unwrap_or_else(|err| err.into_inner());
-        let waiting: Vec<(String, String)> = self
+        let waiting: Vec<(String, Push)> = self
             .waiting
             .lock()
             .unwrap_or_else(|err| err.into_inner())
             .drain()
             .collect();
-        for (slug, body) in waiting {
-            if let Err(err) = server.update(&slug, &body) {
-                warn!("Could not update the presentation of {slug}: {err}");
+        for (slug, push) in waiting {
+            if let Some(body) = &push.body {
+                if let Err(err) = server.update(&slug, body) {
+                    warn!("Could not update the presentation of {slug}: {err}");
+                }
+            }
+            if let Some(caret) = push.caret {
+                server.follow(&slug, caret);
             }
         }
     }
@@ -143,9 +175,41 @@ pub fn present(slug: &str, cx: &mut App) -> Result<String, PresentError> {
 }
 
 /// Render `body` (the editor's body of `slug`, without frontmatter) into
-/// the note's deck on the background executor. Nothing happens for a note
-/// that is not presented.
-pub fn update(slug: &str, body: String, cx: &mut App) {
+/// the note's deck on the background executor, then show the slide holding
+/// `caret` (the editor's caret, a byte offset in `body`; `None` before the
+/// editor is installed) in the pages that follow the editor. Nothing
+/// happens for a note that is not presented.
+pub fn update(slug: &str, body: String, caret: Option<usize>, cx: &mut App) {
+    send(
+        slug,
+        Push {
+            body: Some(body),
+            caret,
+        },
+        cx,
+    );
+}
+
+/// The caret of the editor of `slug` moved to the byte offset `caret` of
+/// the body last given to [`update`] (the caller has no newer body waiting
+/// to be pushed): the pages that follow the editor show the slide holding
+/// it. Ordered with [`update`], on the background executor; the pages hear
+/// of it only when the slide changes. Nothing happens for a note that is
+/// not presented.
+pub fn follow(slug: &str, caret: usize, cx: &mut App) {
+    send(
+        slug,
+        Push {
+            body: None,
+            caret: Some(caret),
+        },
+        cx,
+    );
+}
+
+/// Queue `push` for the deck of `slug` and send it on the background
+/// executor.
+fn send(slug: &str, push: Push, cx: &mut App) {
     let Some(server) = running(cx) else {
         return;
     };
@@ -153,13 +217,15 @@ pub fn update(slug: &str, body: String, cx: &mut App) {
         return;
     }
     let pushes = cx.global::<Presenter>().pushes.clone();
-    pushes
-        .waiting
-        .lock()
-        .unwrap_or_else(|err| err.into_inner())
-        .insert(slug.to_lowercase(), body);
+    pushes.queue(slug, push);
     cx.background_spawn(async move { pushes.render(&server) })
         .detach();
+}
+
+/// The slide the pages of `slug` were last told the caret is in.
+#[cfg(test)]
+pub fn followed(slug: &str, cx: &App) -> Option<usize> {
+    running(cx).and_then(|server| server.followed(slug))
 }
 
 /// Whether the note `slug` is presented. Cheap, and false while the server

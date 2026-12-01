@@ -2,10 +2,10 @@
 id: eut
 title: "Presentations: present a note as slides in the browser"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-12-01T17:03:34.455800057Z"
-updated: "2026-12-01T17:03:34.455800057Z"
+updated: "2026-12-01T18:22:05.073122918Z"
 tags:
   - presentations
 ---

@@ -11,6 +11,13 @@
 //! once. Leaving the note pushes a scheduled one at once
 //! ([`NoteView::push_to_presentation_now`]). A note that is not presented
 //! schedules nothing.
+//!
+//! Every push carries the editor's caret, and a caret move without an edit
+//! sends the caret alone ([`NoteView::present_caret`]), so the pages that
+//! follow the editor show the slide the caret is in. Both go through
+//! [`present_ops`]' one queue, in order. On every `CaveEvent::NotesChanged`
+//! the open presented note's text is pushed again, so a template changed
+//! on disk by anything but the picker reaches its deck.
 
 use std::time::Duration;
 
@@ -79,10 +86,14 @@ impl NoteView {
         }));
     }
 
-    /// The editor was (re)installed with the note's body from disk (opened,
-    /// or reloaded after a change on disk: a ticked todo, a kept agent
-    /// change, a rewritten link): loading a body emits no `Changed`, so a
-    /// presented note's slides get it here.
+    /// Push the editor's text now, if the note is presented: the editor
+    /// was (re)installed with the note's body from disk (opened, or
+    /// reloaded after a change on disk: a ticked todo, a kept agent change,
+    /// a rewritten link), which emits no `Changed`; or the note's
+    /// frontmatter may have changed (a template picked, or any
+    /// `CaveEvent::NotesChanged`, such as an agent tool's `presentation`
+    /// argument), which the server reads from disk only when it renders.
+    /// An unchanged rendering sends the pages nothing.
     pub(super) fn push_loaded_to_presentation(&mut self, cx: &mut Context<Self>) {
         let Some(slug) = self.presentable_slug() else {
             return;
@@ -103,8 +114,33 @@ impl NoteView {
         }
     }
 
-    /// Hand the editor's text of `slug` to its slides, if `slug` is still
-    /// the open note.
+    /// The caret moved without an edit: the presented note's slides show
+    /// the slide it is in. With a push scheduled (an edit not yet sent), that
+    /// push carries the caret, since this offset is in text the slides do
+    /// not have yet.
+    pub(super) fn present_caret(&mut self, cx: &mut Context<Self>) {
+        if self.present_push.is_some() {
+            return;
+        }
+        let Some(slug) = self.presentable_slug() else {
+            return;
+        };
+        if !present_ops::is_presented(&slug, cx) {
+            return;
+        }
+        if let Some(caret) = self.caret(cx) {
+            present_ops::follow(&slug, caret, cx);
+        }
+    }
+
+    /// The editor's caret, a byte offset in its text; `None` before the
+    /// editor is installed.
+    fn caret(&self, cx: &Context<Self>) -> Option<usize> {
+        self.editor.as_ref().map(|editor| editor.read(cx).cursor())
+    }
+
+    /// Hand the editor's text of `slug` and its caret to its slides, if
+    /// `slug` is still the open note.
     fn push_to_presentation(&mut self, slug: &str, cx: &mut Context<Self>) {
         if self.presentable_slug().as_deref() != Some(slug) {
             return;
@@ -113,6 +149,7 @@ impl NoteView {
             return;
         };
         let text = text.to_string();
-        present_ops::update(slug, text, cx);
+        let caret = self.caret(cx);
+        present_ops::update(slug, text, caret, cx);
     }
 }

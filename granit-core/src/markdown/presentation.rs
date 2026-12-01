@@ -41,6 +41,12 @@
 //! `---` directly under a line of text as a setext heading underline, so a
 //! separator needs a blank line before it.
 //!
+//! The split also tells which slide a body byte offset (the editor's caret)
+//! is in: [`Markdown::slide_at`] / [`DeckBody::slide_at`], from each kept
+//! slide's [`Slide::end`]. An offset on a separator belongs to the slide it
+//! closes, one in a dropped empty slide to the next kept slide (the last
+//! one after it).
+//!
 //! # Content rules
 //!
 //! Wiki-links flatten to their label text, task checkboxes render disabled,
@@ -121,6 +127,19 @@
 //! stylesheet fades and raises a step in (`.step:not(.step-shown)` is
 //! transparent, hidden and a little lower); a template overrides it.
 //!
+//! # Following the editor
+//!
+//! A `follow` server-sent event (data: a slide index) names the slide the
+//! editor's caret is in. A page that follows goes there like any navigation
+//! (with the entered slide's transition), all of its steps revealed. Each
+//! browser tab follows on its own: it stops once the presenter navigates in
+//! it by key or click (not by a URL hash change or fullscreen) and resumes
+//! with `l`, which also goes to the slide last named; the choice is kept
+//! in the tab's `sessionStorage`, so a reload keeps it. A `follow` that
+//! arrives while a live update is fetched is applied after it, and a
+//! following tab shows the followed slide complete again after every live
+//! update, so a step typed on it appears.
+//!
 //! # Transitions
 //!
 //! When navigation changes the slide, the script reads the entered slide's
@@ -180,6 +199,12 @@ pub struct Slide {
     pub chapter: Option<String>,
     /// Layout classes from the first heading's `{.class}` attributes.
     pub classes: Vec<String>,
+    /// Byte offset in the body where the slide's source ends: just past the
+    /// separator that closes it, or the body's end for the last slide. The
+    /// slide holds the body bytes from the previous slide's `end` up to this
+    /// one, dropped empty slides before it included (see
+    /// [`Markdown::slide_at`]). Not part of [`Slide::hash`].
+    pub end: usize,
 }
 
 impl Markdown<'_> {
@@ -190,20 +215,33 @@ impl Markdown<'_> {
         let mut options = base_options();
         options.insert(Options::ENABLE_WIKILINKS);
         let image_base = self.image_base();
+        let body = self.body();
 
         let mut slides = Vec::new();
         let mut chapter: Option<String> = None;
         let mut current: Vec<Event> = Vec::new();
-        for event in Parser::new_ext(self.body(), options) {
+        for (event, range) in Parser::new_ext(body, options).into_offset_iter() {
             if matches!(event, Event::Rule) {
                 let events = std::mem::take(&mut current);
-                push_slide(&mut slides, events, image_base, &mut chapter);
+                push_slide(&mut slides, events, range.end, image_base, &mut chapter);
             } else {
                 current.push(event);
             }
         }
-        push_slide(&mut slides, current, image_base, &mut chapter);
+        push_slide(&mut slides, current, body.len(), image_base, &mut chapter);
+        // Empty slides after the last kept one belong to it.
+        if let Some(last) = slides.last_mut() {
+            last.end = body.len();
+        }
         slides
+    }
+
+    /// The index of the slide holding the body byte `offset` (an editor
+    /// caret), from the same split as [`Self::render_slides`]: an offset in
+    /// a dropped empty slide belongs to the next kept one, an offset on a
+    /// separator to the slide it closes. `None` for a body without slides.
+    pub fn slide_at(&self, offset: usize) -> Option<usize> {
+        slide_index(&self.render_slides(), offset)
     }
 
     /// Assemble the standalone presentation page.
@@ -257,7 +295,28 @@ pub struct DeckBody {
     pub slides: Vec<Slide>,
 }
 
+/// The index among `slides` (as [`Markdown::render_slides`] returns them)
+/// of the slide holding the body byte `offset`: the first whose
+/// [`Slide::end`] lies past it, else the last. `None` without slides.
+fn slide_index(slides: &[Slide], offset: usize) -> Option<usize> {
+    if slides.is_empty() {
+        return None;
+    }
+    Some(
+        slides
+            .iter()
+            .position(|slide| offset < slide.end)
+            .unwrap_or(slides.len() - 1),
+    )
+}
+
 impl DeckBody {
+    /// The index of the slide holding the body byte `offset` (see
+    /// [`Markdown::slide_at`]), `None` for a deck without slides.
+    pub fn slide_at(&self, offset: usize) -> Option<usize> {
+        slide_index(&self.slides, offset)
+    }
+
     /// The `<section>`s of the slides, the one at `active` with the
     /// `active` class.
     fn sections(&self, active: Option<usize>) -> String {
@@ -342,6 +401,7 @@ impl Slide {
 fn push_slide(
     slides: &mut Vec<Slide>,
     events: Vec<Event>,
+    end: usize,
     image_base: Option<ImageBase>,
     chapter: &mut Option<String>,
 ) {
@@ -363,6 +423,7 @@ fn push_slide(
         heading: headings.into_iter().next().map(|(_, text)| text),
         chapter: chapter.clone(),
         classes,
+        end,
     });
 }
 
@@ -623,6 +684,67 @@ mod tests {
         assert!(Markdown::new("---\n\n---\n").render_slides().is_empty());
     }
 
+    // ── Slide of an offset ────────────────────────────────────────────
+
+    #[test]
+    fn test_slide_at_maps_offsets_to_the_slide_holding_them() {
+        let md = "# One\n\ntext\n\n---\n\n# Two\n\n---\n\n# Three\n";
+        let doc = Markdown::new(md);
+        let at = |needle: &str| md.find(needle).unwrap();
+        assert_eq!(doc.slide_at(0), Some(0), "the body's start");
+        assert_eq!(doc.slide_at(at("text")), Some(0));
+        // On a separator: the slide it closes; right after it, the next.
+        let first_rule = at("---");
+        assert_eq!(doc.slide_at(first_rule), Some(0));
+        assert_eq!(doc.slide_at(first_rule + 2), Some(0));
+        assert_eq!(doc.slide_at(at("# Two")), Some(1));
+        assert_eq!(doc.slide_at(at("# Three")), Some(2));
+        assert_eq!(doc.slide_at(md.len()), Some(2), "the body's end");
+        assert_eq!(doc.slide_at(md.len() + 10), Some(2), "past the end");
+    }
+
+    #[test]
+    fn test_slide_at_ignores_separators_in_code_and_tables() {
+        let md = "# One\n\n```\n---\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\n# Two\n";
+        let doc = Markdown::new(md);
+        assert_eq!(doc.slide_at(md.find("|---|").unwrap()), Some(0));
+        assert_eq!(doc.slide_at(md.find("```\n---").unwrap() + 4), Some(0));
+        assert_eq!(doc.slide_at(md.find("| 1 |").unwrap()), Some(0));
+        assert_eq!(doc.slide_at(md.find("# Two").unwrap()), Some(1));
+    }
+
+    #[test]
+    fn test_slide_at_maps_an_empty_slide_to_the_next_kept_one() {
+        // Slides: (empty) | One | (comment only) | Two | (empty)
+        let md = "\n\n---\n\n# One\n\n---\n\n<!-- notes -->\n\n---\n\n# Two\n\n---\n\n";
+        let doc = Markdown::new(md);
+        assert_eq!(doc.render_slides().len(), 2);
+        assert_eq!(doc.slide_at(0), Some(0), "leading empty slide");
+        assert_eq!(doc.slide_at(md.find("<!--").unwrap()), Some(1));
+        assert_eq!(doc.slide_at(md.find("# Two").unwrap()), Some(1));
+        assert_eq!(doc.slide_at(md.len() - 1), Some(1), "trailing empty slide");
+        assert_eq!(Markdown::new("").slide_at(0), None);
+        assert_eq!(Markdown::new("---\n\n---\n").slide_at(3), None);
+    }
+
+    #[test]
+    fn test_slide_at_counts_from_the_body_after_frontmatter() {
+        let md = "---\npresentation: x\n---\n# One\n\n---\n\n# Two\n";
+        let doc = Markdown::new(md);
+        let body = doc.body();
+        assert!(body.starts_with("# One"), "{body}");
+        assert_eq!(doc.slide_at(0), Some(0));
+        assert_eq!(doc.slide_at(body.find("# Two").unwrap()), Some(1));
+        // The deck the server keeps maps the same way.
+        let deck = Markdown::body_only(body).render_deck("t", None);
+        assert_eq!(deck.slide_at(body.find("# Two").unwrap()), Some(1));
+        // The end is no part of the hash: a slide that moved keeps it.
+        let moved =
+            Markdown::body_only("intro\n\n---\n\n# One\n\n---\n\n# Two\n").render_deck("t", None);
+        assert_eq!(moved.slides[1].hash(), deck.slides[0].hash());
+        assert_ne!(moved.slides[1].end, deck.slides[0].end);
+    }
+
     #[test]
     fn test_frontmatter_is_stripped() {
         let md = "---\ntags: [x]\npresentation: dark\n---\n# Title\n\n---\n\nBody\n";
@@ -785,6 +907,10 @@ mod tests {
             "startViewTransition",
             "skipTransition",
             "prefers-reduced-motion",
+            // Following the editor (see the module docs).
+            "addEventListener(\"follow\"",
+            "case \"l\":",
+            "sessionStorage",
         ] {
             assert!(PAGE_SCRIPT.contains(needle), "{needle}");
         }
