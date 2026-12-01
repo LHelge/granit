@@ -211,6 +211,8 @@ pub enum FolderRole {
     Brain,
     /// The daily-note folder (`daily_note_folder`).
     Daily,
+    /// The images folder (`AppConfig::images_folder`).
+    Images,
 }
 
 impl FolderRole {
@@ -220,25 +222,29 @@ impl FolderRole {
             FolderRole::Plain => "plain",
             FolderRole::Brain => "brain",
             FolderRole::Daily => "daily",
+            FolderRole::Images => "images",
         }
     }
 }
 
-/// The two configured folders with a role, read once per explorer refresh.
+/// The configured folders with a role, read once per explorer refresh.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpecialFolders {
     brain: Option<String>,
     daily: String,
+    images: Option<String>,
 }
 
 impl SpecialFolders {
     /// The roles of the brain folder (`AgentConfig::brain_folder()`, the
-    /// normalized setting) and the daily-note folder (`daily_note_folder`
-    /// as stored).
-    pub fn new(brain: Option<&str>, daily: &str) -> Self {
+    /// normalized setting), the daily-note folder (`daily_note_folder` as
+    /// stored) and the images folder (`AppConfig::images_folder()`, the
+    /// normalized setting).
+    pub fn new(brain: Option<&str>, daily: &str, images: Option<&str>) -> Self {
         Self {
             brain: brain.map(str::to_string),
             daily: daily.to_string(),
+            images: images.map(str::to_string),
         }
     }
 
@@ -246,16 +252,16 @@ impl SpecialFolders {
     /// must be the configured one ([`granit_core::cave::same_folder`], the
     /// rule the brain's review check uses), so neither a subfolder nor a
     /// nested folder of the same name matches, and blank or the cave root
-    /// names none. The brain wins when both settings name the same folder.
+    /// names none. When settings name the same folder, the brain wins, then
+    /// the daily-note folder, then the images folder.
     pub fn role(&self, path: &str) -> FolderRole {
-        if self
-            .brain
-            .as_deref()
-            .is_some_and(|brain| same_folder(path, brain))
-        {
+        let is = |folder: Option<&str>| folder.is_some_and(|folder| same_folder(path, folder));
+        if is(self.brain.as_deref()) {
             FolderRole::Brain
-        } else if same_folder(path, &self.daily) {
+        } else if is(Some(&self.daily)) {
             FolderRole::Daily
+        } else if is(self.images.as_deref()) {
+            FolderRole::Images
         } else {
             FolderRole::Plain
         }
@@ -268,7 +274,7 @@ mod tests {
 
     #[test]
     fn special_folders_match_the_whole_normalized_path() {
-        let folders = SpecialFolders::new(Some("./Brain/"), "/Journal\\2026/");
+        let folders = SpecialFolders::new(Some("./Brain/"), "/Journal\\2026/", Some("assets/img"));
         assert_eq!(folders.role("Brain"), FolderRole::Brain);
         assert_eq!(folders.role("brain"), FolderRole::Brain, "any case");
         assert_eq!(folders.role("journal/2026"), FolderRole::Daily);
@@ -276,26 +282,35 @@ mod tests {
         assert_eq!(folders.role("work/Brain"), FolderRole::Plain, "nested");
         assert_eq!(folders.role("Brainstorm"), FolderRole::Plain);
         assert_eq!(folders.role("Journal"), FolderRole::Plain, "a parent");
+        assert_eq!(folders.role("Assets/IMG"), FolderRole::Images);
+        assert_eq!(folders.role("assets"), FolderRole::Plain, "a parent");
+        assert_eq!(
+            folders.role("assets/img/x"),
+            FolderRole::Plain,
+            "a subfolder"
+        );
         assert_eq!(
             folders.role(" Brain"),
             FolderRole::Plain,
             "a folder name is not trimmed, as in the review check"
         );
 
-        let nested = SpecialFolders::new(Some("work/brain"), "Daily");
+        let nested = SpecialFolders::new(Some("work/brain"), "Daily", None);
         assert_eq!(nested.role("work/brain"), FolderRole::Brain);
         assert_eq!(nested.role("brain"), FolderRole::Plain);
     }
 
     #[test]
-    fn the_brain_wins_and_the_root_is_never_special() {
-        let same = SpecialFolders::new(Some("notes"), "Notes/");
+    fn the_brain_wins_then_the_daily_notes_and_the_root_is_never_special() {
+        let same = SpecialFolders::new(Some("notes"), "Notes/", Some("NOTES"));
         assert_eq!(same.role("notes"), FolderRole::Brain);
+        let daily = SpecialFolders::new(None, "Notes/", Some("notes"));
+        assert_eq!(daily.role("notes"), FolderRole::Daily);
 
-        let none = SpecialFolders::new(None, "");
+        let none = SpecialFolders::new(None, "", None);
         assert_eq!(none.role("Daily"), FolderRole::Plain);
         assert_eq!(none.role(""), FolderRole::Plain);
-        let root = SpecialFolders::new(Some("/"), ".");
+        let root = SpecialFolders::new(Some("/"), ".", Some(""));
         assert_eq!(root.role(""), FolderRole::Plain);
         assert_eq!(root.role("Daily"), FolderRole::Plain);
     }

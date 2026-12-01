@@ -643,20 +643,14 @@ impl AgentConfig {
     }
 
     /// The brain folder as a cave-relative path: [`AgentConfig::brain_folder`]
-    /// (the field) split on `/` or `\`, each part trimmed of whitespace,
-    /// empty and `.` parts dropped, joined with `/` (`./Brain/` is `Brain`);
-    /// `None` when unset or nothing is left. The cave root is therefore
+    /// (the field) normalized by [`crate::folder_setting`]: split on `/` or
+    /// `\`, each part trimmed of whitespace, empty and `.` parts dropped,
+    /// joined with `/` (`./Brain/` is `Brain`); `None` when unset or nothing
+    /// is left. The cave root is therefore
     /// never the brain folder, which would switch the review off for every
     /// note.
     pub fn brain_folder(&self) -> Option<String> {
-        let parts: Vec<&str> = self
-            .brain_folder
-            .as_deref()?
-            .split(['/', '\\'])
-            .map(str::trim)
-            .filter(|part| !part.is_empty() && *part != ".")
-            .collect();
-        (!parts.is_empty()).then(|| parts.join("/"))
+        crate::folder_setting(self.brain_folder.as_deref())
     }
 
     /// Add an Ollama provider with its default URL at the end.

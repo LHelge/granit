@@ -79,6 +79,9 @@ agent_panel:
 daily_note_folder: "Daily"
 daily_note_template_slug: "daily-template"
 
+# Images
+images_folder: Images
+
 # Cloud backups
 backup:
   backend_url: "https://backup.example.com"
@@ -193,6 +196,18 @@ on the **Notes** page of the settings; see [[daily-notes]] for the feature itsel
   notes are stored.
 - `daily_note_template_slug` (string, optional) — slug of a template used to seed a new daily note.
   Omit the key (or set it to `null`) to create blank daily notes.
+
+# Images folder {#images-folder}
+
+- `images_folder` (string, optional, not written while unset) — a folder, relative to the cave
+  root (e.g. `Images` or `assets/img`), where images you paste or drop into a note are saved.
+  Unset, an image is saved beside its note. Extra `/` and `.` parts are ignored (`./Images/` is
+  `Images`) and the folder is matched by name ignoring case; a blank value, `/` or `.` means none.
+  The folder need not exist yet: it is created with the first image saved in it.
+
+It is the **Images folder** picker on the **Notes** page of the settings, which offers "None" and
+the cave's folders and saves at once; the [[explorer]] marks the folder with an image icon. The
+setting is a name: renaming the folder does not change it.
 
 # Backup
 

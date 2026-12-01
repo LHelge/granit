@@ -166,7 +166,7 @@ impl Explorer {
                 }
                 this.refresh(cx);
             }),
-            // A changed brain or daily-note folder moves their icons.
+            // A changed brain, daily-note or images folder moves their icons.
             cx.subscribe(&ConfigEvents::entity(cx), |this, _, _: &ConfigEvent, cx| {
                 this.read_special_folders(cx);
             }),
@@ -229,7 +229,7 @@ impl Explorer {
         self.read_special_folders(cx);
     }
 
-    /// Read the brain and daily-note folders from the config (once, not per
+    /// Read the brain, daily-note and images folders from the config (once, not per
     /// row) and redraw.
     fn read_special_folders(&mut self, cx: &mut Context<Self>) {
         self.special = {
@@ -238,6 +238,7 @@ impl Explorer {
             SpecialFolders::new(
                 config.agent.brain_folder().as_deref(),
                 &config.daily_note_folder,
+                config.images_folder().as_deref(),
             )
         };
         cx.notify();

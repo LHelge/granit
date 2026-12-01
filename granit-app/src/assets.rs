@@ -55,6 +55,7 @@ pub enum AppIcon {
     Pencil,
     CloudUpload,
     Brain,
+    Image,
     Zap,
     Keyboard,
     Info,
@@ -99,7 +100,7 @@ pub fn provider_icon(provider_type: &str) -> AppIcon {
 }
 
 impl AppIcon {
-    const ALL: [AppIcon; 38] = [
+    const ALL: [AppIcon; 39] = [
         AppIcon::FilePlus,
         AppIcon::FolderPlus,
         AppIcon::PanelRight,
@@ -120,6 +121,7 @@ impl AppIcon {
         AppIcon::Pencil,
         AppIcon::CloudUpload,
         AppIcon::Brain,
+        AppIcon::Image,
         AppIcon::Zap,
         AppIcon::Keyboard,
         AppIcon::Info,
@@ -162,6 +164,7 @@ impl AppIcon {
             AppIcon::Pencil => "pencil",
             AppIcon::CloudUpload => "cloud-upload",
             AppIcon::Brain => "brain",
+            AppIcon::Image => "image",
             AppIcon::Zap => "zap",
             AppIcon::Keyboard => "keyboard",
             AppIcon::Info => "info",
@@ -232,6 +235,7 @@ impl AppIcon {
             AppIcon::Pencil => icondata_lu::LuPencil,
             AppIcon::CloudUpload => icondata_lu::LuCloudUpload,
             AppIcon::Brain => icondata_lu::LuBrain,
+            AppIcon::Image => icondata_lu::LuImage,
             AppIcon::Zap => icondata_lu::LuZap,
             AppIcon::Keyboard => icondata_lu::LuKeyboard,
             AppIcon::Info => icondata_lu::LuInfo,

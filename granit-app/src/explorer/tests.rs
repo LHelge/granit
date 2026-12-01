@@ -42,7 +42,7 @@ fn folder_icons(app: &App, paths: &[&str], cx: &mut TestAppContext) -> Vec<Strin
     paths
         .iter()
         .map(|path| {
-            ["plain", "brain", "daily"]
+            ["plain", "brain", "daily", "images"]
                 .into_iter()
                 .find(|role| painted(app, format!("explorer-folder-icon-{role}-{path}"), cx))
                 .map_or_else(|| format!("none:{path}"), |role| format!("{role}:{path}"))
@@ -133,6 +133,65 @@ fn the_brain_and_daily_note_folders_have_their_own_icons(cx: &mut TestAppContext
         config.agent.brain_folder = Some("gone".into());
         config.daily_note_folder = "missing".into();
     });
+    assert!(folder_icons(&app, &paths, cx)
+        .iter()
+        .all(|icon| icon.starts_with("plain:")));
+}
+
+#[gpui::test]
+fn the_images_folder_has_its_own_icon(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    for path in ["assets/img/x.md", "img/y.md"] {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, "# Note\n").unwrap();
+    }
+    let app = App::with_cave(dir.path(), cx);
+    for slug in ["x", "y"] {
+        app.update_workspace(cx, |workspace, cx| {
+            workspace.open_note(Some(slug.into()), cx)
+        });
+    }
+    let paths = ["assets", "assets/img", "img", "sub"];
+    assert!(folder_icons(&app, &paths, cx)
+        .iter()
+        .all(|icon| icon.starts_with("plain:")));
+
+    let update = |cx: &mut TestAppContext, f: fn(&mut granit_types::AppConfig)| {
+        cx.update(|cx| crate::config_ops::update_config(cx, f))
+            .unwrap();
+    };
+    // As typed in the config: any case, stray separators; only the whole
+    // path, not a nested folder of the same name.
+    update(cx, |config| {
+        config.images_folder = Some("./Assets/IMG/".into())
+    });
+    assert_eq!(
+        folder_icons(&app, &paths, cx),
+        [
+            "plain:assets",
+            "images:assets/img",
+            "plain:img",
+            "plain:sub"
+        ]
+    );
+
+    // The brain wins, then the daily-note folder.
+    update(cx, |config| {
+        config.images_folder = Some("sub".into());
+        config.daily_note_folder = "sub".into();
+    });
+    assert_eq!(folder_icons(&app, &["sub"], cx), ["daily:sub"]);
+    update(cx, |config| config.agent.brain_folder = Some("sub".into()));
+    assert_eq!(folder_icons(&app, &["sub"], cx), ["brain:sub"]);
+    update(cx, |config| {
+        config.agent.brain_folder = None;
+        config.daily_note_folder = "Daily".into();
+    });
+    assert_eq!(folder_icons(&app, &["sub"], cx), ["images:sub"]);
+
+    // Unset, every folder is plain again.
+    update(cx, |config| config.images_folder = None);
     assert!(folder_icons(&app, &paths, cx)
         .iter()
         .all(|icon| icon.starts_with("plain:")));

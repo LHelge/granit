@@ -16,13 +16,15 @@ use gpui_kit::component::{
     setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage},
     ActiveTheme as _, Disableable as _, IconName, Side, Sizable as _,
 };
-use granit_core::cave::same_folder;
 use granit_types::{
     AppConfig, ProviderConfig, ProviderEntry, RagConfig, ToolInfo, DEFAULT_SYSTEM_PROMPT_TEMPLATE,
     EMBEDDING_MODELS,
 };
 
-use super::fields::{decimal_field, number_field, text_field, TextFieldOptions};
+use super::fields::{
+    decimal_field, folder_choices, folder_field, number_field, text_field, FolderChoices,
+    TextFieldOptions,
+};
 use super::{getter, SettingsCtx};
 use crate::assets::{provider_icon, AppIcon};
 use crate::config_ops;
@@ -141,103 +143,23 @@ fn note_edits_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String>)
         )
 }
 
-/// The brain folder picker's choices, as (value, label), and the value of
-/// the one that is checked.
-pub(super) struct BrainFolderChoices {
-    pub options: Vec<(SharedString, SharedString)>,
-    pub selected: SharedString,
+/// The brain folder picker's choices ([`folder_choices`] of the normalized
+/// setting): "None", then the cave's folders.
+pub(super) fn brain_folder_choices(folders: Vec<String>, config: &AppConfig) -> FolderChoices {
+    folder_choices(folders, config.agent.brain_folder())
 }
 
-/// "None" (the empty value, which unsets the brain folder: never the cave
-/// root), then the cave's folders. The configured folder is checked where a
-/// listed folder is the same ([`same_folder`]: a stored `./Brain/` checks
-/// `Brain`); one that does not exist stays selectable under "None", as typed
-/// minus its stray separators, as the daily-note folder's picker keeps its
-/// folder.
-pub(super) fn brain_folder_choices(folders: Vec<String>, config: &AppConfig) -> BrainFolderChoices {
-    let configured = config.agent.brain_folder();
-    let mut options: Vec<(SharedString, SharedString)> =
-        vec![(SharedString::default(), "None".into())];
-    let mut selected = SharedString::default();
-    for folder in folders {
-        if configured
-            .as_deref()
-            .is_some_and(|brain| same_folder(&folder, brain))
-        {
-            selected = folder.clone().into();
-        }
-        options.push((folder.clone().into(), folder.into()));
-    }
-    if let Some(brain) = configured.filter(|_| selected.is_empty()) {
-        selected = brain.clone().into();
-        options.insert(1, (brain.clone().into(), brain.into()));
-    }
-    BrainFolderChoices { options, selected }
-}
-
-/// The brain folder picker: the Kit's scrollable dropdown, as a custom field
-/// so that tests find the button (`brain-folder`) and the menu's rows
-/// (`brain-folder-none`, `brain-folder-<folder>`). A pick saves at once; the
-/// folder already configured (in any spelling) leaves the config as it is.
-fn brain_folder_field(
-    ctx: &SettingsCtx,
-    choices: BrainFolderChoices,
-) -> SettingField<SharedString> {
-    let set = Rc::new(ctx.setter(|config, folder: SharedString| {
-        if folder.is_empty() {
-            config.agent.brain_folder = None;
-        } else if !config
-            .agent
-            .brain_folder()
-            .is_some_and(|brain| same_folder(&folder, &brain))
-        {
-            config.agent.brain_folder = Some(folder.to_string());
-        }
-    }));
-    let BrainFolderChoices { options, selected } = choices;
-    SettingField::render(move |render, _, _| {
-        let label = options
-            .iter()
-            .find(|(value, _)| *value == selected)
-            .map(|(_, label)| label.clone())
-            .unwrap_or_else(|| selected.clone());
-        let (options, selected, set) = (options.clone(), selected.clone(), set.clone());
-        Button::new("brain-folder")
-            .outline()
-            .with_size(render.size())
-            .when(render.layout() == Axis::Vertical, |button| button.w_full())
-            .disabled(render.is_disabled())
-            .accessibility_label(format!("Brain folder: {label}"))
-            .dropdown_caret(true)
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .child(label)
-                    .debug_selector(|| "brain-folder".into()),
-            )
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
-                let menu = options.iter().fold(menu, |menu, (value, label)| {
-                    let selector = if value.is_empty() {
-                        "brain-folder-none".to_string()
-                    } else {
-                        format!("brain-folder-{value}")
-                    };
-                    let (value, label, set) = (value.clone(), label.clone(), set.clone());
-                    menu.item(
-                        PopupMenuItem::element(move |_, _| {
-                            let selector = selector.clone();
-                            div()
-                                .child(label.clone())
-                                .debug_selector(move || selector.clone())
-                        })
-                        .checked(value == selected)
-                        .on_click(move |_, _, cx| set(value.clone(), cx)),
-                    )
-                });
-                menu.scrollable(true)
-            })
-    })
+/// The brain folder picker ([`folder_field`]; selectors `brain-folder`,
+/// `brain-folder-none`, `brain-folder-<folder>`).
+fn brain_folder_field(ctx: &SettingsCtx, choices: FolderChoices) -> SettingField<SharedString> {
+    folder_field(
+        ctx,
+        "brain-folder",
+        "Brain folder",
+        choices,
+        |config| config.agent.brain_folder(),
+        |config, folder| config.agent.brain_folder = folder,
+    )
 }
 
 fn prompt_group(ctx: &SettingsCtx, prompt: &Entity<TextareaState>) -> SettingGroup {

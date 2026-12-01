@@ -12,8 +12,8 @@ pub use agent::{
 };
 pub use backup::{BackupConfig, BackupStage, RestoreStage, RestoreTarget};
 pub use config::{
-    Accent, AppConfig, DarkFlavour, FontConfig, PanelConfig, SidebarConfig, SizeRange, ThemeChoice,
-    ICON_SIZE, RAIL_ICON_SIZE, SIDEBAR_ITEM_SIZE,
+    folder_setting, Accent, AppConfig, DarkFlavour, FontConfig, PanelConfig, SidebarConfig,
+    SizeRange, ThemeChoice, ICON_SIZE, RAIL_ICON_SIZE, SIDEBAR_ITEM_SIZE,
 };
 pub use document::{
     ContentMatch, Document, DocumentMeta, Frontmatter, RenderedDocument, TagMap, TodoItem, TodoList,
