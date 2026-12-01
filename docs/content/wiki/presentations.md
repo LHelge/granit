@@ -88,3 +88,57 @@ The numbers work in `calc()` and `counter-reset`, the strings in `content:`, for
 ```
 
 When the note changes, the page replaces only the slides whose content changed, so a template must not rely on state kept in a slide's elements.
+
+## Transitions {#transitions}
+
+Slides change instantly unless the template picks a transition with the `--transition` property, on `:root` for the whole deck or on a slide class for some slides: `none` (the default), `fade`, `slide` or `zoom`. `--transition-duration` sets its length (default `400ms`). The slide being entered decides which transition runs.
+
+```css
+:root {
+  --transition: fade;
+  --transition-duration: 300ms;
+}
+
+/* Slides whose first heading has {.chapter} slide in. */
+.slide.chapter {
+  --transition: slide;
+}
+```
+
+`slide` moves the deck left going forward and right going back; `zoom` grows the old slide away going forward and shrinks it going back. Transitions run in browsers with view transitions (current Chrome, Edge, Safari and Firefox); elsewhere, and when the system asks for reduced motion, the slide changes instantly. While a transition runs, `<html>` has `data-transition` (the name) and `data-direction` (`forward` or `back`), so a template can write its own animations for `::view-transition-old(root)` and `::view-transition-new(root)`. Pressing a key during a transition finishes it at once and goes on, so no slide is skipped.
+
+An element with a `view-transition-name` moves smoothly from its place on one slide to its place on the next, for example the heading:
+
+```css
+.slide h1,
+.slide h2 {
+  view-transition-name: slide-heading;
+}
+```
+
+A live update after an edit never runs a transition.
+
+## Step-by-step lists {#steps}
+
+Put `{.steps}` after a slide's first heading to show its list one item at a time:
+
+```markdown
+## Next steps {.steps}
+
+- Hire two engineers
+- Ship the beta
+  - Nested items appear with their parent
+- Plan the launch
+```
+
+On such a slide each forward key or click on the right half shows the next top-level list item, and only after the last one goes to the next slide. Going back hides the items again one by one; a slide entered going back, or with `End`, shows all of its items, one entered going forward, or with `Home`, none. A reload starts the slide with no items shown. A `{.steps}` slide without a list is an ordinary slide. When you edit the slide being shown, it keeps the items it was showing (at most as many as it now has).
+
+The page gives each such item the class `step`, the shown ones also `step-shown`, and the item shown last also `step-current`. By default hidden items are transparent and slightly lower, keep their room on the slide, and fade and rise in; a template overrides that with its own rules, for example to dim earlier items:
+
+```css
+.step.step-shown:not(.step-current) {
+  opacity: 0.6;
+}
+```
+
+The built-in rules sit in a CSS cascade layer, so any rule in your template wins over them whatever its specificity. The class names `slide` and `active` are reserved and dropped from a heading's `{.…}`; `steps` works as described here, and any other name is yours to style.

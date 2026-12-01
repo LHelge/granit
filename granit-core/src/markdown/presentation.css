@@ -1,9 +1,14 @@
-/* Granit presentation base stylesheet — mechanics only.
+/* Granit presentation base stylesheet.
  *
- * Placed before the template CSS. Handles the active-slide toggle, the
- * fixed logical canvas and its scaling, overflow clipping and cursor
- * hiding. Colours, fonts and spacing belong to the template.
+ * Placed before the template CSS. Unlayered rules are the mechanics: the
+ * active-slide toggle, the fixed logical canvas and its scaling, overflow
+ * clipping and cursor hiding. Visual defaults (transitions, steps) are in
+ * the `granit-base` cascade layer, so any unlayered template rule wins over
+ * them whatever its specificity. Colours, fonts and spacing belong to the
+ * template.
  */
+
+@layer granit-base, granit-components;
 
 :root {
   --slide-width: 1280px;
@@ -43,6 +48,144 @@ body {
 body.cursor-hidden,
 body.cursor-hidden * {
   cursor: none !important;
+}
+
+@layer granit-base {
+  /* ── Transitions ────────────────────────────────────────────────
+   * A template picks one with `--transition` on `:root` or a slide (the
+   * slide being entered decides): `none`, `fade`, `slide` or `zoom`, and
+   * its length with `--transition-duration`. While a change of slide runs,
+   * the page script sets `data-transition` and `data-direction`
+   * (`forward` / `back`) on `<html>`, and the entered slide's duration as
+   * `--granit-transition-duration`. */
+  :root {
+    --transition: none;
+    --transition-duration: 400ms;
+  }
+
+  html[data-transition]::view-transition-group(root),
+  html[data-transition]::view-transition-old(root),
+  html[data-transition]::view-transition-new(root) {
+    animation-duration: var(--granit-transition-duration, var(--transition-duration));
+    animation-timing-function: ease-in-out;
+    animation-fill-mode: both;
+  }
+
+  html[data-transition="fade"]::view-transition-old(root) {
+    animation-name: granit-fade-out;
+  }
+  html[data-transition="fade"]::view-transition-new(root) {
+    animation-name: granit-fade-in;
+  }
+
+  html[data-transition="slide"][data-direction="forward"]::view-transition-old(root) {
+    animation-name: granit-out-to-left;
+  }
+  html[data-transition="slide"][data-direction="forward"]::view-transition-new(root) {
+    animation-name: granit-in-from-right;
+  }
+  html[data-transition="slide"][data-direction="back"]::view-transition-old(root) {
+    animation-name: granit-out-to-right;
+  }
+  html[data-transition="slide"][data-direction="back"]::view-transition-new(root) {
+    animation-name: granit-in-from-left;
+  }
+
+  html[data-transition="zoom"][data-direction="forward"]::view-transition-old(root) {
+    animation-name: granit-zoom-out-larger;
+  }
+  html[data-transition="zoom"][data-direction="forward"]::view-transition-new(root) {
+    animation-name: granit-zoom-in-from-smaller;
+  }
+  html[data-transition="zoom"][data-direction="back"]::view-transition-old(root) {
+    animation-name: granit-zoom-out-smaller;
+  }
+  html[data-transition="zoom"][data-direction="back"]::view-transition-new(root) {
+    animation-name: granit-zoom-in-from-larger;
+  }
+
+  /* ── Steps ──────────────────────────────────────────────────────
+   * On a `{.steps}` slide the page script gives each top-level list item
+   * the class `step`, the revealed ones `step-shown` and the latest
+   * revealed one `step-current`. Hidden steps keep their room, so the
+   * slide does not move as they appear. */
+  .step {
+    transition:
+      opacity 300ms ease,
+      transform 300ms ease,
+      visibility 300ms;
+  }
+  .step:not(.step-shown) {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(0.4em);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .step {
+      transition: none;
+    }
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
+  }
+}
+
+@keyframes granit-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes granit-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes granit-out-to-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes granit-in-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes granit-out-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes granit-in-from-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes granit-zoom-out-larger {
+  to {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+@keyframes granit-zoom-in-from-smaller {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@keyframes granit-zoom-out-smaller {
+  to {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@keyframes granit-zoom-in-from-larger {
+  from {
+    opacity: 0;
+    transform: scale(1.15);
+  }
 }
 
 /* Shown by the page script when the presentation was closed in Granit or

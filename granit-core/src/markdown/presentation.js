@@ -1,29 +1,137 @@
 // Granit presentation page script: canvas scaling, cursor hiding,
-// navigation, fullscreen and live updates. Runs in the browser on the page
-// the presentation server serves, with no other script around it.
+// navigation, steps, transitions, fullscreen and live updates. Runs in the
+// browser on the page the presentation server serves, with no other script
+// around it.
 //
 // Keys: arrows, space, PageUp/PageDown, Home/End move between slides;
 // F or F11 toggles fullscreen (the browser's own; Escape leaves it). A click
-// or tap on the right half advances, on the left half goes back; a click on
+// or tap on the right half moves forward, on the left half back; a click on
 // a link opens it in a new tab. The current slide index lives in the URL
-// hash so a reload keeps its position.
+// hash so a reload keeps its slide (its steps start over).
+//
+// Position: the deck's position is a slide index and, on a `steps` slide,
+// how many of its steps are revealed. Forward (→, ↓, Page Down, Space, a
+// click on the right half) reveals the next step of the current slide and
+// only then goes to the next slide, which starts with no step revealed;
+// back (←, ↑, Page Up, a click on the left half) hides the last revealed
+// step and only then goes to the previous slide, which is entered complete.
+// Home goes to the first slide with no step revealed, End to the last one
+// complete. The state is changed at once and drawn by `render`, so key
+// presses during a running transition are never lost.
+//
+// Steps: the top-level list items (`li` not inside another `li`) of a
+// section with the class `steps` get the class `step`; the revealed ones
+// also `step-shown`, and the most recently revealed one alone `step-current`.
+// Nested lists go with their item. A `steps` slide without a list has no
+// steps.
+//
+// Transitions: when the index changes by navigation, the incoming slide's
+// computed `--transition` (`none`, the default, `fade`, `slide` or `zoom`;
+// anything else is `none`) decides. For any but `none`, where the browser
+// has `document.startViewTransition` and the reader does not prefer reduced
+// motion, the change runs inside a view transition with `<html>` carrying
+// `data-transition="<name>"`, `data-direction="forward|back"` and the
+// incoming slide's `--transition-duration` as `--granit-transition-duration`
+// in its style until the transition finished; the base stylesheet animates
+// `::view-transition-old/new(root)` by those. A transition still running
+// when the next one starts is skipped (`skipTransition`). Elsewhere the
+// slide switches at once. A template's own `view-transition-name`s are left
+// alone, so they morph between slides.
 //
 // Live updates: the page listens to `<page>/events` (server-sent events). A
 // `change` event fetches `<page>/slides`, the deck as a fragment, and
-// applies it: sections whose `data-hash` is unchanged are kept, others
-// replaced, added or removed, the body's custom properties updated and the
-// current slide kept (clamped when slides were removed). A `closed` event,
-// or a connection lost for good, shows a "Presentation ended" notice.
+// applies it: sections whose `data-hash` is unchanged are kept (with their
+// classes, so their steps), others replaced, added or removed, the body's
+// custom properties updated and the current slide kept (clamped when slides
+// were removed), drawn without a transition. When the current slide's
+// element was replaced, its revealed steps are kept, at most as many as it
+// now has.
 (function () {
   "use strict";
 
+  // ── Position (pure) ─────────────────────────────────────────────
+  // `counts[i]` is the number of steps of slide i (0 for a plain slide); a
+  // position is `{ index, step }`.
+
+  function clamp(value, low, high) {
+    return Math.max(low, Math.min(high, value));
+  }
+
+  function forward(position, counts) {
+    if (!counts.length) return position;
+    if (position.step < counts[position.index]) {
+      return { index: position.index, step: position.step + 1 };
+    }
+    if (position.index + 1 < counts.length) {
+      return { index: position.index + 1, step: 0 };
+    }
+    return position;
+  }
+
+  function backward(position, counts) {
+    if (!counts.length) return position;
+    if (position.step > 0) {
+      return { index: position.index, step: position.step - 1 };
+    }
+    if (position.index > 0) {
+      return { index: position.index - 1, step: counts[position.index - 1] };
+    }
+    return position;
+  }
+
+  // Going to `index` by the URL hash: entered from the start when moving
+  // forward or staying, complete when moving back.
+  function jump(position, counts, index) {
+    if (!counts.length) return { index: 0, step: 0 };
+    index = clamp(index, 0, counts.length - 1);
+    return { index: index, step: index < position.index ? counts[index] : 0 };
+  }
+
+  // The step classes of item `i` with `revealed` items shown.
+  function stepState(i, revealed) {
+    return { shown: i < revealed, current: i === revealed - 1 };
+  }
+
+  var TRANSITIONS = ["fade", "slide", "zoom"];
+
+  function transitionName(value) {
+    var name = String(value || "").trim().toLowerCase();
+    return TRANSITIONS.indexOf(name) >= 0 ? name : "none";
+  }
+
+  // ── Page ────────────────────────────────────────────────────────
+
   var root = document.documentElement;
-  var current = 0;
+  var position = { index: 0, step: 0 };
 
   function sectionsOf(parent) {
     return Array.prototype.slice.call(parent.querySelectorAll("section.slide"));
   }
+
+  // The step items of a section: its top-level list items when it is a
+  // `steps` slide, marked with the `step` class.
+  function stepItems(slide) {
+    if (!slide.classList.contains("steps")) return [];
+    return Array.prototype.slice.call(slide.querySelectorAll("li")).filter(function (item) {
+      var outer = item.parentElement && item.parentElement.closest("li");
+      return !outer || !slide.contains(outer);
+    });
+  }
+
+  function prepare(slide) {
+    stepItems(slide).forEach(function (item) {
+      item.classList.add("step");
+    });
+  }
+
   var slides = sectionsOf(document.body);
+  slides.forEach(prepare);
+
+  function stepCounts() {
+    return slides.map(function (slide) {
+      return stepItems(slide).length;
+    });
+  }
 
   // ── Canvas scaling ──────────────────────────────────────────────
   // The canvas size is read from the base stylesheet's custom properties
@@ -57,14 +165,83 @@
   window.addEventListener("mousemove", showCursor);
   showCursor();
 
-  // ── Slides ──────────────────────────────────────────────────────
+  // ── Drawing ─────────────────────────────────────────────────────
 
-  function show(index) {
-    current = Math.max(0, Math.min(slides.length - 1, index));
+  // Draw the current position: the active slide and its steps.
+  function render() {
     slides.forEach(function (slide, i) {
-      slide.classList.toggle("active", i === current);
+      slide.classList.toggle("active", i === position.index);
     });
-    history.replaceState(null, "", "#" + current);
+    var slide = slides[position.index];
+    if (slide) {
+      stepItems(slide).forEach(function (item, i) {
+        var state = stepState(i, position.step);
+        item.classList.toggle("step-shown", state.shown);
+        item.classList.toggle("step-current", state.current);
+      });
+    }
+    history.replaceState(null, "", "#" + position.index);
+  }
+
+  var reducedMotion = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : null;
+  var running = null;
+
+  // Move to `next`, animating a change of slide as its template asks.
+  function go(next) {
+    var from = position.index;
+    position = next;
+    // A transition still running ends at once, drawing its slide; this
+    // change then draws the newest position.
+    stopTransition();
+    var slide = slides[position.index];
+    var name = "none";
+    var duration = "";
+    if (slide && position.index !== from) {
+      var style = getComputedStyle(slide);
+      name = transitionName(style.getPropertyValue("--transition"));
+      duration = style.getPropertyValue("--transition-duration").trim();
+    }
+    if (
+      name === "none" ||
+      !document.startViewTransition ||
+      (reducedMotion && reducedMotion.matches)
+    ) {
+      render();
+      return;
+    }
+    root.setAttribute("data-transition", name);
+    root.setAttribute("data-direction", position.index > from ? "forward" : "back");
+    if (duration) root.style.setProperty("--granit-transition-duration", duration);
+    else root.style.removeProperty("--granit-transition-duration");
+    var transition = document.startViewTransition(render);
+    running = transition;
+    transition.finished.then(
+      function () {
+        finish(transition);
+      },
+      function () {
+        finish(transition);
+      }
+    );
+  }
+
+  function finish(transition) {
+    if (running === transition) clearTransition();
+  }
+
+  function stopTransition() {
+    if (!running) return;
+    running.skipTransition();
+    clearTransition();
+  }
+
+  function clearTransition() {
+    running = null;
+    root.removeAttribute("data-transition");
+    root.removeAttribute("data-direction");
+    root.style.removeProperty("--granit-transition-duration");
   }
 
   function indexFromHash() {
@@ -72,9 +249,10 @@
     return isNaN(parsed) ? 0 : parsed;
   }
 
-  show(indexFromHash());
+  position = jump(position, stepCounts(), indexFromHash());
+  render();
   window.addEventListener("hashchange", function () {
-    if (indexFromHash() !== current) show(indexFromHash());
+    if (indexFromHash() !== position.index) go(jump(position, stepCounts(), indexFromHash()));
   });
 
   // ── Fullscreen ──────────────────────────────────────────────────
@@ -96,19 +274,21 @@
       case "ArrowDown":
       case "PageDown":
       case " ":
-        show(current + 1);
+        go(forward(position, stepCounts()));
         break;
       case "ArrowLeft":
       case "ArrowUp":
       case "PageUp":
-        show(current - 1);
+        go(backward(position, stepCounts()));
         break;
       case "Home":
-        show(0);
+        go({ index: 0, step: 0 });
         break;
-      case "End":
-        show(slides.length - 1);
+      case "End": {
+        var counts = stepCounts();
+        go({ index: Math.max(0, counts.length - 1), step: counts[counts.length - 1] || 0 });
         break;
+      }
       case "f":
       case "F":
       case "F11":
@@ -129,9 +309,9 @@
     if (link) {
       window.open(link.href, "_blank", "noopener");
     } else if (event.clientX >= window.innerWidth / 2) {
-      show(current + 1);
+      go(forward(position, stepCounts()));
     } else {
-      show(current - 1);
+      go(backward(position, stepCounts()));
     }
   });
 
@@ -172,7 +352,9 @@
         });
         return slide;
       }
-      return document.importNode(fresh, true);
+      var imported = document.importNode(fresh, true);
+      prepare(imported);
+      return imported;
     });
     Object.keys(kept).forEach(function (hash) {
       kept[hash].forEach(function (slide) {
@@ -186,7 +368,16 @@
       document.body.insertBefore(slide, anchor);
     });
     slides = next;
-    show(current);
+
+    // The current slide stays, drawn without a transition (one running is
+    // finished at once), with as many steps revealed as before, where it
+    // still has that many: a kept element is drawn as it was, a replaced
+    // one gets the position the old one had.
+    stopTransition();
+    var index = clamp(position.index, 0, Math.max(0, slides.length - 1));
+    var counts = stepCounts();
+    position = { index: index, step: clamp(position.step, 0, counts[index] || 0) };
+    render();
   }
 
   function refresh() {

@@ -1,15 +1,16 @@
 ---
 id: eut.dw
 title: Slide transitions and step-by-step lists in presentations
-status: open
+status: done
 priority: P2
 created: "2026-12-01T17:04:29.323359959Z"
-updated: "2026-12-01T17:04:29.323359959Z"
+updated: "2026-12-01T17:43:58.325543724Z"
 tags:
   - backend
   - theme
 depends_on:
   - eut.29
+attempts: 1
 ---
 
 ## Summary
