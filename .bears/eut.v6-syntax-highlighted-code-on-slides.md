@@ -1,15 +1,16 @@
 ---
 id: eut.v6
 title: Syntax-highlighted code on slides
-status: open
+status: done
 priority: P3
 created: "2026-12-01T17:05:04.734594805Z"
-updated: "2026-12-01T17:05:10.014741191Z"
+updated: "2026-12-01T18:12:14.162976525Z"
 tags:
   - backend
 depends_on:
   - eut.wb
   - eut.9b
+attempts: 1
 ---
 
 ## Summary

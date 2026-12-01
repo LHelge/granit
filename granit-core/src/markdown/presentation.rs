@@ -50,9 +50,15 @@
 //! page script, see below), relative image sources
 //! point at
 //! the cave file route, HTML comments are dropped (so they can hold speaker
-//! notes) and any other raw HTML is escaped. A fenced `mermaid` block is an
-//! ordinary code block: slides draw no diagrams, and the page loads no
-//! script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
+//! notes) and any other raw HTML is escaped. A fenced block in a language
+//! syntect knows is highlighted on the server (`super::highlight`): still
+//! `<pre><code class="language-x">`, its text in `<span>`s of the token
+//! classes `tok-comment`, `tok-keyword`, `tok-string`, `tok-number`,
+//! `tok-function`, `tok-type`, `tok-constant` and `tok-punctuation`
+//! (punctuation and operators), the rest bare; an unknown or missing
+//! language, and a block over 32 KiB, stay plain escaped code. A fenced
+//! `mermaid` block is such an ordinary code block: slides draw no diagrams,
+//! and the page loads no script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
 //! reader's markup: `<div class="markdown-alert markdown-alert-<type>">`
 //! starting with `<p class="markdown-alert-title">` (an inline SVG icon and
 //! the type's name), then the alert's content; plain blockquotes stay
@@ -68,7 +74,10 @@
 //! spacing (`--slide-padding-x`, `--slide-padding-y`, `--slide-gap`), the
 //! alert boxes (`--box-radius` and one colour per type, `--box-note`,
 //! `--box-tip`, `--box-important`, `--box-warning`, `--box-caution`: a fill
-//! mixed from it and the label in it; the icon is hidden) and the layout
+//! mixed from it and the label in it; the icon is hidden), the code token
+//! colours (`--code-<token>` for each `tok-<token>` class, defaulting to the
+//! muted colour for comments, the box colours for the coloured tokens and
+//! the text colour for punctuation) and the layout
 //! classes of a slide's first heading: `title`, `section`, `center`,
 //! `split` (text left; the first paragraph holding an image fills the
 //! right half, else the last block moves there unless it is the only one,
@@ -132,9 +141,12 @@
 //! between slides; the script does nothing against them.
 
 use granit_types::Frontmatter;
-use pulldown_cmark::{html, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{
+    html, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
+};
 use sha2::{Digest, Sha256};
 
+use super::highlight;
 use super::render::{
     alert_open_html, base_options, escape_html, rewrite_image_src, sanitize_html_event_vec,
     ImageBase,
@@ -431,7 +443,34 @@ fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
     // One entry per open blockquote: whether it is an alert, so a plain
     // quote nested in an alert (or the reverse) closes with its own tag.
     let mut quotes: Vec<bool> = Vec::new();
+    // The language and text of a fenced block being highlighted.
+    let mut code: Option<(String, String)> = None;
     let events = events.into_iter().flat_map(|event| match event {
+        // A fenced block in a known language is collected and written as
+        // highlighted HTML at its end; any other code block renders as is.
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
+            if highlight::knows(info_language(info)) =>
+        {
+            code = Some((info_language(info).to_string(), String::new()));
+            vec![]
+        }
+        Event::Text(text) if code.is_some() => {
+            if let Some((_, buf)) = code.as_mut() {
+                buf.push_str(&text);
+            }
+            vec![]
+        }
+        Event::End(TagEnd::CodeBlock) if code.is_some() => {
+            let (lang, text) = code.take().unwrap_or_default();
+            vec![Event::Html(
+                format!(
+                    "<pre><code class=\"language-{}\">{}</code></pre>\n",
+                    escape_html(&lang),
+                    highlight::highlight(&lang, &text)
+                )
+                .into(),
+            )]
+        }
         // GitHub alerts render as the note reader's boxes.
         Event::Start(Tag::BlockQuote(kind)) => {
             quotes.push(kind.is_some());
@@ -507,6 +546,12 @@ fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
+}
+
+/// The language of a fenced block's info string, as pulldown-cmark's HTML
+/// writer reads it: up to the first space.
+fn info_language(info: &str) -> &str {
+    info.split(' ').next().unwrap_or_default()
 }
 
 /// Whether a raw HTML event consists only of comments (and whitespace).
@@ -875,6 +920,14 @@ mod tests {
             ("--box-important", "#b69cff"),
             ("--box-warning", "#f2c15a"),
             ("--box-caution", "#f27a6e"),
+            ("--code-comment", "var(--muted)"),
+            ("--code-keyword", "var(--box-important)"),
+            ("--code-string", "var(--box-warning)"),
+            ("--code-number", "var(--box-caution)"),
+            ("--code-function", "var(--box-tip)"),
+            ("--code-type", "var(--box-note)"),
+            ("--code-constant", "var(--box-caution)"),
+            ("--code-punctuation", "var(--slide-fg)"),
         ] {
             assert!(
                 layer.contains(&format!("{property}: {default};")),
@@ -894,6 +947,16 @@ mod tests {
             );
         }
         assert!(layer.contains(".slide .markdown-alert-title {"));
+        // Each token class is coloured by its property.
+        for token in super::highlight::Token::ALL {
+            let name = token.class().trim_start_matches("tok-");
+            assert!(
+                layer.contains(&format!(
+                    ".slide .tok-{name} {{\n    color: var(--code-{name});"
+                )),
+                "{name}"
+            );
+        }
         for class in ["title", "section", "center", "split", "quote", "image"] {
             assert!(layer.contains(&format!(".slide.{class} {{")), "{class}");
         }
@@ -918,6 +981,105 @@ mod tests {
             "got: {}",
             slides[0].html
         );
+    }
+
+    #[test]
+    fn test_known_language_is_highlighted_with_token_spans() {
+        let md = "# Code\n\n```rust title=\"x\"\nfn main() {\n    let x = \"<b>&\"; // done\n}\n```\n\nafter\n";
+        let html = &Markdown::new(md).render_slides()[0].html;
+        let block = html
+            .split_once("<pre><code class=\"language-rust\">")
+            .and_then(|(_, rest)| rest.split_once("</code></pre>\n"))
+            .map(|(block, _)| block)
+            .unwrap_or_else(|| panic!("got: {html}"));
+        assert!(
+            block.starts_with("<span class=\"tok-keyword\">fn</span>"),
+            "got: {block}"
+        );
+        assert!(
+            block.contains("<span class=\"tok-function\">main</span>"),
+            "got: {block}"
+        );
+        // Text inside a token is escaped; nothing of the code is markup.
+        assert!(
+            block.contains("<span class=\"tok-string\">&quot;&lt;b&gt;&amp;&quot;</span>"),
+            "got: {block}"
+        );
+        assert!(
+            block.contains("<span class=\"tok-comment\">// done"),
+            "got: {block}"
+        );
+        assert!(!block.contains("<b>"), "got: {block}");
+        assert!(html.ends_with("<p>after</p>\n"), "got: {html}");
+        // The rest of the slide renders as before.
+        assert!(html.starts_with("<h1>Code</h1>\n"), "got: {html}");
+    }
+
+    #[test]
+    fn test_unknown_or_missing_language_is_plain_escaped_code() {
+        for (md, open) in [
+            (
+                "```nosuchlang\nlet a = \"<b>\";\n```\n",
+                "<pre><code class=\"language-nosuchlang\">",
+            ),
+            ("```\nlet a = \"<b>\";\n```\n", "<pre><code>"),
+            ("    let a = \"<b>\";\n", "<pre><code>"),
+        ] {
+            let html = &Markdown::new(md).render_slides()[0].html;
+            assert_eq!(
+                html,
+                &format!("{open}let a = \"&lt;b&gt;\";\n</code></pre>\n"),
+                "{md}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_highlighting_is_for_slides_only_and_in_the_hash() {
+        let md = "```rust\nfn main() {}\n```\n";
+        // The note reader and the clipboard export are unchanged.
+        let doc = Markdown::new(md);
+        assert!(!doc.render_html().contains("tok-"));
+        assert!(!doc.render_for_export().contains("tok-"));
+        // The hash covers the highlighted output: the same code in another
+        // language highlights differently and hashes differently.
+        let rust = Markdown::new(md).render_deck("t", None);
+        let plain = Markdown::new("```nosuchlang\nfn main() {}\n```\n").render_deck("t", None);
+        assert!(rust.slides[0].html.contains("tok-keyword"));
+        assert_ne!(rust.slides[0].hash(), plain.slides[0].hash());
+    }
+
+    /// Times highlighting a 50-slide deck of code, as a live update renders
+    /// it: `cargo test -p granit-core --release measure_slide_highlighting
+    /// -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn measure_slide_highlighting() {
+        let block = "```rust\nuse std::collections::HashMap;\n\n/// Count words.\nfn count(text: &str) -> HashMap<&str, usize> {\n    let mut counts = HashMap::new();\n    for word in text.split_whitespace() {\n        *counts.entry(word).or_insert(0) += 1; // tally\n    }\n    counts\n}\n```\n";
+        let python = "```python\nimport sys\n\ndef main(args: list[str]) -> int:\n    \"\"\"Print the arguments.\"\"\"\n    for i, arg in enumerate(args):\n        print(f\"{i}: {arg}\")  # one per line\n    return 0\n```\n";
+        let deck: String = (0..50)
+            .map(|i| {
+                let code = if i % 2 == 0 { block } else { python };
+                format!("## Slide {i}\n\n{code}\n---\n\n")
+            })
+            .collect();
+        let start = std::time::Instant::now();
+        let first = Markdown::new(&deck).render_deck("t", None);
+        let cold = start.elapsed();
+        let start = std::time::Instant::now();
+        let runs = 10;
+        for _ in 0..runs {
+            Markdown::new(&deck).render_deck("t", None);
+        }
+        let warm = start.elapsed() / runs;
+        let plain_deck = deck.replace("```rust", "```x").replace("```python", "```x");
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            Markdown::new(&plain_deck).render_deck("t", None);
+        }
+        let plain = start.elapsed() / runs;
+        assert_eq!(first.slides.len(), 50);
+        println!("50 code slides: first render {cold:?} (loads the syntaxes), then {warm:?}; unhighlighted {plain:?}");
     }
 
     #[test]

@@ -32,6 +32,18 @@
     --box-warning: light-dark(#7a5200, #f2c35a);
     --box-caution: light-dark(#b3261e, #ff9a91);
 
+    /* Code on `--surface`: every colour at 4.5:1 or more on it in both
+     * modes (the light function green is a shade darker than the tip box
+     * for it). */
+    --code-comment: light-dark(#5d6068, #9a9ca3);
+    --code-keyword: light-dark(#6a45c9, #b9a3ff);
+    --code-type: light-dark(#1f5fbf, #8fb4ff);
+    --code-function: light-dark(#1a7244, #7fd1a0);
+    --code-string: light-dark(#7a5200, #f2c35a);
+    --code-number: light-dark(#1c1e22, #e8e6e1);
+    --code-constant: light-dark(#1c1e22, #e8e6e1);
+    --code-punctuation: light-dark(#1c1e22, #e8e6e1);
+
     --slide-padding-x: 88px;
     --slide-padding-y: 72px;
     --rail-height: 6px;

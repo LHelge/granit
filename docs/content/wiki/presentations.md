@@ -41,6 +41,8 @@ Leave a blank line above the `---`: directly under a line of text, Markdown read
 
 On slides, wiki-links show as their text, task checkboxes are shown but cannot be clicked, and local images load from the cave as in the editor (see [[notes-and-markdown#local-images]]). A fenced `mermaid` block is shown as code. Raw HTML is shown as text, except HTML comments, which are left out: use them for speaker notes that only you see in the note.
 
+A fenced code block names its language after the opening fence (` ```rust `, ` ```python `, ` ```sh `; a name or a file extension, in any case) and is then syntax-highlighted on the slide; a block with no language or one Granit does not know is shown as plain code. See [[#code]] for the colours.
+
 # In the browser
 
 | Key | Action |
@@ -385,5 +387,30 @@ The defaults in this table are those of the bare component layer, which a templa
 | `--slide-gap` | `48px` | The space between the halves of a `split` slide |
 | `--box-radius` | `14px` | The corners of boxes and code blocks |
 | `--box-note`, `--box-tip`, `--box-important`, `--box-warning`, `--box-caution` | `#6ea8fe`, `#7ccf8a`, `#b69cff`, `#f2c15a`, `#f27a6e` | Each box type's label; its fill mixes 14% of it into `--slide-bg` |
+| `--code-comment` | the value of `--muted` | Comments in [[#code|highlighted code]] |
+| `--code-keyword` | the value of `--box-important` | Keywords |
+| `--code-string` | the value of `--box-warning` | Strings |
+| `--code-number` | the value of `--box-caution` | Numbers |
+| `--code-function` | the value of `--box-tip` | Function names |
+| `--code-type` | the value of `--box-note` | Type names |
+| `--code-constant` | the value of `--box-caution` | Other constants |
+| `--code-punctuation` | the value of `--slide-fg` | Punctuation and operators |
 
 Set them on `:root` for the whole deck, or on a slide class for some slides. The built-in rules are in a CSS cascade layer like the transitions and steps, so a rule of your template on any element wins over them too.
+
+## Code {#code}
+
+A code block in a known language keeps its `<pre><code class="language-rust">`, and its text is wrapped in `<span>`s with one of eight classes; text none of them covers (names of variables, for one) stays bare, in the text colour.
+
+| Class | Property | Covers |
+| --- | --- | --- |
+| `tok-comment` | `--code-comment` | Comments |
+| `tok-keyword` | `--code-keyword` | Keywords and storage words such as `fn`, `let`, `def`, `pub`, `i32` |
+| `tok-string` | `--code-string` | Strings and characters, quotes included |
+| `tok-number` | `--code-number` | Numbers |
+| `tok-function` | `--code-function` | Function names, defined or called |
+| `tok-type` | `--code-type` | Type, class and trait names |
+| `tok-constant` | `--code-constant` | Other constants: `true`, `None`, `self`, escapes |
+| `tok-punctuation` | `--code-punctuation` | Punctuation and operators |
+
+The built-in template colours comments muted, keywords violet, types blue, functions green and strings amber, and leaves numbers, constants and punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.

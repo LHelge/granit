@@ -1,5 +1,6 @@
 mod builder;
 mod frontmatter;
+mod highlight;
 mod links;
 mod passages;
 mod presentation;

@@ -53,6 +53,9 @@ semver = "1"
 tempfile = "3.27.0"
 # The line and word diff of the agent's staged note edits.
 similar = "2.7"
+# Syntax highlighting of code on slides: the default syntaxes, scopes only
+# (no themes, no HTML writer), on the pure-Rust regex engine.
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 
 [dev-dependencies]
 # Signs test releases with a key pair made in the test.
