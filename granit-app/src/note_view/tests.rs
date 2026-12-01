@@ -21,6 +21,9 @@ use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::tests::{fixture_cave, App};
 
+/// Presenting the open note and following its edits.
+mod present;
+
 const NOTE_A_BODY: &str = "# A\n\nAlpha links [[b]].\n";
 const NOTE_B: &str = "# B\n";
 

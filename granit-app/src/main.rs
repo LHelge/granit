@@ -19,6 +19,7 @@
 //! - [`backup_ops`]: backups and restores of the UI
 //!   ([`backup_ops::BackupOps`]); [`disaster_restore`]: restoring a cave with
 //!   none open.
+//! - [`present_ops`]: presenting notes as slides in the browser.
 //! - [`resize`]: side panels resized by dragging their edge.
 //! - [`shortcuts`], [`about`]: the keyboard-shortcuts and about dialogs.
 //! - [`theme`], [`assets`]: Catppuccin themes; icons.
@@ -45,6 +46,7 @@ mod host;
 mod last_cave;
 mod note_view;
 mod panels;
+mod present_ops;
 mod resize;
 mod review_ops;
 mod runtime;
