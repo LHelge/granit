@@ -4,7 +4,8 @@
 // around it.
 //
 // Keys: arrows, space, PageUp/PageDown, Home/End move between slides;
-// F or F11 toggles fullscreen (the browser's own; Escape leaves it). A click
+// F or F11 toggles fullscreen (the browser's own; Escape leaves it); L
+// follows the editor's caret again (see below). A click
 // or tap on the right half moves forward, on the left half back; a click on
 // a link opens it in a new tab. The current slide index lives in the URL
 // hash so a reload keeps its slide (its steps start over).
@@ -46,6 +47,14 @@
 // were removed), drawn without a transition. When the current slide's
 // element was replaced, its revealed steps are kept, at most as many as it
 // now has.
+//
+// Following the editor: a `follow` event (data: a slide index) names the
+// slide the editor's caret is in; a tab that follows goes there with all
+// its steps shown, after a live update being fetched, and again after every
+// live update (so a step typed on it shows). A tab stops following
+// once the presenter navigates in it by key or click and follows again on
+// `l`, which goes to the slide last named; the choice is kept per tab in
+// `sessionStorage`.
 (function () {
   "use strict";
 
@@ -265,6 +274,51 @@
     }
   }
 
+  // ── Following the editor ────────────────────────────────────────
+
+  var FOLLOW_KEY = "granit-follow:" + location.pathname;
+
+  function readFollowing() {
+    try {
+      return window.sessionStorage.getItem(FOLLOW_KEY) !== "off";
+    } catch (error) {
+      return true;
+    }
+  }
+
+  function setFollowing(on) {
+    following = on;
+    try {
+      if (on) window.sessionStorage.removeItem(FOLLOW_KEY);
+      else window.sessionStorage.setItem(FOLLOW_KEY, "off");
+    } catch (error) {
+      // Without storage the choice lasts until a reload.
+    }
+  }
+
+  var following = readFollowing();
+  // The slide the editor's caret was last in, `null` before the first
+  // `follow` event.
+  var followed = null;
+  // A `follow` arrived while a live update was fetched.
+
+  // Go to the followed slide, all its steps shown.
+  function showFollowed() {
+    if (followed === null || !following) return;
+    var counts = stepCounts();
+    if (!counts.length) return;
+    var index = clamp(followed, 0, counts.length - 1);
+    if (index !== position.index || counts[index] !== position.step) {
+      go({ index: index, step: counts[index] });
+    }
+  }
+
+  // Navigation by the presenter: this tab stops following.
+  function navigate(next) {
+    setFollowing(false);
+    go(next);
+  }
+
   // ── Input ───────────────────────────────────────────────────────
 
   window.addEventListener("keydown", function (event) {
@@ -274,25 +328,30 @@
       case "ArrowDown":
       case "PageDown":
       case " ":
-        go(forward(position, stepCounts()));
+        navigate(forward(position, stepCounts()));
         break;
       case "ArrowLeft":
       case "ArrowUp":
       case "PageUp":
-        go(backward(position, stepCounts()));
+        navigate(backward(position, stepCounts()));
         break;
       case "Home":
-        go({ index: 0, step: 0 });
+        navigate({ index: 0, step: 0 });
         break;
       case "End": {
         var counts = stepCounts();
-        go({ index: Math.max(0, counts.length - 1), step: counts[counts.length - 1] || 0 });
+        navigate({ index: Math.max(0, counts.length - 1), step: counts[counts.length - 1] || 0 });
         break;
       }
       case "f":
       case "F":
       case "F11":
         toggleFullscreen();
+        break;
+      case "l":
+      case "L":
+        setFollowing(true);
+        if (!fetching) showFollowed();
         break;
       default:
         return;
@@ -307,11 +366,15 @@
     event.preventDefault();
     var link = event.target.closest ? event.target.closest("a[href]") : null;
     if (link) {
-      window.open(link.href, "_blank", "noopener");
+      // Only web and mail links open: a `javascript:` link from a note
+      // would run in this page's origin, which serves the cave's files.
+      if (/^(https?|mailto):$/.test(link.protocol)) {
+        window.open(link.href, "_blank", "noopener");
+      }
     } else if (event.clientX >= window.innerWidth / 2) {
-      go(forward(position, stepCounts()));
+      navigate(forward(position, stepCounts()));
     } else {
-      go(backward(position, stepCounts()));
+      navigate(backward(position, stepCounts()));
     }
   });
 
@@ -398,8 +461,20 @@
         if (again && !ended) {
           again = false;
           refresh();
+        } else {
+          // The followed slide is one of the slides just applied; and a
+          // step just typed on it is shown (its element was replaced
+          // with the old count of steps revealed).
+          showFollowed();
         }
       });
+  }
+
+  function onFollow(event) {
+    var index = parseInt(event.data, 10);
+    if (isNaN(index)) return;
+    followed = index;
+    if (!fetching) showFollowed();
   }
 
   function end() {
@@ -422,6 +497,7 @@
       failures = 0;
     });
     source.addEventListener("change", refresh);
+    source.addEventListener("follow", onFollow);
     source.addEventListener("closed", end);
     source.addEventListener("error", function () {
       failures += 1;

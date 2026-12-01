@@ -446,10 +446,16 @@ impl NoteView {
                     }
                 },
             ),
-            cx.subscribe(&CaveEvents::entity(cx), |this, _, event, _| {
+            cx.subscribe(&CaveEvents::entity(cx), |this, _, event, cx| {
                 if *event == CaveEvent::Opened {
                     this.image_cache.clear();
                     this.tags.clear();
+                }
+                // The note's template may have changed on disk (an agent
+                // tool's `presentation` argument): a presented note's deck
+                // is rendered again, which reads it.
+                if *event == CaveEvent::NotesChanged {
+                    this.push_loaded_to_presentation(cx);
                 }
             }),
         ];
@@ -1042,6 +1048,7 @@ impl NoteView {
             // The text is unchanged: only the selection moved.
             EditorEvent::Changed if std::mem::take(&mut self.selection_echo) => {
                 self.update_completion(false, window, cx);
+                self.present_caret(cx);
             }
             EditorEvent::Changed => {
                 self.note_edited(window, cx);
@@ -1056,6 +1063,8 @@ impl NoteView {
             EditorEvent::SelectionChanged => {
                 self.update_completion(false, window, cx);
                 self.follow_caret(window, cx);
+                // A presented note's slides show the caret's slide.
+                self.present_caret(cx);
             }
             EditorEvent::OpenWikiLink(target) => self.follow_wiki_link(target, window, cx),
             EditorEvent::OpenLink(url) => links::open_external_link(url, cx),

@@ -1,16 +1,17 @@
 ---
 id: eut.9h
 title: The presented slide follows the caret in the editor
-status: open
+status: done
 priority: P3
 created: "2026-12-01T17:05:04.751708613Z"
-updated: "2026-12-01T17:05:10.035911857Z"
+updated: "2026-12-01T18:22:05.072025508Z"
 tags:
   - frontend
   - backend
 depends_on:
   - eut.dw
   - eut.v6
+attempts: 1
 ---
 
 ## Summary

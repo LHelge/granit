@@ -367,6 +367,79 @@ async fn every_event_client_receives_a_change_after_update_and_the_close() {
 }
 
 #[tokio::test]
+async fn follow_sends_the_carets_slide_and_never_a_change() {
+    let f = fixture();
+    let path = path_of(&f.server.present("talk").unwrap());
+    let mut stream = open_events(&f.server, &path).await;
+    let mut seen = String::new();
+    read_until(&mut stream, &mut seen, "event: change", 1).await;
+    assert!(
+        !seen.contains("event: follow"),
+        "nothing followed yet: {seen}"
+    );
+
+    // "# One\n\n---\n\n# Two\n…": the caret in the second slide.
+    assert!(f.server.follow("TALK", 13));
+    assert_eq!(f.server.followed("talk"), Some(1));
+    read_until(&mut stream, &mut seen, "event: follow\ndata: 1\n", 1).await;
+    // Another caret move in the same slide sends nothing; one back does.
+    assert!(!f.server.follow("talk", 14));
+    assert!(f.server.follow("talk", 0));
+    read_until(&mut stream, &mut seen, "event: follow\ndata: 0\n", 1).await;
+    assert_eq!(seen.matches("event: change").count(), 1, "{seen}");
+    // A note not presented follows nothing.
+    assert!(!f.server.follow("themed", 0));
+    assert_eq!(f.server.followed("themed"), None);
+
+    // A body with its caret: the change first, then the slide in it.
+    let body = "# A\n\n---\n\n# B\n\n---\n\n# C\n";
+    assert!(f.server.update("talk", body).unwrap());
+    assert!(f.server.follow("talk", body.find("# C").unwrap()));
+    read_until(&mut stream, &mut seen, "event: follow\ndata: 2\n", 1).await;
+    let change = seen.rfind("event: change").unwrap();
+    let follow = seen.rfind("event: follow").unwrap();
+    assert!(change < follow, "{seen}");
+
+    // A page connecting later gets the deck and the followed slide.
+    let mut late = open_events(&f.server, &path).await;
+    let mut later = String::new();
+    read_until(&mut late, &mut later, "event: follow\ndata: 2\n", 1).await;
+    assert!(later.contains("event: change"), "{later}");
+}
+
+#[tokio::test]
+async fn an_edit_that_renders_the_same_still_moves_the_slides_offsets() {
+    let f = fixture();
+    let path = path_of(&f.server.present("talk").unwrap());
+    let before = "# One\n\n---\n\n# Two\n";
+    assert!(f.server.update("talk", before).unwrap());
+    // The caret in `# One`; slide 0 ends at byte 11, after its `---` line.
+    assert!(f.server.follow("talk", 5));
+    assert_eq!(f.server.followed("talk"), Some(0));
+
+    let mut stream = open_events(&f.server, &path).await;
+    let mut seen = String::new();
+    read_until(&mut stream, &mut seen, "event: follow\ndata: 0\n", 1).await;
+
+    // Enter pressed four times after `# One`: the same HTML, new offsets.
+    let after = "# One\n\n\n\n\n\n---\n\n# Two\n";
+    assert!(
+        !f.server.update("talk", after).unwrap(),
+        "nothing to refetch"
+    );
+    // The caret at the start of the moved `---` line, past the old slide's
+    // end (by the old offsets it would be in "Two"): still slide 0.
+    let caret = "# One\n\n\n\n\n\n".len();
+    assert!(caret >= "# One\n\n---\n".len());
+    assert!(!f.server.follow("talk", caret));
+    assert_eq!(f.server.followed("talk"), Some(0));
+    // In the second slide by the new offsets.
+    assert!(f.server.follow("talk", after.find("# Two").unwrap()));
+    read_until(&mut stream, &mut seen, "event: follow\ndata: 1\n", 1).await;
+    assert_eq!(seen.matches("event: change").count(), 1, "{seen}");
+}
+
+#[tokio::test]
 async fn close_all_and_drop_end_every_deck() {
     let f = fixture();
     let talk = path_of(&f.server.present("talk").unwrap());

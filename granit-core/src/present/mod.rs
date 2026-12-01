@@ -4,7 +4,8 @@
 //! tokio runtime until the server is dropped. The host presents a note
 //! ([`PresentationServer::present`], which returns the page's URL to open),
 //! pushes the editor's body for it as it changes
-//! ([`PresentationServer::update`]) and closes decks
+//! ([`PresentationServer::update`]) and the caret's offset in it
+//! ([`PresentationServer::follow`]), and closes decks
 //! ([`PresentationServer::close`], [`PresentationServer::close_all`] on a
 //! cave switch). Every call returns its outcome; nothing is announced.
 //!
@@ -20,8 +21,12 @@
 //! - `deck/<slug>/slides`: the deck as a live fragment
 //!   ([`crate::markdown::DeckBody::fragment`]).
 //! - `deck/<slug>/events`: server-sent events. `change` (data: the deck's
-//!   revision) on connecting and whenever the deck changed; `closed` (data:
-//!   `closed`) when the deck is closed, which ends the stream.
+//!   revision) on connecting and whenever the deck's rendering changed;
+//!   `follow` (data: a slide index) on connecting once the host named the
+//!   slide the editor's caret is in ([`PresentationServer::follow`]), and
+//!   whenever that slide changes, after the `change` of a body pushed with
+//!   it (a caret move alone sends no `change`); `closed` (data: `closed`)
+//!   when the deck is closed, which ends the stream.
 //! - `presentations/<path>`: the files of `.granit/presentations/`, the
 //!   template CSS and its assets.
 //! - `builtin/<file>`: the built-in stylesheet of a note with no template
@@ -58,6 +63,7 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
+use futures::StreamExt as _;
 use parking_lot::Mutex;
 use tokio::sync::{oneshot, watch};
 
@@ -117,6 +123,9 @@ struct DeckState {
     revision: u64,
     /// `None` once the deck is closed.
     view: Option<Arc<DeckView>>,
+    /// The slide the editor's caret was last in, `None` before the host
+    /// named one ([`PresentationServer::follow`]).
+    follow: Option<usize>,
 }
 
 /// A rendered deck as the routes serve it.
@@ -179,6 +188,7 @@ impl PresentationServer {
             state: watch::Sender::new(DeckState {
                 revision,
                 view: Some(Arc::new(view)),
+                follow: None,
             }),
         };
         self.shared.decks.lock().insert(slug.to_lowercase(), deck);
@@ -208,13 +218,46 @@ impl PresentationServer {
                 .as_ref()
                 .is_some_and(|old| old.fragment == view.fragment);
             if !unchanged {
-                *state = DeckState {
-                    revision,
-                    view: Some(Arc::new(view)),
-                };
+                state.revision = revision;
             }
+            // Stored either way: an edit that renders the same (a blank
+            // line, a comment) still moves the slides' offsets, which
+            // `follow` maps the caret through. Unchanged, the pages are not
+            // told (the watch keeps the value without notifying).
+            state.view = Some(Arc::new(view));
             !unchanged
         }))
+    }
+
+    /// The editor's caret of the presented note `slug` is at the body byte
+    /// `offset` of the body last rendered ([`Self::update`], or the one on
+    /// disk): the open pages that follow the editor are sent the slide
+    /// holding it (a `follow` event, never a `change`). Returns whether that
+    /// slide differs from the one last sent; `false` for a note not
+    /// presented or a deck without slides.
+    pub fn follow(&self, slug: &str, offset: usize) -> bool {
+        let decks = self.shared.decks.lock();
+        let Some(deck) = decks.get(&slug.to_lowercase()) else {
+            return false;
+        };
+        deck.state.send_if_modified(|state| {
+            let index = state
+                .view
+                .as_ref()
+                .and_then(|view| view.body.slide_at(offset));
+            if index.is_none() || index == state.follow {
+                return false;
+            }
+            state.follow = index;
+            true
+        })
+    }
+
+    /// The slide last sent to the pages of `slug` by [`Self::follow`].
+    pub fn followed(&self, slug: &str) -> Option<usize> {
+        self.shared
+            .deck_state(slug)
+            .and_then(|state| state.borrow().follow)
     }
 
     /// Close the deck of `slug` (a note renamed or deleted while
@@ -294,6 +337,7 @@ impl Shared {
         deck.state.send_replace(DeckState {
             revision,
             view: None,
+            follow: None,
         });
     }
 
@@ -433,27 +477,84 @@ async fn events(State(shared): State<Arc<Shared>>, Path(slug): Path<String>) -> 
     let Some(state) = shared.deck_state(&slug) else {
         return not_found();
     };
-    let closed = || Event::default().event("closed").data("closed");
-    let stream = futures::stream::unfold(Some((state, true)), move |watching| async move {
-        let (mut state, first) = watching?;
-        if !first && state.changed().await.is_err() {
-            return Some((Ok::<_, Infallible>(closed()), None));
-        }
-        let revision = {
-            let current = state.borrow_and_update();
-            current.view.as_ref().map(|_| current.revision)
-        };
-        Some(match revision {
-            Some(revision) => (
-                Ok(Event::default().event("change").data(revision.to_string())),
-                Some((state, false)),
-            ),
-            None => (Ok(closed()), None),
-        })
+    let watching = Watching {
+        state,
+        sent_revision: None,
+        sent_follow: None,
+    };
+    let stream = futures::stream::unfold(Some(watching), |watching| async move {
+        let mut watching = watching?;
+        let events = watching.next_events().await;
+        let open = !events.iter().any(|event| matches!(event, Sent::Closed));
+        Some((events, open.then_some(watching)))
+    })
+    .flat_map(|events| {
+        futures::stream::iter(
+            events
+                .into_iter()
+                .map(|event| Ok::<_, Infallible>(event.event())),
+        )
     });
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
         .into_response()
+}
+
+/// One page's event stream: the deck's state and what it was last sent.
+struct Watching {
+    state: watch::Receiver<DeckState>,
+    /// `None` until the first event, which is always a `change`.
+    sent_revision: Option<u64>,
+    sent_follow: Option<usize>,
+}
+
+/// An event of a page's stream.
+enum Sent {
+    Change(u64),
+    Follow(usize),
+    Closed,
+}
+
+impl Sent {
+    fn event(&self) -> Event {
+        match self {
+            Sent::Change(revision) => Event::default().event("change").data(revision.to_string()),
+            Sent::Follow(index) => Event::default().event("follow").data(index.to_string()),
+            Sent::Closed => Event::default().event("closed").data("closed"),
+        }
+    }
+}
+
+impl Watching {
+    /// Wait for the deck to change (not on the first call) and return what
+    /// the page has not seen yet: a `change` when the rendering changed, a
+    /// `follow` when the followed slide did, or `closed`.
+    async fn next_events(&mut self) -> Vec<Sent> {
+        loop {
+            if self.sent_revision.is_some() && self.state.changed().await.is_err() {
+                return vec![Sent::Closed];
+            }
+            let (revision, follow) = {
+                let current = self.state.borrow_and_update();
+                if current.view.is_none() {
+                    return vec![Sent::Closed];
+                }
+                (current.revision, current.follow)
+            };
+            let mut events = Vec::new();
+            if self.sent_revision != Some(revision) {
+                self.sent_revision = Some(revision);
+                events.push(Sent::Change(revision));
+            }
+            if let Some(index) = follow.filter(|index| self.sent_follow != Some(*index)) {
+                self.sent_follow = Some(index);
+                events.push(Sent::Follow(index));
+            }
+            if !events.is_empty() {
+                return events;
+            }
+        }
+    }
 }
 
 /// Serve the file `requested` under `root` (see [`files::resolve`]).
