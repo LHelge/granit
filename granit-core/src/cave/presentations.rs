@@ -328,6 +328,54 @@ mod tests {
         assert!(!BUILTIN_CSS.contains("http"));
     }
 
+    /// The `(light, dark)` colours of `property: light-dark(#l, #d);` in the
+    /// built-in template.
+    fn light_dark(property: &str) -> (&'static str, &'static str) {
+        let start = BUILTIN_CSS
+            .find(&format!("{property}: light-dark("))
+            .unwrap_or_else(|| panic!("{property} set"));
+        let rest = &BUILTIN_CSS[start + property.len() + ": light-dark(".len()..];
+        let (pair, _) = rest.split_once(')').unwrap();
+        let (light, dark) = pair.split_once(", ").unwrap();
+        (light, dark)
+    }
+
+    /// WCAG contrast ratio of two `#rrggbb` colours.
+    fn contrast(a: &str, b: &str) -> f64 {
+        let luminance = |hex: &str| {
+            let channel = |i: usize| {
+                let c = f64::from(u8::from_str_radix(&hex[1 + i..3 + i], 16).unwrap()) / 255.0;
+                if c <= 0.03928 {
+                    c / 12.92
+                } else {
+                    ((c + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * channel(0) + 0.7152 * channel(2) + 0.0722 * channel(4)
+        };
+        let (a, b) = (luminance(a), luminance(b));
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
+    #[test]
+    fn test_builtin_template_code_tokens_are_legible_on_the_code_surface() {
+        let (surface_light, surface_dark) = light_dark("--surface");
+        for token in [
+            "comment",
+            "keyword",
+            "string",
+            "number",
+            "function",
+            "type",
+            "constant",
+            "punctuation",
+        ] {
+            let (light, dark) = light_dark(&format!("--code-{token}"));
+            assert!(contrast(light, surface_light) >= 4.5, "{token} light");
+            assert!(contrast(dark, surface_dark) >= 4.5, "{token} dark");
+        }
+    }
+
     #[test]
     fn test_starter_imports_the_builtin_template_first() {
         // `@import` only works before every other rule.

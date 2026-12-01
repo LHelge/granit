@@ -4,7 +4,7 @@
  * active-slide toggle, the fixed logical canvas and its scaling, overflow
  * clipping and cursor hiding. Visual defaults (transitions, steps) are in
  * the `granit-base` cascade layer, the components (shared custom
- * properties, type, alert boxes and the layout classes) in
+ * properties, type, code tokens, alert boxes and the layout classes) in
  * `granit-components`, so any unlayered template rule wins over both
  * whatever its specificity.
  */
@@ -158,6 +158,14 @@ body.cursor-hidden * {
     --box-important: #b69cff;
     --box-warning: #f2c15a;
     --box-caution: #f27a6e;
+    --code-comment: var(--muted);
+    --code-keyword: var(--box-important);
+    --code-string: var(--box-warning);
+    --code-number: var(--box-caution);
+    --code-function: var(--box-tip);
+    --code-type: var(--box-note);
+    --code-constant: var(--box-caution);
+    --code-punctuation: var(--slide-fg);
   }
 
   /* ── Canvas and type ────────────────────────────────────────── */
@@ -229,6 +237,35 @@ body.cursor-hidden * {
     background: none;
     padding: 0;
     font-size: inherit;
+  }
+
+  /* ── Code tokens ────────────────────────────────────────────────
+   * A fenced block in a known language is highlighted on the server:
+   * its text in `<span class="tok-<token>">`s, each coloured by its
+   * `--code-<token>` property. */
+  .slide .tok-comment {
+    color: var(--code-comment);
+  }
+  .slide .tok-keyword {
+    color: var(--code-keyword);
+  }
+  .slide .tok-string {
+    color: var(--code-string);
+  }
+  .slide .tok-number {
+    color: var(--code-number);
+  }
+  .slide .tok-function {
+    color: var(--code-function);
+  }
+  .slide .tok-type {
+    color: var(--code-type);
+  }
+  .slide .tok-constant {
+    color: var(--code-constant);
+  }
+  .slide .tok-punctuation {
+    color: var(--code-punctuation);
   }
 
   .slide table {
