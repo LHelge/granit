@@ -1,15 +1,16 @@
 ---
 id: eut.wb
 title: Coloured boxes and slide layouts in presentations
-status: open
+status: done
 priority: P2
 created: "2026-12-01T17:04:41.040419676Z"
-updated: "2026-12-01T17:04:41.040419676Z"
+updated: "2026-12-01T17:53:33.404057812Z"
 tags:
   - backend
   - theme
 depends_on:
   - eut.dw
+attempts: 1
 ---
 
 ## Summary
