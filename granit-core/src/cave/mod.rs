@@ -27,7 +27,7 @@ pub use pending::{
     Change, PendingEdits, PendingError, PendingSummary, ReviewPolicy, SharedPendingEdits,
     WordRanges,
 };
-pub use presentations::PRESENTATIONS_DIR;
+pub use presentations::{DEFAULT_DARK_CSS, PRESENTATIONS_DIR};
 pub use search::{ContentSearch, LineMatch, NoteMatches};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};

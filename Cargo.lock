@@ -4345,6 +4345,7 @@ version = "0.14.0"
 dependencies = [
  "argon2",
  "atomic-write-file",
+ "axum",
  "base64 0.22.1",
  "chacha20poly1305",
  "chrono",

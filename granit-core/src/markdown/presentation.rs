@@ -1,15 +1,21 @@
 //! Presentation rendering: a note's markdown split into slides and
-//! assembled into a standalone HTML page for the presentation window.
+//! assembled into a standalone HTML page, which the presentation server
+//! ([`crate::present`]) serves to the browser.
 //!
 //! # DOM contract
 //!
 //! The page is a complete HTML document. Its `<head>` carries the built-in
 //! base stylesheet (mechanics only: active-slide toggle, canvas scaling,
-//! overflow clipping, cursor hiding) followed by a `<link>` to the cave's
-//! template CSS, so the template always wins the cascade. The `<body>` holds
-//! one `<section class="slide" data-index="n" data-number="n+1">` per slide
-//! containing reader-compatible rendered markdown; exactly one section has
-//! the `active` class. Custom properties carry the rest, so templates can use
+//! overflow clipping, cursor hiding, the "presentation ended" notice)
+//! followed by a `<link>` to the cave's template CSS, so the template always
+//! wins the cascade. The `<body>` holds one
+//! `<section class="slide" data-index="n" data-number="n+1" data-hash="h">`
+//! per slide containing reader-compatible rendered markdown; exactly one
+//! section has the `active` class. `data-hash` ([`Slide::hash`]) changes
+//! only with the slide's content and layout classes: the page script
+//! replaces a section on a live update only when its hash changed, so a
+//! template must not keep state of its own in a section's DOM. Custom
+//! properties carry the rest, so templates can use
 //! them in `calc()` and `content:` — on `<body>`: `--slide-count` (number),
 //! `--deck-title`, `--deck-created`, `--deck-modified` (strings; the note's
 //! slug and its frontmatter dates as `YYYY-MM-DD`, empty when absent); on
@@ -39,15 +45,27 @@
 //! name except the reserved `slide` and `active`), relative image sources
 //! point at
 //! the cave file route, HTML comments are dropped (so they can hold speaker
-//! notes) and any other raw HTML is escaped. Fenced `mermaid` blocks become
-//! `<div class="mermaid">` containers; when the deck has one, the page loads
-//! the bundled mermaid script from the `granit://` asset route and the page
-//! script renders a slide's diagrams when the slide is shown.
+//! notes) and any other raw HTML is escaped. A fenced `mermaid` block is an
+//! ordinary code block: slides draw no diagrams, and the page loads no
+//! script but its own.
+//!
+//! # Live updates
+//!
+//! [`DeckBody::fragment`] is the deck's slides as a `<div id="granit-deck">`
+//! whose `style` is the `<body>`'s custom properties and whose
+//! `data-template` is the template CSS URL, holding the sections (none
+//! active). On a change the page script fetches it, keeps every section
+//! whose `data-hash` is unchanged (copying its `data-index`, `data-number`
+//! and `style` over), adds the new ones, removes the rest in order, sets the
+//! `<body>`'s `style`, points the template `<link>` at `data-template` when
+//! it differs, and shows the current slide again, clamped to the new count.
 
+use granit_types::Frontmatter;
 use pulldown_cmark::{html, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd};
+use sha2::{Digest, Sha256};
 
 use super::render::{
-    base_options, escape_html, mermaid_blocks, rewrite_image_src, sanitize_html_event_vec,
+    base_options, escape_html, rewrite_image_src, sanitize_html_event_vec, ImageBase,
 };
 use super::Markdown;
 
@@ -60,10 +78,11 @@ pub const SLIDE_HEIGHT: u32 = 720;
 
 /// Built-in mechanics stylesheet, placed before the template CSS.
 const BASE_CSS: &str = include_str!("presentation.css");
-/// Page script: canvas scaling, cursor hiding, navigation and window control.
+/// Page script: canvas scaling, cursor hiding, navigation, fullscreen and
+/// live updates.
 const PAGE_SCRIPT: &str = include_str!("presentation.js");
-/// Substring of a slide's HTML that means it holds a mermaid diagram.
-const MERMAID_MARKER: &str = r#"<div class="mermaid">"#;
+/// The `id` of the live fragment's wrapper, which the page script looks for.
+const FRAGMENT_ID: &str = "granit-deck";
 
 /// One rendered slide plus the metadata exposed to templates.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,7 +105,7 @@ impl Markdown<'_> {
     pub fn render_slides(&self) -> Vec<Slide> {
         let mut options = base_options();
         options.insert(Options::ENABLE_WIKILINKS);
-        let image_base = self.image_base.as_deref();
+        let image_base = self.image_base();
 
         let mut slides = Vec::new();
         let mut chapter: Option<String> = None;
@@ -106,18 +125,17 @@ impl Markdown<'_> {
     /// Assemble the standalone presentation page.
     ///
     /// `title` becomes the document title and `template_css_href` the URL of
-    /// the template stylesheet linked after the base stylesheet.
+    /// the template stylesheet linked after the base stylesheet. The deck's
+    /// dates come from this document's own frontmatter.
     pub fn render_presentation(&self, title: &str, template_css_href: &str) -> String {
-        let slides = self.render_slides();
-        let mut page = String::new();
-        page.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
-        page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-        page.push_str(&format!("<title>{}</title>\n", escape_html(title)));
-        page.push_str(&format!("<style id=\"granit-base\">\n{BASE_CSS}</style>\n"));
-        page.push_str(&format!(
-            "<link rel=\"stylesheet\" href=\"{}\">\n",
-            escape_html(template_css_href)
-        ));
+        self.render_deck(title, self.frontmatter())
+            .page(template_css_href)
+    }
+
+    /// Render the deck the page's `<body>` holds: the slides of this
+    /// document's body, titled `title`, with the dates of `frontmatter` (the
+    /// note's on disk, when the body is the editor's).
+    pub fn render_deck(&self, title: &str, frontmatter: Option<&Frontmatter>) -> DeckBody {
         let date = |d: Option<chrono::DateTime<chrono::Utc>>| {
             d.map(|d| {
                 d.with_timezone(&chrono::Local)
@@ -126,20 +144,42 @@ impl Markdown<'_> {
             })
             .unwrap_or_default()
         };
-        let frontmatter = self.frontmatter();
-        let body_style = format!(
+        let slides = self.render_slides();
+        let style = format!(
             "--slide-count: {}; --deck-title: {}; --deck-created: {}; --deck-modified: {}",
             slides.len(),
             css_string(title),
             css_string(&date(frontmatter.and_then(|f| f.created_at))),
             css_string(&date(frontmatter.and_then(|f| f.modified_at))),
         );
-        page.push_str(&format!(
-            "</head>\n<body style=\"{}\">\n",
-            escape_html(&body_style)
-        ));
-        for (index, slide) in slides.iter().enumerate() {
-            let active = if index == 0 { " active" } else { "" };
+        DeckBody {
+            title: title.to_string(),
+            style,
+            slides,
+        }
+    }
+}
+
+/// A rendered deck: what the page's `<body>` holds, and what the live
+/// fragment ([`DeckBody::fragment`]) carries to an open page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeckBody {
+    /// The deck's title (the note's slug).
+    pub title: String,
+    /// The `<body>`'s custom properties (`--slide-count`, `--deck-title`,
+    /// `--deck-created`, `--deck-modified`), not yet HTML-escaped.
+    pub style: String,
+    /// The slides, in order.
+    pub slides: Vec<Slide>,
+}
+
+impl DeckBody {
+    /// The `<section>`s of the slides, the one at `active` with the
+    /// `active` class.
+    fn sections(&self, active: Option<usize>) -> String {
+        let mut out = String::new();
+        for (index, slide) in self.slides.iter().enumerate() {
+            let active = if Some(index) == active { " active" } else { "" };
             let extra = slide
                 .classes
                 .iter()
@@ -151,27 +191,65 @@ impl Markdown<'_> {
                 css_string(slide.heading.as_deref().unwrap_or_default()),
                 css_string(slide.chapter.as_deref().unwrap_or_default()),
             );
-            page.push_str(&format!(
-                "<section class=\"slide{active}{extra}\" data-index=\"{index}\" data-number=\"{}\" style=\"{}\">\n{}</section>\n",
+            out.push_str(&format!(
+                "<section class=\"slide{active}{extra}\" data-index=\"{index}\" data-number=\"{}\" data-hash=\"{}\" style=\"{}\">\n{}</section>\n",
                 index + 1,
+                slide.hash(),
                 escape_html(&style),
                 slide.html
             ));
         }
-        // The mermaid bundle is only worth loading for a deck with a diagram.
-        if slides
-            .iter()
-            .any(|slide| slide.html.contains(MERMAID_MARKER))
-        {
-            page.push_str(&format!(
-                "<script src=\"{}\"></script>\n",
-                escape_html(&crate::urls::asset_url(crate::urls::MERMAID_ASSET))
-            ));
-        }
+        out
+    }
+
+    /// The standalone page, linking `template_css_href` after the base
+    /// stylesheet; the first slide is active.
+    pub fn page(&self, template_css_href: &str) -> String {
+        let mut page = String::new();
+        page.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
+        page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
+        page.push_str(&format!("<title>{}</title>\n", escape_html(&self.title)));
+        page.push_str(&format!("<style id=\"granit-base\">\n{BASE_CSS}</style>\n"));
+        page.push_str(&format!(
+            "<link rel=\"stylesheet\" href=\"{}\">\n",
+            escape_html(template_css_href)
+        ));
+        page.push_str(&format!(
+            "</head>\n<body style=\"{}\">\n",
+            escape_html(&self.style)
+        ));
+        page.push_str(&self.sections(Some(0)));
         page.push_str(&format!(
             "<script>\n{PAGE_SCRIPT}</script>\n</body>\n</html>\n"
         ));
         page
+    }
+
+    /// The live fragment: the slides' `<section>`s (none active) inside a
+    /// `<div id="granit-deck">` whose `style` is the `<body>`'s custom
+    /// properties and whose `data-template` is `template_css_href`. The page
+    /// script fetches it on a change and applies it.
+    pub fn fragment(&self, template_css_href: &str) -> String {
+        format!(
+            "<div id=\"{FRAGMENT_ID}\" style=\"{}\" data-template=\"{}\">\n{}</div>\n",
+            escape_html(&self.style),
+            escape_html(template_css_href),
+            self.sections(None)
+        )
+    }
+}
+
+impl Slide {
+    /// A short hash of the slide's rendered content and layout classes, the
+    /// `data-hash` of its section: equal for an unchanged slide wherever it
+    /// moved, so the page script keeps its element. Its index, heading and
+    /// chapter are not part of it (the script copies those attributes over).
+    pub fn hash(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.classes.join(" ").as_bytes());
+        hasher.update([0]);
+        hasher.update(self.html.as_bytes());
+        hex::encode(&hasher.finalize()[..8])
     }
 }
 
@@ -180,7 +258,7 @@ impl Markdown<'_> {
 fn push_slide(
     slides: &mut Vec<Slide>,
     events: Vec<Event>,
-    image_base: Option<&str>,
+    image_base: Option<ImageBase>,
     chapter: &mut Option<String>,
 ) {
     let headings = heading_texts(&events);
@@ -276,7 +354,7 @@ fn css_string(text: &str) -> String {
 }
 
 /// Render one slide's event stream, applying the presentation content rules.
-fn render_slide(events: Vec<Event>, image_base: Option<&str>) -> String {
+fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
     let mut in_wiki_link = false;
     let events = events.into_iter().flat_map(|event| match event {
         // Wiki-links flatten to their label: drop the link tags, keep the text.
@@ -335,7 +413,6 @@ fn render_slide(events: Vec<Event>, image_base: Option<&str>) -> String {
         }
         other => vec![other],
     });
-    let events = mermaid_blocks(events, true);
 
     let mut html = String::new();
     html::push_html(&mut html, events);
@@ -527,30 +604,22 @@ mod tests {
     }
 
     #[test]
-    fn test_mermaid_block_becomes_diagram_container_and_loads_script() {
+    fn test_mermaid_block_is_a_plain_code_block() {
         let md = "# One\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n---\n\n# Two\n";
         let doc = Markdown::new(md);
         let slides = doc.render_slides();
         assert!(
-            slides[0]
-                .html
-                .contains("<div class=\"mermaid\">graph TD\n  A --&gt; B\n</div>"),
+            slides[0].html.contains(
+                "<pre><code class=\"language-mermaid\">graph TD\n  A --&gt; B\n</code></pre>"
+            ),
             "got: {}",
             slides[0].html
         );
         let page = doc.render_presentation("talk", "t.css");
-        let script = format!(
-            "<script src=\"{}\"></script>",
-            crate::urls::asset_url(crate::urls::MERMAID_ASSET)
-        );
-        assert!(page.contains(&script), "got: {page}");
-        // The bundle must be loaded before the page script uses it.
-        assert!(page.find(&script) < page.find("<script>\n"), "got: {page}");
-
-        let plain = Markdown::new("# One\n\n```rust\nfn main() {}\n```")
-            .render_presentation("talk", "t.css");
-        assert!(!plain.contains(&script), "got: {plain}");
-        assert!(!plain.contains(MERMAID_MARKER), "got: {plain}");
+        assert!(!page.contains("class=\"mermaid\""), "got: {page}");
+        assert!(!page.contains("<script src="), "got: {page}");
+        assert!(!page.contains("granit://"), "got: {page}");
+        assert!(!page.contains("__TAURI__"), "got: {page}");
     }
 
     #[test]
@@ -563,6 +632,101 @@ mod tests {
             slides[0].html.contains(&expected),
             "got: {}",
             slides[0].html
+        );
+    }
+
+    #[test]
+    fn test_relative_images_use_the_given_url_prefix() {
+        let slides = Markdown::new("![](<img/a b.png>) ![](https://x.org/y.png)")
+            .with_image_base("my talks")
+            .with_image_url_prefix("/tok/cave/")
+            .render_slides();
+        assert!(
+            slides[0]
+                .html
+                .contains(r#"src="/tok/cave/my%20talks/img/a%20b.png""#),
+            "got: {}",
+            slides[0].html
+        );
+        assert!(
+            slides[0].html.contains(r#"src="https://x.org/y.png""#),
+            "got: {}",
+            slides[0].html
+        );
+    }
+
+    #[test]
+    fn test_body_only_reads_no_frontmatter() {
+        let body = "---\ntitle: x\n---\n# One\n";
+        let slides = Markdown::body_only(body).render_slides();
+        assert!(slides[0].html.contains("title: x"), "got: {slides:?}");
+        assert!(Markdown::body_only(body).frontmatter().is_none());
+        let slides = Markdown::new(body).render_slides();
+        assert!(!slides[0].html.contains("title: x"), "got: {slides:?}");
+    }
+
+    // ── Live fragment ─────────────────────────────────────────────────
+
+    #[test]
+    fn test_fragment_hashes_are_stable_for_unchanged_slides() {
+        let before = Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three {.dark}\n")
+            .render_deck("t", None);
+        let after = Markdown::new(
+            "# Zero\n\n---\n\n# One\n\n---\n\n# Two changed\n\n---\n\n# Three {.dark}\n",
+        )
+        .render_deck("t", None);
+        let hashes = |deck: &DeckBody| deck.slides.iter().map(Slide::hash).collect::<Vec<_>>();
+        let (b, a) = (hashes(&before), hashes(&after));
+        // A moved but unchanged slide keeps its hash.
+        assert_eq!(b[0], a[1]);
+        assert_eq!(b[2], a[3]);
+        // A changed one does not; nor does a class change.
+        assert_ne!(b[1], a[2]);
+        let reclassed = Markdown::new("# Three {.light}\n").render_deck("t", None);
+        assert_ne!(b[2], hashes(&reclassed)[0]);
+        // Rendering again gives the same hashes.
+        assert_eq!(
+            b,
+            hashes(
+                &Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three {.dark}\n")
+                    .render_deck("t", None)
+            )
+        );
+    }
+
+    #[test]
+    fn test_fragment_carries_sections_and_body_style() {
+        let deck = Markdown::new("# One\n\n---\n\n# Two\n").render_deck("Talk", None);
+        let fragment = deck.fragment("/t/a&b.css");
+        assert!(
+            fragment.starts_with(
+                r#"<div id="granit-deck" style="--slide-count: 2; --deck-title: 'Talk'; --deck-created: ''; --deck-modified: ''" data-template="/t/a&amp;b.css">"#
+            ),
+            "got: {fragment}"
+        );
+        assert_eq!(fragment.matches("<section class=\"slide\"").count(), 2);
+        assert!(!fragment.contains("active"), "got: {fragment}");
+        assert!(
+            fragment.contains(&format!(
+                r#"data-index="1" data-number="2" data-hash="{}""#,
+                deck.slides[1].hash()
+            )),
+            "got: {fragment}"
+        );
+        assert!(fragment.ends_with("</div>\n"), "got: {fragment}");
+    }
+
+    #[test]
+    fn test_render_deck_takes_dates_from_the_given_frontmatter() {
+        let frontmatter = granit_types::Frontmatter {
+            created_at: Some("2026-09-01T10:00:00Z".parse().unwrap()),
+            ..Default::default()
+        };
+        let deck = Markdown::body_only("# One\n").render_deck("t", Some(&frontmatter));
+        assert!(
+            deck.style.contains("--deck-created: '2026-09-01'"),
+            "got: {}",
+            deck.style
         );
     }
 
@@ -634,16 +798,20 @@ mod tests {
         // One section per slide, first active, indexed.
         assert_eq!(page.matches("<section class=\"slide").count(), 3);
         assert_eq!(page.matches("class=\"slide active\"").count(), 1);
+        let deck =
+            Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three\n").render_deck("t", None);
         assert!(
-            page.contains(
-                r#"<section class="slide active" data-index="0" data-number="1" style="--slide-index: 0; --slide-number: 1; --slide-heading: 'One'; --slide-chapter: 'One'">"#
-            ),
+            page.contains(&format!(
+                r#"<section class="slide active" data-index="0" data-number="1" data-hash="{}" style="--slide-index: 0; --slide-number: 1; --slide-heading: 'One'; --slide-chapter: 'One'">"#,
+                deck.slides[0].hash()
+            )),
             "got: {page}"
         );
         assert!(
-            page.contains(
-                r#"<section class="slide" data-index="2" data-number="3" style="--slide-index: 2; --slide-number: 3; --slide-heading: 'Three'; --slide-chapter: 'Three'">"#
-            ),
+            page.contains(&format!(
+                r#"<section class="slide" data-index="2" data-number="3" data-hash="{}" style="--slide-index: 2; --slide-number: 3; --slide-heading: 'Three'; --slide-chapter: 'Three'">"#,
+                deck.slides[2].hash()
+            )),
             "got: {page}"
         );
         assert!(

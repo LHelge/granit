@@ -44,3 +44,19 @@ body.cursor-hidden,
 body.cursor-hidden * {
   cursor: none !important;
 }
+
+/* Shown by the page script when the presentation was closed in Granit or
+ * the app is gone. */
+.granit-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 2147483647;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  pointer-events: none;
+}

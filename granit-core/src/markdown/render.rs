@@ -145,13 +145,8 @@ impl<'a> Markdown<'a> {
         resolve: impl Fn(&str) -> Option<String>,
     ) -> RenderedDocument {
         let frontmatter = self.frontmatter().cloned();
-        let (html, outgoing_links) = render_core(
-            self.body(),
-            Some(&resolve),
-            true,
-            self.image_base.as_deref(),
-            true,
-        );
+        let (html, outgoing_links) =
+            render_core(self.body(), Some(&resolve), true, self.image_base(), true);
         let stats = self.stats();
         RenderedDocument {
             title: title.to_string(),
@@ -168,7 +163,7 @@ impl<'a> Markdown<'a> {
 
     /// Render markdown to standalone HTML (no wiki-link resolution).
     pub fn render_html(&self) -> String {
-        render_core(self.body(), None, false, self.image_base.as_deref(), false).0
+        render_core(self.body(), None, false, self.image_base(), false).0
     }
 
     /// Render markdown to HTML with wiki-link resolution.
@@ -176,14 +171,7 @@ impl<'a> Markdown<'a> {
     /// Used for agent chat messages where wiki-links should be clickable
     /// but checkboxes are non-interactive.
     pub fn render_with_links(&self, resolve: impl Fn(&str) -> Option<String>) -> String {
-        render_core(
-            self.body(),
-            Some(&resolve),
-            false,
-            self.image_base.as_deref(),
-            false,
-        )
-        .0
+        render_core(self.body(), Some(&resolve), false, self.image_base(), false).0
     }
 
     /// Render markdown to standalone HTML for use outside the app (clipboard
@@ -322,7 +310,8 @@ type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 ///   the closure. When `None`, wiki-link syntax is left as-is (literal text).
 /// - `interactive_checkboxes`: if `true`, emits checkboxes without `disabled`.
 /// - `image_base`: when `Some`, relative image sources are resolved against
-///   this cave-relative directory and rewritten to the `granit://` cave route.
+///   its cave-relative directory and rewritten to its route
+///   ([`rewrite_image_src`]).
 /// - `mermaid`: if `true`, fenced `mermaid` blocks become diagram containers
 ///   (see [`mermaid_blocks`]); only the note reader runs the mermaid script,
 ///   so agent chat keeps them as plain code blocks.
@@ -332,7 +321,7 @@ fn render_core(
     markdown: &str,
     lookup: Option<Lookup>,
     interactive_checkboxes: bool,
-    image_base: Option<&str>,
+    image_base: Option<ImageBase>,
     mermaid: bool,
 ) -> (String, Vec<String>) {
     let mut options = base_options();
@@ -495,10 +484,25 @@ pub(super) fn escape_html(text: &str) -> String {
     out
 }
 
-/// Rewrite a relative image source to its `granit://` cave URL, following
-/// [`cave_image_path`].
-pub(super) fn rewrite_image_src(base: &str, src: &str) -> Option<String> {
-    cave_image_path(base, src).map(|path| crate::urls::cave_file_url(&path))
+/// Where a document's relative image sources resolve and which route they
+/// are rewritten to (see [`Markdown::with_image_base`] and
+/// [`Markdown::with_image_url_prefix`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ImageBase<'a> {
+    /// Cave-relative directory of the document (forward slashes).
+    pub dir: &'a str,
+    /// URL prefix of the cave file route, `None` for the `granit://` one.
+    pub url_prefix: Option<&'a str>,
+}
+
+/// Rewrite a relative image source to its cave file URL, following
+/// [`cave_image_path`]: the `granit://` cave route, or `url_prefix` followed
+/// by the percent-encoded cave-relative path.
+pub(super) fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
+    cave_image_path(base.dir, src).map(|path| match base.url_prefix {
+        Some(prefix) => format!("{prefix}{}", crate::urls::encode_path(&path)),
+        None => crate::urls::cave_file_url(&path),
+    })
 }
 
 /// The cave-relative path (forward slashes) a note's image source points at.
