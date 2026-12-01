@@ -1,13 +1,14 @@
 ---
 id: 4na.6m
 title: Choose an images folder in the settings
-status: open
+status: done
 priority: P1
 created: "2026-12-01T18:28:06.703196558Z"
-updated: "2026-12-01T18:28:06.703196558Z"
+updated: "2026-12-01T22:31:20.798085971Z"
 tags:
   - backend
   - frontend
+attempts: 1
 ---
 
 ## Summary

@@ -132,11 +132,12 @@ fn render_row(
 
     let decoration = note_decoration(meta.as_ref());
     let icon = if is_folder {
-        // The brain and daily-note folders keep their icon open or closed
-        // (the chevron shows that); other folders open theirs.
+        // The brain, daily-note and images folders keep their icon open or
+        // closed (the chevron shows that); other folders open theirs.
         let icon = match role {
             FolderRole::Brain => Icon::new(AppIcon::Brain),
             FolderRole::Daily => Icon::new(AppIcon::Calendar),
+            FolderRole::Images => Icon::new(AppIcon::Image),
             FolderRole::Plain if entry.is_expanded() => Icon::new(IconName::FolderOpen),
             FolderRole::Plain => Icon::new(IconName::Folder),
         };

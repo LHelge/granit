@@ -224,6 +224,23 @@ mod tests {
         assert!(saved_yaml(&dir).contains("brain_folder: Brain"));
     }
 
+    #[test]
+    fn the_images_folder_is_saved_without_touching_the_agent_or_the_index() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = open_state(&dir);
+        let generation = state.agent_generation();
+
+        let change = state
+            .update_config(|config| config.images_folder = Some("Images".to_string()))
+            .unwrap()
+            .expect("a change");
+        assert!(!change.agent);
+        assert_eq!(change.rag, RagIndexAction::None);
+        assert!(!change.theme && !change.fonts);
+        assert_eq!(state.agent_generation(), generation);
+        assert!(saved_yaml(&dir).contains("images_folder: Images"));
+    }
+
     #[tokio::test]
     async fn an_effort_change_rebuilds_the_agent_on_the_same_conversation() {
         use crate::agent::Message;

@@ -3,21 +3,25 @@
 //! placeholder, and a number input. Both commit a typed edit on Enter and
 //! blur, which the Kit's own fields cannot. And a font picker
 //! ([`font_field`]): a searchable list of fonts, each drawn in itself, with
-//! a preview line.
+//! a preview line. And the picker of an optional folder setting
+//! ([`folder_field`], the brain and images folders).
 
 use std::rc::Rc;
 
+use super::SettingsCtx;
 use crate::config_ops;
 use crate::theme::{self, MONO_FONT, SANS_FONT};
 use crate::ui;
 use gpui::{
-    div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Axis, Entity,
+    div, prelude::FluentBuilder as _, px, Anchor, AnyElement, App, AppContext as _, Axis, Entity,
     FocusHandle, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
     SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
 };
 use gpui_kit::component::{
+    button::Button,
     h_flex,
     input::{Input, InputEvent, InputState, NumberInput},
+    menu::{DropdownMenu as _, PopupMenuItem},
     searchable_list::{SearchableListItem, SearchableVec},
     select::{Select, SelectEvent, SelectState},
     setting::{NumberFieldOptions, SettingField},
@@ -25,7 +29,8 @@ use gpui_kit::component::{
     tooltip::Tooltip,
     v_flex, ActiveTheme as _, Disableable as _, IndexPath, Sizable as _, Theme,
 };
-use granit_types::{Accent, DarkFlavour, FontConfig, SizeRange, ThemeChoice};
+use granit_core::cave::same_folder;
+use granit_types::{Accent, AppConfig, DarkFlavour, FontConfig, SizeRange, ThemeChoice};
 
 /// The inputs [`text_field`] created on this thread, by key, for tests.
 #[cfg(test)]
@@ -889,5 +894,104 @@ pub fn accent_swatches(
             .flex_wrap()
             .w(px(SWATCH_RING * 7.))
             .children(swatches)
+    })
+}
+
+/// A folder picker's choices, as (value, label), and the value of the one
+/// that is checked.
+pub struct FolderChoices {
+    pub options: Vec<(SharedString, SharedString)>,
+    pub selected: SharedString,
+}
+
+/// The choices of a folder setting whose normalized value is `configured`:
+/// "None" (the empty value, which unsets it: never the cave root), then the
+/// cave's `folders`. The configured folder is checked where a listed folder
+/// is the same ([`same_folder`]: a stored `./Brain/` checks `Brain`); one
+/// that does not exist stays selectable under "None", as normalized, as the
+/// daily-note folder's picker keeps its folder.
+pub fn folder_choices(folders: Vec<String>, configured: Option<String>) -> FolderChoices {
+    let mut options: Vec<(SharedString, SharedString)> =
+        vec![(SharedString::default(), "None".into())];
+    let mut selected = SharedString::default();
+    for folder in folders {
+        if configured
+            .as_deref()
+            .is_some_and(|configured| same_folder(&folder, configured))
+        {
+            selected = folder.clone().into();
+        }
+        options.push((folder.clone().into(), folder.into()));
+    }
+    if let Some(configured) = configured.filter(|_| selected.is_empty()) {
+        selected = configured.clone().into();
+        options.insert(1, (configured.clone().into(), configured.into()));
+    }
+    FolderChoices { options, selected }
+}
+
+/// An optional folder setting's picker: the Kit's scrollable dropdown, as a
+/// custom field so that tests find the button (`<id>`) and the menu's rows
+/// (`<id>-none`, `<id>-<folder>`). `read` gives the normalized setting,
+/// `write` stores a pick (`None` for "None"). A pick saves at once; the
+/// folder already configured (in any spelling) leaves the config as it is.
+pub fn folder_field(
+    ctx: &SettingsCtx,
+    id: &'static str,
+    name: &'static str,
+    choices: FolderChoices,
+    read: fn(&AppConfig) -> Option<String>,
+    write: fn(&mut AppConfig, Option<String>),
+) -> SettingField<SharedString> {
+    let set = Rc::new(ctx.setter(move |config, folder: SharedString| {
+        if folder.is_empty() {
+            write(config, None);
+        } else if !read(config).is_some_and(|configured| same_folder(&folder, &configured)) {
+            write(config, Some(folder.to_string()));
+        }
+    }));
+    let FolderChoices { options, selected } = choices;
+    SettingField::render(move |render, _, _| {
+        let label = options
+            .iter()
+            .find(|(value, _)| *value == selected)
+            .map(|(_, label)| label.clone())
+            .unwrap_or_else(|| selected.clone());
+        let (options, selected, set) = (options.clone(), selected.clone(), set.clone());
+        Button::new(id)
+            .outline()
+            .with_size(render.size())
+            .when(render.layout() == Axis::Vertical, |button| button.w_full())
+            .disabled(render.is_disabled())
+            .accessibility_label(format!("{name}: {label}"))
+            .dropdown_caret(true)
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .child(label)
+                    .debug_selector(move || id.into()),
+            )
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let menu = options.iter().fold(menu, |menu, (value, label)| {
+                    let selector = if value.is_empty() {
+                        format!("{id}-none")
+                    } else {
+                        format!("{id}-{value}")
+                    };
+                    let (value, label, set) = (value.clone(), label.clone(), set.clone());
+                    menu.item(
+                        PopupMenuItem::element(move |_, _| {
+                            let selector = selector.clone();
+                            div()
+                                .child(label.clone())
+                                .debug_selector(move || selector.clone())
+                        })
+                        .checked(value == selected)
+                        .on_click(move |_, _, cx| set(value.clone(), cx)),
+                    )
+                });
+                menu.scrollable(true)
+            })
     })
 }

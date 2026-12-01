@@ -900,6 +900,88 @@ fn the_brain_folder_picker_writes_the_config(cx: &mut TestAppContext) {
     assert!(!saved_config(&dir).contains("brain_folder"));
 }
 
+/// The images folder picker offers "None" and the cave's folders, checks
+/// the configured one in any spelling, and keeps one that does not exist.
+#[test]
+fn the_images_folder_choices_are_none_and_the_folders() {
+    let folders = || vec!["Images".to_string(), "Images/old".to_string()];
+    let choices = |stored: Option<&str>| {
+        let config = granit_types::AppConfig {
+            images_folder: stored.map(str::to_string),
+            ..granit_types::AppConfig::default()
+        };
+        let choices = super::notes::images_folder_choices(folders(), &config);
+        let values: Vec<String> = choices
+            .options
+            .iter()
+            .map(|(value, _)| value.to_string())
+            .collect();
+        (values, choices.selected.to_string())
+    };
+    assert_eq!(
+        choices(None),
+        (
+            vec!["".into(), "Images".into(), "Images/old".into()],
+            "".into()
+        )
+    );
+    assert_eq!(choices(Some(" / ")).1, "", "a blank setting is none");
+    assert_eq!(choices(Some("./images/")).1, "Images", "listed: checked");
+    assert_eq!(
+        choices(Some("New/")),
+        (
+            vec![
+                "".into(),
+                "New".into(),
+                "Images".into(),
+                "Images/old".into()
+            ],
+            "New".into()
+        ),
+        "a folder that does not exist yet stays selectable"
+    );
+}
+
+#[gpui::test]
+fn the_images_folder_picker_writes_the_config(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    gpui::VisualTestContext::from_window(app.window, cx)
+        .simulate_resize(gpui::size(gpui::px(1100.), gpui::px(2400.)));
+    open_settings(&app, 1, cx);
+    let images = |cx: &mut TestAppContext| {
+        cx.update(|cx| Host::core(cx).lock_config().images_folder.clone())
+    };
+    assert_eq!(images(cx), None);
+    assert!(!saved_config(&dir).contains("images_folder"));
+    let generation = agent_generation(cx);
+
+    // The menu lists none and the fixture's folders; a pick saves at once
+    // and leaves the agent alone.
+    click(&app, "images-folder", cx);
+    for selector in ["images-folder-none", "images-folder-sub"] {
+        let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+        assert!(window.debug_bounds(selector).is_some(), "{selector}");
+    }
+    click(&app, "images-folder-empty", cx);
+    assert_eq!(images(cx).as_deref(), Some("empty"));
+    assert!(saved_config(&dir).contains("images_folder: empty"));
+    assert_eq!(agent_generation(cx), generation, "the agent is not reset");
+
+    // A typed spelling of a listed folder is kept when that folder is picked.
+    update(cx, |config| config.images_folder = Some("./Sub/".into()));
+    click(&app, "images-folder", cx);
+    click(&app, "images-folder-sub", cx);
+    assert_eq!(images(cx).as_deref(), Some("./Sub/"));
+
+    // None unsets it.
+    click(&app, "images-folder", cx);
+    click(&app, "images-folder-none", cx);
+    assert_eq!(images(cx), None);
+    assert!(!saved_config(&dir).contains("images_folder"));
+    assert_eq!(agent_generation(cx), generation, "the agent is not reset");
+}
+
 #[gpui::test]
 fn the_agent_page_no_longer_offers_the_reasoning_effort(cx: &mut TestAppContext) {
     let dir = fixture_cave();

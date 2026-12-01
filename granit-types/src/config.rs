@@ -443,6 +443,11 @@ pub struct AppConfig {
     /// Optional template slug used when creating a new daily note.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub daily_note_template_slug: Option<String>,
+    /// The folder (relative to the cave root) pasted and dropped images are
+    /// saved in; unset, an image goes beside its note. Stored as typed;
+    /// read it through [`AppConfig::images_folder`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub images_folder: Option<String>,
     /// Cloud backup settings (backend URL and API key).
     #[serde(default)]
     pub backup: crate::BackupConfig,
@@ -517,6 +522,26 @@ impl AppConfig {
     pub fn sidebar_item_size(&self) -> u8 {
         SIDEBAR_ITEM_SIZE.clamp(self.sidebar_item_size)
     }
+
+    /// The images folder as a cave-relative path, normalized by
+    /// [`folder_setting`] (`./Images/` is `Images`); `None` when unset or
+    /// nothing is left, so never the cave root.
+    pub fn images_folder(&self) -> Option<String> {
+        folder_setting(self.images_folder.as_deref())
+    }
+}
+
+/// A folder setting (the brain folder, the images folder) as a
+/// cave-relative path: split on `/` or `\`, each part trimmed of
+/// whitespace, empty and `.` parts dropped, joined with `/`; `None` when
+/// unset or nothing is left, so a setting never names the cave root.
+pub fn folder_setting(stored: Option<&str>) -> Option<String> {
+    let parts: Vec<&str> = stored?
+        .split(['/', '\\'])
+        .map(str::trim)
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    (!parts.is_empty()).then(|| parts.join("/"))
 }
 
 impl Default for AppConfig {
@@ -537,6 +562,7 @@ impl Default for AppConfig {
             code_font_family: default_code_font_family(),
             daily_note_folder: "Daily".to_string(),
             daily_note_template_slug: None,
+            images_folder: None,
             backup: crate::BackupConfig::default(),
             active_cave: None,
         }
@@ -868,6 +894,46 @@ mod tests {
         assert_eq!(config.theme_choice(), ThemeChoice::Dark);
         assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
         assert_eq!(config.theme, "catppuccin-mocha");
+    }
+
+    #[test]
+    fn the_images_folder_is_unset_by_default_and_not_written_while_unset() {
+        assert_eq!(AppConfig::default().images_folder, None);
+        // A cave written before the setting existed.
+        let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
+        assert_eq!(config.images_folder, None);
+        assert_eq!(config.images_folder(), None);
+        let yaml = serde_yml::to_string(&config).unwrap();
+        assert!(!yaml.contains("images_folder"), "{yaml}");
+        assert_eq!(serde_yml::from_str::<AppConfig>(&yaml).unwrap(), config);
+
+        let set = AppConfig {
+            images_folder: Some("Assets/Images".into()),
+            ..AppConfig::default()
+        };
+        let yaml = serde_yml::to_string(&set).unwrap();
+        assert!(yaml.contains("images_folder: Assets/Images"), "{yaml}");
+        assert_eq!(serde_yml::from_str::<AppConfig>(&yaml).unwrap(), set);
+    }
+
+    #[test]
+    fn the_images_folder_is_read_normalized_and_never_the_cave_root() {
+        let read = |value: &str| {
+            AppConfig {
+                images_folder: Some(value.to_string()),
+                ..AppConfig::default()
+            }
+            .images_folder()
+        };
+        assert_eq!(read("Images").as_deref(), Some("Images"));
+        assert_eq!(read("  /Images/ ").as_deref(), Some("Images"));
+        assert_eq!(read("./Images/").as_deref(), Some("Images"));
+        assert_eq!(read("/ assets/img /").as_deref(), Some("assets/img"));
+        assert_eq!(read("assets\\.\\img").as_deref(), Some("assets/img"));
+        for blank in ["", "   ", "/", " // ", ".", "./", " . / . ", "\\"] {
+            assert_eq!(read(blank), None, "{blank:?}");
+        }
+        assert_eq!(folder_setting(None), None);
     }
 
     #[test]

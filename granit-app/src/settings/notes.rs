@@ -1,8 +1,11 @@
-//! The Notes page: where daily notes go and the template they start from.
+//! The Notes page: where daily notes go and the template they start from,
+//! and the folder pasted and dropped images are saved in.
 
 use gpui::{App, SharedString};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
+use granit_types::AppConfig;
 
+use super::fields::{folder_choices, folder_field, FolderChoices};
 use super::{getter, SettingsCtx};
 use crate::assets::AppIcon;
 use crate::host::Host;
@@ -12,7 +15,9 @@ pub fn page(ctx: &SettingsCtx, cx: &App) -> SettingPage {
     let (folders, templates) = core
         .with_cave(|cave| Ok((cave.list_folders()?, cave.list_templates()?)))
         .unwrap_or_default();
-    let current = core.lock_config().daily_note_folder.clone();
+    let config = core.lock_config().clone();
+    let current = config.daily_note_folder.clone();
+    let images = images_folder_choices(folders.clone(), &config);
 
     let mut folder_options: Vec<(SharedString, SharedString)> = folders
         .into_iter()
@@ -74,4 +79,29 @@ pub fn page(ctx: &SettingsCtx, cx: &App) -> SettingPage {
                     .description("A template from .granit/templates for new daily notes."),
                 ),
         )
+        .group(SettingGroup::new().title("Images").item(
+            SettingItem::new("Images folder", images_folder_field(ctx, images)).description(
+                "Where pasted and dropped images are saved. With none, an image is saved \
+                     beside its note.",
+            ),
+        ))
+}
+
+/// The images folder picker's choices ([`folder_choices`] of the normalized
+/// setting): "None", then the cave's folders.
+pub(super) fn images_folder_choices(folders: Vec<String>, config: &AppConfig) -> FolderChoices {
+    folder_choices(folders, config.images_folder())
+}
+
+/// The images folder picker ([`folder_field`]; selectors `images-folder`,
+/// `images-folder-none`, `images-folder-<folder>`).
+fn images_folder_field(ctx: &SettingsCtx, choices: FolderChoices) -> SettingField<SharedString> {
+    folder_field(
+        ctx,
+        "images-folder",
+        "Images folder",
+        choices,
+        AppConfig::images_folder,
+        |config, folder| config.images_folder = folder,
+    )
 }
