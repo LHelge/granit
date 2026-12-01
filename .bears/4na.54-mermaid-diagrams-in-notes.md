@@ -1,16 +1,17 @@
 ---
 id: 4na.54
 title: Mermaid diagrams in notes
-status: open
+status: done
 priority: P2
 created: "2026-12-01T18:28:49.224719741Z"
-updated: "2026-12-01T18:28:49.224719741Z"
+updated: "2026-12-01T23:53:42.140466002Z"
 tags:
   - backend
   - editor
 depends_on:
   - 4na.2t
   - 4na.dg
+attempts: 1
 ---
 
 ## Summary

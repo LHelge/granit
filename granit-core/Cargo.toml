@@ -56,6 +56,26 @@ similar = "2.7"
 # Syntax highlighting of code on slides: the default syntaxes, scopes only
 # (no themes, no HTML writer), on the pure-Rust regex engine.
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
+# Mermaid diagrams to SVG (`markdown::mermaid`), pure Rust. No ELK layout;
+# the Cytoscape layout draws the mindmap. The common diagram types only: they
+# add 19.4 MB to the release binary, `all-diagrams` 26.7 MB.
+merman = { version = "0.11.0", default-features = false, features = [
+    "svg",
+    "layout-cytoscape",
+    "diagram-flowchart",
+    "diagram-sequence",
+    "diagram-class",
+    "diagram-state",
+    "diagram-er",
+    "diagram-gantt",
+    "diagram-pie",
+    "diagram-mindmap",
+    "diagram-timeline",
+    "diagram-git-graph",
+    "diagram-journey",
+    "diagram-quadrant-chart",
+    "diagram-xychart",
+] }
 
 [dev-dependencies]
 # Signs test releases with a key pair made in the test.

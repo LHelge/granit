@@ -17,8 +17,8 @@
 //!
 //! Each opened note gets a fresh [`EditorState`]: the editor maps mouse
 //! positions through the layout of its last paint, so a reused editor could
-//! act on stale rows after loading a shorter note. One [`CodeHighlighter`]
-//! and one [`ImageCache`] are shared by all of them.
+//! act on stale rows after loading a shorter note. One [`CodeHighlighter`],
+//! one [`ImageCache`] and one [`DiagramCache`] are shared by all of them.
 //!
 //! Submodules: [`header`] (icon, favorite, title, tags, dates and
 //! backlinks above the editor), [`save`] (save bookkeeping), [`wiki_links`]
@@ -26,13 +26,15 @@
 //! `[[` popup), [`alerts`] (`> [!` alert completion in the same popup),
 //! [`tags`] (`#tag` completion in the same popup),
 //! [`find`] (the find and replace bar), [`review`] (the agent's staged
-//! changes, shown instead of the editor), [`images`], [`style`] and
+//! changes, shown instead of the editor), [`images`], [`diagrams`]
+//! (mermaid blocks drawn as their diagrams), [`style`] and
 //! [`commands`] (link, task and select-next shortcuts, copy as HTML),
 //! [`present`] (presenting the note as slides, following the editor) and
 //! [`paste`] (an image pasted from the clipboard).
 
 mod alerts;
 mod commands;
+mod diagrams;
 mod find;
 mod header;
 mod images;
@@ -68,6 +70,7 @@ use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::ui;
+use diagrams::DiagramCache;
 use find::FindBar;
 use granit_core::markdown::Markdown;
 use granit_types::AttachedNote;
@@ -353,6 +356,9 @@ const REVEAL_ATTEMPTS: u8 = 4;
 /// Space kept above a revealed row scrolled to the top of the viewport.
 const REVEAL_MARGIN: Pixels = px(16.);
 
+/// How long typing must pause before the edited note's diagrams render.
+const DIAGRAM_DELAY: std::time::Duration = std::time::Duration::from_millis(400);
+
 pub struct NoteView {
     /// Whether the agent chat is shown, for the top bar's chat button.
     chat_shown: bool,
@@ -381,6 +387,10 @@ pub struct NoteView {
     pending_scroll: Option<(usize, u8)>,
     highlighter: Rc<CodeHighlighter>,
     image_cache: Rc<ImageCache>,
+    /// Rendered mermaid diagrams in the current theme (see [`diagrams`]).
+    diagrams: Rc<DiagramCache>,
+    /// The pending debounced render of the diagrams after an edit.
+    diagram_request: Option<Task<()>>,
     links: LinkIndex,
     /// The cave's tags for `#` completion, counted again on the background
     /// executor when a popup needs them after [`Self::refresh_links`].
@@ -475,6 +485,8 @@ impl NoteView {
             pending_scroll: None,
             highlighter: CodeHighlighter::new(cx.theme().highlight_theme.clone()),
             image_cache: ImageCache::new(),
+            diagrams: DiagramCache::new(style::mermaid_theme(cx.theme())),
+            diagram_request: None,
             links: LinkIndex::default(),
             tags: links::TagCompletion::default(),
             link_spans: SpanCache::default(),
@@ -812,6 +824,7 @@ impl NoteView {
         // The last edits of the note being left still reach its slides.
         self.push_to_presentation_now(cx);
         self.autosave = None;
+        self.diagram_request = None;
         self.completion = None;
         self.dismissed_link = None;
         self.pending_reveal = None;
@@ -893,8 +906,12 @@ impl NoteView {
             DocKind::Task => "Empty task: write the prompt, with {{ input }} for the typed text",
         };
         let editor = cx.new(|cx| EditorState::new(window, cx).with_placeholder(placeholder));
+        let diagrams = self.diagrams.provider();
         editor.update(cx, |editor, _| {
             editor.set_block_image_provider(provider);
+            // A ```mermaid block shows its diagram once rendered (and its
+            // source while the caret is in it).
+            editor.set_block_mermaid_provider(diagrams);
             // An always-firing, empty auto-replace rule: without one, the
             // editor splits a `$$` that shares a line with words onto its
             // own lines while typing (`normalize_math_at`). Granit does not
@@ -927,6 +944,7 @@ impl NoteView {
         self.apply_theme(cx);
         self.mark_broken_links(cx);
         self.request_images(cx);
+        self.request_diagrams(cx);
         self.apply_reveal(cx);
         if let Some(find) = &mut self.find {
             find.refresh(self.editor.as_ref(), cx);
@@ -978,12 +996,16 @@ impl NoteView {
     }
 
     /// Restyle the editor from the active theme: live-preview colors and
-    /// fonts, the broken-link style, plus code-block token colors.
+    /// fonts, the broken-link style, plus code-block token colors and the
+    /// diagrams, which render again in the new colours.
     pub fn apply_theme(&mut self, cx: &mut Context<Self>) {
         let theme = cx.theme();
         let style = style::markdown_style(theme);
         let diagnostics = style::diagnostic_style(theme);
         self.highlighter.set_theme(theme.highlight_theme.clone());
+        if self.diagrams.set_theme(style::mermaid_theme(theme)) {
+            self.request_diagrams(cx);
+        }
         let hook = self.highlighter.hook();
         if let Some(editor) = &self.editor {
             editor.update(cx, |editor, cx| {
@@ -1035,6 +1057,46 @@ impl NoteView {
         }
     }
 
+    /// Start rendering the diagrams the open document shows that are not
+    /// cached, each on the background executor.
+    fn request_diagrams(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &self.editor else {
+            return;
+        };
+        let sources = zorite_editor::mermaid_sources(editor.read(cx).text());
+        let theme = self.diagrams.theme();
+        for source in self.diagrams.request(&sources) {
+            let svg = cx.svg_renderer();
+            let (render_source, render_theme) = (source.clone(), theme.clone());
+            let task = cx.background_spawn(async move {
+                diagrams::render_diagram(&render_source, &render_theme, &svg)
+            });
+            let theme = theme.clone();
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                this.update(cx, |this, cx| {
+                    this.diagrams.finish(source, &theme, result);
+                    // Repaint with the diagram.
+                    if let Some(editor) = &this.editor {
+                        editor.update(cx, |_, cx| cx.notify());
+                    }
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// Render the diagrams after an edit once typing pauses
+    /// ([`DIAGRAM_DELAY`]), so a block being typed renders once per pause,
+    /// not per keystroke.
+    fn schedule_diagrams(&mut self, cx: &mut Context<Self>) {
+        self.diagram_request = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(DIAGRAM_DELAY).await;
+            this.update(cx, |this, cx| this.request_diagrams(cx)).ok();
+        }));
+    }
+
     fn on_editor_event(
         &mut self,
         emitter: &Entity<EditorState>,
@@ -1057,6 +1119,7 @@ impl NoteView {
                 self.schedule_present_push(cx);
                 self.mark_broken_links(cx);
                 self.request_images(cx);
+                self.schedule_diagrams(cx);
                 self.update_completion(true, window, cx);
                 if let Some(find) = &mut self.find {
                     find.refresh(self.editor.as_ref(), cx);
