@@ -5,11 +5,11 @@
 //! directory. Assets (logos, fonts) sit beside the CSS files and are shared
 //! between templates by relative path; only `.css` files are indexed.
 //!
-//! Two defaults, `default-dark` and `default-light`, are seeded when the
-//! directory does not exist yet. They are ordinary files: renaming or
-//! deleting one is allowed, and a note that still references a missing
-//! template is presented with the built-in stylesheet
-//! (`present::fallback_template`).
+//! Nothing is seeded: a note without a template, or naming one that is
+//! missing, is presented with the built-in template ([`BUILTIN_CSS`], served
+//! by the presentation server, `present::fallback_template`). A new cave
+//! template starts as [`STARTER_CSS`], which imports the built-in one and
+//! lists the properties to override.
 
 use super::helpers::{template_meta_from_path, validate_name, write_atomic, write_new};
 use super::{Cave, CaveError};
@@ -20,16 +20,11 @@ use std::path::{Path, PathBuf};
 /// Directory under the cave root holding presentation templates.
 pub const PRESENTATIONS_DIR: &str = ".granit/presentations";
 
-/// Built-in dark template, also the seed for new templates.
-pub const DEFAULT_DARK_CSS: &str = include_str!("presentations/default-dark.css");
-/// Built-in light template.
-pub const DEFAULT_LIGHT_CSS: &str = include_str!("presentations/default-light.css");
-
-/// The templates seeded into a cave that has no presentations directory.
-const DEFAULT_TEMPLATES: [(&str, &str); 2] = [
-    ("default-dark", DEFAULT_DARK_CSS),
-    ("default-light", DEFAULT_LIGHT_CSS),
-];
+/// The built-in template: the look of a note without a template of its own.
+pub const BUILTIN_CSS: &str = include_str!("presentations/default.css");
+/// What a new cave template starts as: the built-in template imported, and
+/// the properties a template usually changes, commented out.
+pub const STARTER_CSS: &str = include_str!("presentations/starter.css");
 
 /// Strip any trailing `.css` extension(s) from a user-supplied name, so the
 /// slug is always the file stem (as for note and template names).
@@ -75,23 +70,6 @@ impl Cave {
     /// Scan the flat presentations directory for `.css` files.
     pub fn scan_presentations(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
         Self::scan_flat_dir(dir, "css")
-    }
-
-    /// Seed the default templates when the presentations directory does not
-    /// exist. An existing directory is never touched, so deleted or edited
-    /// defaults stay that way. Returns whether anything was written.
-    pub fn seed_presentation_defaults(&mut self) -> Result<bool, CaveError> {
-        let dir = self.presentations_dir();
-        if dir.exists() {
-            return Ok(false);
-        }
-        std::fs::create_dir_all(&dir)?;
-        for (slug, css) in DEFAULT_TEMPLATES {
-            let path = dir.join(css_filename(slug));
-            write_new(&path, css)?;
-            self.presentations.insert(slug.to_string(), path);
-        }
-        Ok(true)
     }
 
     /// List all presentation templates, sorted by slug.
@@ -156,7 +134,7 @@ impl Cave {
         })
     }
 
-    /// Create a new template seeded from the built-in dark default.
+    /// Create a new template that starts as [`STARTER_CSS`].
     ///
     /// `"untitled"` auto-numbers on collision like notes and note templates;
     /// any other existing name is `PresentationAlreadyExists`.
@@ -185,7 +163,7 @@ impl Cave {
         };
 
         let final_path = dir.join(css_filename(&slug));
-        write_new(&final_path, DEFAULT_DARK_CSS)?;
+        write_new(&final_path, STARTER_CSS)?;
         self.presentations.insert(slug, final_path.clone());
         Ok(template_meta_from_path(&final_path))
     }
@@ -337,63 +315,28 @@ mod tests {
         assert!(!dir.path().join(PRESENTATIONS_DIR).exists());
     }
 
-    // ── Seeding ─────────────────────────────────────────────────────
+    // ── Built-in template ───────────────────────────────────────────
 
     #[test]
-    fn test_seed_writes_defaults_when_directory_is_missing() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        assert!(cave.seed_presentation_defaults().unwrap());
-
-        let presentations = dir.path().join(PRESENTATIONS_DIR);
-        assert_eq!(
-            std::fs::read_to_string(presentations.join("default-dark.css")).unwrap(),
-            DEFAULT_DARK_CSS
-        );
-        assert_eq!(
-            std::fs::read_to_string(presentations.join("default-light.css")).unwrap(),
-            DEFAULT_LIGHT_CSS
-        );
-        // The index is updated without a rescan.
-        let slugs: Vec<String> = cave
-            .list_presentations()
-            .unwrap()
-            .into_iter()
-            .map(|p| p.slug)
-            .collect();
-        assert_eq!(
-            slugs,
-            vec!["default-dark".to_string(), "default-light".to_string()]
-        );
+    fn test_builtin_template_is_layered_and_uses_only_system_fonts() {
+        // In its own layer, so any rule of a cave template that imports it
+        // wins without a specificity fight.
+        assert!(BUILTIN_CSS.contains("@layer granit-template {"));
+        assert!(BUILTIN_CSS.contains("color-scheme: light dark"));
+        assert!(BUILTIN_CSS.contains("--transition: slide"));
+        assert!(!BUILTIN_CSS.contains("@font-face"));
+        assert!(!BUILTIN_CSS.contains("http"));
     }
 
     #[test]
-    fn test_seed_never_touches_an_existing_directory() {
-        let (dir, mut cave) = cave_with_presentations(&[("mine.css", "body{}")]);
-
-        assert!(!cave.seed_presentation_defaults().unwrap());
-
-        let presentations = dir.path().join(PRESENTATIONS_DIR);
-        assert!(!presentations.join("default-dark.css").exists());
-        assert!(!presentations.join("default-light.css").exists());
-        assert_eq!(cave.list_presentations().unwrap().len(), 1);
-
-        // Deleting a default and reopening does not resurrect it.
-        cave.delete_presentation("mine").unwrap();
-        assert!(!cave.seed_presentation_defaults().unwrap());
-        assert!(cave.list_presentations().unwrap().is_empty());
-    }
-
-    #[test]
-    fn test_default_templates_document_the_contract() {
-        for css in [DEFAULT_DARK_CSS, DEFAULT_LIGHT_CSS] {
-            assert!(css.contains("1280 x 720"));
-            assert!(css.contains("data-number"));
-            assert!(css.contains(".slide::after"));
-        }
-        assert!(DEFAULT_LIGHT_CSS.contains("default-light"));
-        assert!(!DEFAULT_LIGHT_CSS.contains("default-dark"));
+    fn test_starter_imports_the_builtin_template_first() {
+        // `@import` only works before every other rule.
+        let first_rule = STARTER_CSS
+            .lines()
+            .map(str::trim)
+            .find(|line| line.starts_with('@') || line.ends_with('{'))
+            .unwrap();
+        assert_eq!(first_rule, r#"@import url("../builtin/default.css");"#);
     }
 
     // ── CRUD ────────────────────────────────────────────────────────
@@ -413,7 +356,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_presentation_seeds_from_dark_default() {
+    fn test_create_presentation_starts_from_the_starter() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -422,7 +365,7 @@ mod tests {
         assert_eq!(meta.relative_path, "corporate.css");
         assert_eq!(
             cave.read_presentation("corporate").unwrap().content,
-            DEFAULT_DARK_CSS
+            STARTER_CSS
         );
 
         assert!(matches!(

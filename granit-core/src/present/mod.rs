@@ -61,7 +61,7 @@ use axum::Router;
 use parking_lot::Mutex;
 use tokio::sync::{oneshot, watch};
 
-use crate::cave::{CaveError, DEFAULT_DARK_CSS, PRESENTATIONS_DIR};
+use crate::cave::{CaveError, BUILTIN_CSS, PRESENTATIONS_DIR};
 use crate::markdown::{DeckBody, Markdown};
 use crate::state::{with_shared_cave, SharedCave};
 use crate::urls::{encode_path, encode_segment};
@@ -83,7 +83,7 @@ const FALLBACK_TEMPLATE_FILE: &str = "default.css";
 /// The built-in stylesheet of a note with no template, or whose template is
 /// missing: its file name under the `builtin/` route and its CSS.
 pub fn fallback_template() -> (&'static str, &'static str) {
-    (FALLBACK_TEMPLATE_FILE, DEFAULT_DARK_CSS)
+    (FALLBACK_TEMPLATE_FILE, BUILTIN_CSS)
 }
 
 /// A local HTTP server presenting notes as slides. Dropping it closes every
