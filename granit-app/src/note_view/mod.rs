@@ -28,7 +28,8 @@
 //! [`find`] (the find and replace bar), [`review`] (the agent's staged
 //! changes, shown instead of the editor), [`images`], [`style`] and
 //! [`commands`] (link, task and select-next shortcuts, copy as HTML),
-//! [`present`] (presenting the note as slides, following the editor).
+//! [`present`] (presenting the note as slides, following the editor) and
+//! [`paste`] (an image pasted from the clipboard).
 
 mod alerts;
 mod commands;
@@ -36,6 +37,7 @@ mod find;
 mod header;
 mod images;
 mod links;
+mod paste;
 mod present;
 mod review;
 mod save;
@@ -1408,6 +1410,9 @@ impl Render for NoteView {
                     .on_action(cx.listener(Self::on_insert_link))
                     .on_action(cx.listener(Self::on_toggle_task))
                     .on_action(cx.listener(Self::on_select_next))
+                    // The editor passes `Paste` on when the clipboard holds
+                    // no text: an image is pasted here.
+                    .on_action(cx.listener(Self::on_paste))
             })
             .flex_1()
             .min_w_0()

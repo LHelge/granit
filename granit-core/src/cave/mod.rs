@@ -4,6 +4,7 @@ mod error;
 mod folders;
 mod header;
 mod helpers;
+mod images;
 mod listing;
 mod notes;
 pub mod pending;
@@ -21,6 +22,7 @@ pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
 pub use helpers::{Document, DocumentMeta, RenderedDocument};
+pub use images::SavedImage;
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
 pub use notes::{append_to_body, BrokenLink};
 pub use pending::{

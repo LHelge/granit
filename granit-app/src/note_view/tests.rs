@@ -21,6 +21,8 @@ use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::tests::{fixture_cave, App};
 
+/// Pasting an image from the clipboard.
+mod paste;
 /// Presenting the open note and following its edits.
 mod present;
 
