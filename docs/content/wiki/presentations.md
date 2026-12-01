@@ -417,3 +417,120 @@ A code block in a known language keeps its `<pre><code class="language-rust">`, 
 | `tok-punctuation` | `--code-punctuation` | Punctuation and operators |
 
 The built-in template colours comments muted, keywords violet, types blue, functions green and strings amber, and leaves numbers, constants and punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.
+
+# Decks with the agent {#agent}
+
+The [[ai-agent|agent]] can write a deck for you, or turn a note you already have into one. Its system prompt lists the slide syntax of this page, so "make a presentation about X" works as it is. A skill gives it your conventions for a good deck, and a task makes the common request one command; both are texts to copy, and yours to change. [[skills-and-tasks]] explains how skills and tasks work.
+
+Create them in the **Agent files** tab of the sidebar (name the skill `slides` and the task `deck`, put the `description` line's text in the description field and paste only the text after the closing `---`), or as files in `.granit/agent/` with the texts as given.
+
+> [!NOTE]
+> A cave created with Granit 0.14 or earlier has an older paragraph about presentations in its [[system-prompt]], which names layouts that no longer exist. Replace that paragraph (it starts with "A note can be presented as slides") with the one in [[#prompt-paragraph|the last section]], or let the skill carry the rules.
+
+## The slides skill
+
+Save it as `.granit/agent/skills/slides/SKILL.md`:
+
+````markdown
+---
+name: slides
+description: How to write a note that is presented as slides. Use before creating or changing a presentation, a deck, slides or a talk, and when asked to turn a note into one.
+---
+
+A presentation is an ordinary note. The user shows it with the Present
+button; you only write the note. Follow these rules.
+
+## Structure
+
+- Slides are separated by a line with only `---`, with a blank line before
+  and after it.
+- Every slide starts with a heading. The class in braces after that heading
+  picks the slide's layout.
+- The deck opens with `# Title {.title}` and one or two short lines under it
+  (subtitle, speaker, date).
+- Group the deck into chapters of three to six slides. Each chapter starts
+  with a divider slide, `# Chapter name {.section}`. Use level-1 headings
+  only for the title and the dividers: the latest one is shown at the bottom
+  of every slide after it. Content slides use `##`.
+- End with one slide that says what you want from the audience, usually
+  `{.center}`.
+
+## One slide, one idea
+
+- A slide that does not fit the screen is cut off. Keep to a heading and at
+  most five bullets of one line each, or one paragraph, or one code block of
+  at most twelve lines, or one table of at most six rows.
+- The heading states the point ("Sync is twice as fast"), not the topic
+  ("Performance").
+- Split a slide rather than shrink its content. Leave out what the speaker
+  will say anyway.
+- Speaker notes go in an HTML comment, `<!-- ... -->`, which is not shown.
+- Wiki-links show as plain text on slides, so write the words, not links.
+
+## Layouts
+
+- `{.title}`: the opening slide.
+- `{.section}`: a chapter divider, a heading and at most one line.
+- `{.center}`: one sentence, centred. For a question or a conclusion.
+- `{.split}`: text on the left; the slide's image, or without one its last
+  block (a list, a code block), on the right.
+- `{.quote}`: a blockquote with the quote, then a line with who said it.
+- `{.image}`: an image fills the slide, a short text sits over its bottom.
+  Only use images that exist in the cave; never invent a file name.
+- `{.steps}`: the slide's list appears one item per key press. Use it when
+  the order matters or the last item is the point, not on every slide.
+  Classes combine: `## Plan {.split .steps}`.
+
+## Boxes and code
+
+- A GitHub alert is a coloured box: `> [!NOTE]`, `> [!TIP]`,
+  `> [!IMPORTANT]`, `> [!WARNING]`, `> [!CAUTION]`, with its text on the
+  following `> ` lines. At most one or two on a slide, for the thing the
+  audience must not miss.
+- Give every code block its language (` ```rust `), so it is highlighted.
+
+## Templates
+
+- A note needs no template; it then has the built-in look. Set the
+  `presentation` argument of create_note or update_note only when the user
+  asks for one of the cave's templates, which the system prompt lists.
+- You cannot create or change templates; they are CSS files the user edits.
+
+## Turning a note into a deck
+
+- Keep the original note. Write the deck as a new note named after it, for
+  example "Quarterly review (slides)", unless the user asks you to change the
+  note itself.
+- A deck is not the note with separators added: pick the three to five
+  things worth saying, and give each its own chapter or slide.
+````
+
+## The deck task
+
+`/deck` with a topic writes a new deck; without one it makes a deck from the open note. Save it as `.granit/agent/tasks/deck.md`:
+
+```markdown
+---
+description: Write a presentation about the given topic, or from the open note.
+---
+
+Load the slides skill with use_skill and follow it.
+
+{% if input %}Write a presentation about: {{ input }}
+
+Search my notes for what they say about it first, and build the deck on that.
+{% elif active_note %}Turn [[{{ active_note }}]] into a presentation, as a new
+note beside it.
+{% else %}Ask me what the presentation should be about.
+{% endif %}
+Aim for ten to fifteen slides unless I say otherwise. When it is written,
+tell me the note's name and list the slide headings.
+```
+
+## The system prompt's paragraph {#prompt-paragraph}
+
+This is what a new cave's system prompt says about presentations:
+
+```text
+Any note can be presented as slides; the user starts it with the Present button above the note. A note needs no template for that, it gets the built-in look; pass the presentation argument of create_note or update_note only to pick one of the cave's own templates{% if presentations %}; the cave's presentation templates are: {{ presentations | join(sep=", ") }}{% endif %}. When writing a presentation note: separate slides with a horizontal rule (---) with a blank line before it; start each slide with a heading, and the deck with `# Title {.title}`; a level-1 heading names the chapter shown at the bottom of the slides after it; keep each slide brief enough to fit one screen (a heading and a few bullets), because content that does not fit is cut off; HTML comments (<!-- ... -->) are not shown and work as speaker notes; wiki-links render as plain text on slides; a class on a slide's first heading picks its layout: `{.title}` (opening slide), `{.section}` (chapter divider), `{.center}`, `{.split}` (text left, the slide's image or its last block right), `{.quote}` (a blockquote, then a line with the author) and `{.image}` (an image fills the slide); `{.steps}` shows the slide's list one item at a time; GitHub alerts (> [!NOTE], [!TIP], [!IMPORTANT], [!WARNING], [!CAUTION]) are coloured boxes; fenced code with a language is highlighted.
+```
