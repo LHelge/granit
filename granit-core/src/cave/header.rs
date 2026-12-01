@@ -1,5 +1,6 @@
 //! What a note header shows and edits: the owned frontmatter fields (tags,
-//! icon, favorite), the dates, word count and reading time, and the
+//! icon, favorite; the presentation template is shown here and set with
+//! `Cave::set_note_presentation`), the dates, word count and reading time, and the
 //! backlinks, without rendering the body to HTML.
 
 use super::helpers::validate_name;
@@ -16,6 +17,8 @@ pub struct DocumentHeader {
     pub icon: Option<String>,
     /// Frontmatter `favorite`; always `false` for templates.
     pub favorite: bool,
+    /// Frontmatter `presentation`, trimmed (`None` when absent or blank).
+    pub presentation: Option<String>,
     pub stats: DocumentStats,
     /// The notes linking here, sorted by slug; always empty for templates
     /// (their slugs are a namespace of their own).
@@ -113,6 +116,10 @@ impl DocumentHeader {
             tags: md.tags(),
             icon: md.icon().filter(|icon| !icon.is_empty()),
             favorite: favorite && md.favorite().unwrap_or(false),
+            presentation: md
+                .presentation()
+                .map(|name| name.trim().to_string())
+                .filter(|name| !name.is_empty()),
             stats: md.stats(),
             backlinks,
         }

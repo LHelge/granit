@@ -205,6 +205,143 @@ fn a_note_reloaded_from_disk_reaches_its_slides(cx: &mut TestAppContext) {
     assert!(fragment.contains("checked"), "{fragment}");
 }
 
+/// The `data-template` of the live fragment at `slides`.
+fn fragment_template(slides: &str) -> String {
+    let fragment = fetch(slides);
+    let start = fragment
+        .find("data-template=\"")
+        .unwrap_or_else(|| panic!("a template in {fragment}"))
+        + "data-template=\"".len();
+    let end = start + fragment[start..].find('"').unwrap();
+    fragment[start..end].to_string()
+}
+
+/// Whether the row `selector` of an open menu is drawn.
+fn drawn(app: &App, selector: &'static str, cx: &mut TestAppContext) -> bool {
+    let mut vcx = gpui::VisualTestContext::from_window(app.window, cx);
+    vcx.debug_bounds(selector).is_some()
+}
+
+/// The note's `presentation` field as the header shows it.
+fn header_presentation(app: &App, cx: &mut TestAppContext) -> Option<String> {
+    super::header(app, cx).presentation
+}
+
+#[gpui::test]
+fn the_template_picker_lists_default_and_the_caves_templates(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    app.draw(cx);
+    click_selector(&app, "note-present-template", cx);
+    // The cave was seeded with the two default templates when it opened.
+    for row in [
+        "note-present-template-default",
+        "note-present-template-default-dark",
+        "note-present-template-default-light",
+    ] {
+        assert!(drawn(&app, row, cx), "{row}");
+    }
+    let choices = cx.update(|cx| crate::cave_ops::presentation_choices(None, cx).unwrap());
+    let labels: Vec<&str> = choices.iter().map(|choice| choice.label()).collect();
+    assert_eq!(labels, ["Default", "default-dark", "default-light"]);
+    assert!(choices[0].current, "the note has none: Default is checked");
+}
+
+#[gpui::test]
+fn a_cave_without_templates_offers_only_default(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    // An existing (empty) directory is never seeded.
+    std::fs::create_dir_all(dir.path().join(".granit/presentations")).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    app.draw(cx);
+    click_selector(&app, "note-present-template", cx);
+    assert!(drawn(&app, "note-present-template-default", cx));
+    assert!(!drawn(&app, "note-present-template-default-dark", cx));
+}
+
+#[gpui::test]
+fn a_pick_sets_only_the_field_and_a_presented_deck_follows(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "a", cx);
+    // Typed and not saved yet: the pick writes it first.
+    type_at_end(&app, "\nTyped line.\n", cx);
+    app.draw(cx);
+    click_selector(&app, "note-present", cx);
+    let slides = format!("{}/slides", deck_url("a", cx));
+    assert!(fragment_template(&slides).contains("/builtin/"));
+
+    click_selector(&app, "note-present-template", cx);
+    click_selector(&app, "note-present-template-default-dark", cx);
+    let raw = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert!(raw.contains("presentation: default-dark"), "{raw}");
+    assert!(raw.contains("icon: Star") && raw.contains("favorite: true"));
+    assert!(raw.contains("Typed line."), "the editor was saved first");
+    assert_eq!(
+        header_presentation(&app, cx).as_deref(),
+        Some("default-dark")
+    );
+    // No manual push and no pause: the deck switched with the pick.
+    assert!(
+        fragment_template(&slides).ends_with("/presentations/default-dark.css"),
+        "{}",
+        fragment_template(&slides)
+    );
+
+    click_selector(&app, "note-present-template", cx);
+    click_selector(&app, "note-present-template-default-light", cx);
+    assert!(fragment_template(&slides).ends_with("/presentations/default-light.css"));
+
+    // "Default" removes the field; the deck goes back to the built-in one.
+    click_selector(&app, "note-present-template", cx);
+    click_selector(&app, "note-present-template-default", cx);
+    let raw = std::fs::read_to_string(dir.path().join("a.md")).unwrap();
+    assert!(!raw.contains("presentation"), "{raw}");
+    assert_eq!(header_presentation(&app, cx), None);
+    assert!(fragment_template(&slides).contains("/builtin/"));
+}
+
+#[gpui::test]
+fn a_missing_template_is_an_extra_checked_row(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(
+        dir.path().join("talk.md"),
+        "---\npresentation: gone\n---\n# Talk\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "talk", cx);
+    app.draw(cx);
+    assert_eq!(header_presentation(&app, cx).as_deref(), Some("gone"));
+    click_selector(&app, "note-present-template", cx);
+    assert!(drawn(&app, "note-present-template-gone", cx));
+    let choices = cx.update(|cx| crate::cave_ops::presentation_choices(Some("gone"), cx).unwrap());
+    let rows: Vec<(&str, bool, bool)> = choices
+        .iter()
+        .map(|choice| (choice.label(), choice.current, choice.missing))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("Default", false, false),
+            ("gone", true, true),
+            ("default-dark", false, false),
+            ("default-light", false, false),
+        ]
+    );
+
+    // Picking an existing one replaces it; the missing row is gone.
+    click_selector(&app, "note-present-template-default-light", cx);
+    assert_eq!(
+        header_presentation(&app, cx).as_deref(),
+        Some("default-light")
+    );
+    click_selector(&app, "note-present-template", cx);
+    assert!(!drawn(&app, "note-present-template-gone", cx));
+}
+
 #[gpui::test]
 fn a_note_renamed_or_deleted_by_an_agent_tool_closes_its_deck(cx: &mut TestAppContext) {
     let dir = fixture_cave();
