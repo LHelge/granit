@@ -568,7 +568,7 @@ pub(super) fn sanitize_html_event_vec(raw: pulldown_cmark::CowStr) -> Vec<Event>
 }
 
 /// Emit the opening HTML for a GitHub-style blockquote alert.
-fn alert_open_html(kind: BlockQuoteKind) -> String {
+pub(super) fn alert_open_html(kind: BlockQuoteKind) -> String {
     let (class, label, icon) = alert_meta(kind);
     format!(
         r#"<div class="markdown-alert {class}"><p class="markdown-alert-title">{icon} {label}</p>"#,

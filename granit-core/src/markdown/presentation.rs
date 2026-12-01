@@ -52,7 +52,33 @@
 //! the cave file route, HTML comments are dropped (so they can hold speaker
 //! notes) and any other raw HTML is escaped. A fenced `mermaid` block is an
 //! ordinary code block: slides draw no diagrams, and the page loads no
-//! script but its own.
+//! script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
+//! reader's markup: `<div class="markdown-alert markdown-alert-<type>">`
+//! starting with `<p class="markdown-alert-title">` (an inline SVG icon and
+//! the type's name), then the alert's content; plain blockquotes stay
+//! `<blockquote>`, nested either way.
+//!
+//! # Components
+//!
+//! The base stylesheet's `granit-components` layer (declared after
+//! `granit-base`, so both lose to any unlayered template rule) gives slides
+//! their defaults, all driven by custom properties on `:root`: colours
+//! (`--slide-bg`, `--slide-fg`, `--accent`, `--muted`, `--surface`,
+//! `--line`), fonts (`--font-body`, `--font-heading`, `--font-code`),
+//! spacing (`--slide-padding-x`, `--slide-padding-y`, `--slide-gap`), the
+//! alert boxes (`--box-radius` and one colour per type, `--box-note`,
+//! `--box-tip`, `--box-important`, `--box-warning`, `--box-caution`: a fill
+//! mixed from it and the label in it; the icon is hidden) and the layout
+//! classes of a slide's first heading: `title`, `section`, `center`,
+//! `split` (text left; the first paragraph holding an image fills the
+//! right half, else the last block moves there unless it is the only one,
+//! so a heading and a paragraph split and a lone heading does not; the
+//! left blocks are kept left by their `max-width`, not the section's
+//! padding, which a template may set),
+//! `quote` (a large blockquote, the paragraph after it or its own last
+//! paragraph as the attribution) and `image` (the first image paragraph
+//! fills the slide, the rest of the text over it at the bottom). Classes
+//! combine (`{.split .steps}`).
 //!
 //! # Live updates
 //!
@@ -110,7 +136,8 @@ use pulldown_cmark::{html, Event, HeadingLevel, LinkType, Options, Parser, Tag, 
 use sha2::{Digest, Sha256};
 
 use super::render::{
-    base_options, escape_html, rewrite_image_src, sanitize_html_event_vec, ImageBase,
+    alert_open_html, base_options, escape_html, rewrite_image_src, sanitize_html_event_vec,
+    ImageBase,
 };
 use super::Markdown;
 
@@ -401,7 +428,25 @@ fn css_string(text: &str) -> String {
 /// Render one slide's event stream, applying the presentation content rules.
 fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
     let mut in_wiki_link = false;
+    // One entry per open blockquote: whether it is an alert, so a plain
+    // quote nested in an alert (or the reverse) closes with its own tag.
+    let mut quotes: Vec<bool> = Vec::new();
     let events = events.into_iter().flat_map(|event| match event {
+        // GitHub alerts render as the note reader's boxes.
+        Event::Start(Tag::BlockQuote(kind)) => {
+            quotes.push(kind.is_some());
+            match kind {
+                Some(kind) => vec![Event::InlineHtml(alert_open_html(kind).into())],
+                None => vec![Event::Start(Tag::BlockQuote(None))],
+            }
+        }
+        Event::End(TagEnd::BlockQuote(kind)) => {
+            if quotes.pop().unwrap_or(false) {
+                vec![Event::InlineHtml("</div>".into())]
+            } else {
+                vec![Event::End(TagEnd::BlockQuote(kind))]
+            }
+        }
         // Wiki-links flatten to their label: drop the link tags, keep the text.
         Event::Start(Tag::Link {
             link_type: LinkType::WikiLink { .. },
@@ -482,6 +527,7 @@ fn is_html_comment(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pulldown_cmark::BlockQuoteKind;
 
     // ── Splitting ─────────────────────────────────────────────────────
 
@@ -697,6 +743,169 @@ mod tests {
         ] {
             assert!(PAGE_SCRIPT.contains(needle), "{needle}");
         }
+    }
+
+    // ── Components: boxes and layouts ─────────────────────────────────
+
+    #[test]
+    fn test_alerts_render_with_the_note_readers_markup() {
+        let types = [
+            ("NOTE", BlockQuoteKind::Note, "note"),
+            ("TIP", BlockQuoteKind::Tip, "tip"),
+            ("IMPORTANT", BlockQuoteKind::Important, "important"),
+            ("WARNING", BlockQuoteKind::Warning, "warning"),
+            ("CAUTION", BlockQuoteKind::Caution, "caution"),
+        ];
+        for (tag, kind, class) in types {
+            let md = format!("> [!{tag}]\n> Mind **this**.\n");
+            let html = &Markdown::new(&md).render_slides()[0].html;
+            let open = alert_open_html(kind);
+            assert!(
+                open.starts_with(&format!(
+                    r#"<div class="markdown-alert markdown-alert-{class}"><p class="markdown-alert-title">"#
+                )),
+                "{open}"
+            );
+            assert!(
+                html.starts_with(&open),
+                "{tag}: the reader's opening markup, got: {html}"
+            );
+            assert!(
+                html.contains("<p>Mind <strong>this</strong>.</p>\n</div>"),
+                "got: {html}"
+            );
+            assert!(!html.contains("blockquote"), "got: {html}");
+            // The same markup as the note reader.
+            assert!(Markdown::new(&md).render_html().contains(&open));
+        }
+    }
+
+    #[test]
+    fn test_plain_and_nested_blockquotes_close_with_their_own_tags() {
+        let html = &Markdown::new("> plain\n").render_slides()[0].html;
+        assert_eq!(html, "<blockquote>\n<p>plain</p>\n</blockquote>\n");
+
+        let md = "> [!TIP]\n> outer\n>\n> > inner quote\n>\n> after\n";
+        let html = &Markdown::new(md).render_slides()[0].html;
+        let inner_end = html.find("</blockquote>").expect("inner quote closed");
+        let after = html.find("<p>after</p>").expect("after");
+        assert!(inner_end < after, "got: {html}");
+        assert!(html.trim_end().ends_with("</div>"), "got: {html}");
+        assert_eq!(html.matches("<div").count(), 1, "got: {html}");
+        assert_eq!(html.matches("</div>").count(), 1, "got: {html}");
+
+        let md = "> quoted\n>\n> > [!NOTE]\n> > boxed\n";
+        let html = &Markdown::new(md).render_slides()[0].html;
+        let box_end = html.find("</div>").expect("box closed");
+        let quote_end = html.find("</blockquote>").expect("quote closed");
+        assert!(box_end < quote_end, "got: {html}");
+    }
+
+    #[test]
+    fn test_alert_in_a_steps_list_item_stays_inside_the_item() {
+        let md = "## Plan {.split .steps}\n\n- One\n\n  > [!WARNING]\n  > Careful\n\n- Two\n";
+        let deck = Markdown::new(md).render_deck("t", None);
+        assert_eq!(deck.slides[0].classes, vec!["split", "steps"]);
+        let html = &deck.slides[0].html;
+        let box_at = html.find("markdown-alert-warning").expect("box");
+        let first_item_end = html.find("</li>").expect("item");
+        assert!(box_at < first_item_end, "got: {html}");
+        assert!(deck
+            .page("t.css")
+            .contains(r#"<section class="slide active split steps""#));
+    }
+
+    #[test]
+    fn test_layout_classes_reach_the_section() {
+        for class in ["title", "section", "center", "split", "quote", "image"] {
+            let md = format!("# Heading {{.{class}}}\n\ntext\n");
+            let deck = Markdown::new(&md).render_deck("t", None);
+            assert_eq!(deck.slides[0].classes, vec![class]);
+            assert!(
+                deck.page("t.css")
+                    .contains(&format!(r#"<section class="slide active {class}""#)),
+                "{class}"
+            );
+        }
+    }
+
+    /// The `granit-components` block of the base stylesheet.
+    fn components_layer() -> &'static str {
+        let start = BASE_CSS
+            .find("@layer granit-components {")
+            .expect("components layer");
+        let rest = &BASE_CSS[start..];
+        // The layer ends at the first unindented closing brace.
+        let end = rest.find("\n}\n").expect("layer end");
+        &rest[..end]
+    }
+
+    #[test]
+    fn test_components_layer_is_declared_after_base_and_holds_the_components() {
+        let order = BASE_CSS
+            .find("@layer granit-base, granit-components;")
+            .unwrap();
+        let base = BASE_CSS.find("@layer granit-base {").unwrap();
+        let components = BASE_CSS.find("@layer granit-components {").unwrap();
+        assert!(order < base && base < components);
+
+        let layer = components_layer();
+        for (property, default) in [
+            ("--slide-bg", "#15171c"),
+            ("--slide-fg", "#e8e6e1"),
+            ("--accent", "#f2a65a"),
+            ("--muted", "#9a9ca3"),
+            ("--surface", "#1e2128"),
+            ("--line", "#2c3038"),
+            (
+                "--font-body",
+                "system-ui, -apple-system, \"Segoe UI\", sans-serif",
+            ),
+            ("--font-heading", "var(--font-body)"),
+            (
+                "--font-code",
+                "ui-monospace, \"SF Mono\", Menlo, Consolas, monospace",
+            ),
+            ("--slide-padding-x", "72px"),
+            ("--slide-padding-y", "56px"),
+            ("--slide-gap", "48px"),
+            ("--box-radius", "14px"),
+            ("--box-note", "#6ea8fe"),
+            ("--box-tip", "#7ccf8a"),
+            ("--box-important", "#b69cff"),
+            ("--box-warning", "#f2c15a"),
+            ("--box-caution", "#f27a6e"),
+        ] {
+            assert!(
+                layer.contains(&format!("{property}: {default};")),
+                "{property}"
+            );
+            // Used by the layer, not only declared.
+            assert!(layer.contains(&format!("var({property})")), "{property}");
+        }
+        // A note box takes the default colour; each other type its own.
+        assert!(layer.contains(".slide .markdown-alert {\n    --granit-box: var(--box-note);"));
+        for kind in ["tip", "important", "warning", "caution"] {
+            assert!(
+                layer.contains(&format!(
+                    ".slide .markdown-alert-{kind} {{\n    --granit-box: var(--box-{kind});"
+                )),
+                "{kind}"
+            );
+        }
+        assert!(layer.contains(".slide .markdown-alert-title {"));
+        for class in ["title", "section", "center", "split", "quote", "image"] {
+            assert!(layer.contains(&format!(".slide.{class} {{")), "{class}");
+        }
+        // Nothing of the layer leaks out of it: the rest of the sheet holds
+        // no component rule.
+        let outside = BASE_CSS.replace(layer, "");
+        assert!(!outside.contains("markdown-alert"));
+        assert!(!outside.contains(".slide.split"));
+        // `split` keeps its left blocks left by their own width: a padding
+        // on the section would lose to a template's `.slide { padding }`.
+        assert!(layer.contains("max-width: calc(50% - var(--slide-gap) / 2);"));
+        assert!(!layer.contains("padding-right"));
     }
 
     #[test]

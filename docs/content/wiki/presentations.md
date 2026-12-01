@@ -68,7 +68,7 @@ You can also pick the template in the app: the small arrow beside the **Present*
 
 ## Writing a template
 
-The page is a plain HTML document. A built-in stylesheet that only handles the mechanics (which slide shows, scaling, clipping) comes first, then your template, so any rule of yours wins.
+The page is a plain HTML document. A built-in stylesheet with the mechanics (which slide shows, scaling, clipping) and modest defaults (see [[#custom-properties]]) comes first, then your template, so any rule of yours wins.
 
 - Each slide is a `<section class="slide">` in `<body>`; the one shown also has the class `active`. Its content is the slide's Markdown rendered as HTML: `h1`–`h6`, `p`, `ul`, `ol`, `blockquote`, `pre > code`, `table`, `img` and so on.
 - Each section carries `data-index` (from 0) and `data-number` (from 1).
@@ -142,3 +142,116 @@ The page gives each such item the class `step`, the shown ones also `step-shown`
 ```
 
 The built-in rules sit in a CSS cascade layer, so any rule in your template wins over them whatever its specificity. The class names `slide` and `active` are reserved and dropped from a heading's `{.…}`; `steps` works as described here, and any other name is yours to style.
+
+## Boxes {#boxes}
+
+GitHub alerts become coloured boxes on a slide:
+
+```markdown
+> [!TIP]
+> Press `F` for full screen.
+```
+
+The five types are `NOTE`, `TIP`, `IMPORTANT`, `WARNING` and `CAUTION`. A box has a fill tinted with its type's colour, rounded corners and the type's name as a small label on top. A box inside a `{.steps}` list item appears with its item.
+
+In the page a box is a `<div class="markdown-alert markdown-alert-tip">` (the type in lower case), whose first child is a `<p class="markdown-alert-title">` holding an icon (an inline `<svg>`, hidden by default) and the type's name, followed by the box's content. The same markup as in Granit's own rendering of a note, so a template can style `.markdown-alert-title svg` back in. The colours come from the `--box-…` properties below.
+
+## Layouts {#layouts}
+
+Put a layout class after a slide's first heading to arrange the slide. Classes combine, for example `{.split .steps}`.
+
+| Class | Layout |
+| --- | --- |
+| `title` | A title slide: everything centred, the heading large, the text after it muted. |
+| `section` | A chapter divider: the heading large and marked with the accent, centred top to bottom. |
+| `center` | The content centred both ways. |
+| `split` | Two halves: the heading and text on the left, the first paragraph with an image filling the right half edge to edge. Without an image, the slide's last block moves to the right, so a heading and one paragraph split too; a slide that is nothing but its heading stays one column. |
+| `quote` | One large blockquote; its attribution (the paragraph after it, or the quote's own last paragraph) small and muted. |
+| `image` | The first paragraph with an image fills the whole slide; the rest of the slide's text sits over it at the bottom. |
+
+```markdown
+# Quarterly review {.title}
+
+Q3 2026
+
+---
+
+# Results {.section}
+
+---
+
+## Ask {.center}
+
+Questions?
+
+---
+
+## The new editor {.split}
+
+- Live preview
+- Wiki-links
+
+![](editor.png)
+
+---
+
+## Before and after {.split}
+
+It used to take three steps.
+
+- Now it takes one
+
+---
+
+## Words to live by {.quote}
+
+> Simplicity is prerequisite for reliability.
+
+— Edsger W. Dijkstra
+
+---
+
+## Our office {.image}
+
+![](office.jpg)
+
+Stockholm, since 2024
+```
+
+Images on consecutive lines are one paragraph, so in `split` they share the right half. In `image`, only the first image of the paragraph is shown.
+
+These class names are the built-in layouts; any rule of your template on them, such as `.slide.title`, still wins.
+
+## Custom properties {#custom-properties}
+
+The built-in look reads its colours, fonts and spacing from custom properties, so a template can be a few lines of variables on `:root`:
+
+```css
+:root {
+  --slide-bg: #fdfaf3;
+  --slide-fg: #222;
+  --accent: #c2410c;
+  --muted: #6b6b6b;
+  --surface: #f1ece1;
+  --line: #ddd5c4;
+  --font-body: "Inter", sans-serif;
+}
+```
+
+| Property | Default | Used for |
+| --- | --- | --- |
+| `--slide-bg` | `#15171c` | The slide and the area around it |
+| `--slide-fg` | `#e8e6e1` | Text |
+| `--accent` | `#f2a65a` | Links, the `section` mark, checkboxes |
+| `--muted` | `#9a9ca3` | Secondary text: blockquotes, the `title` subtitle, the `quote` attribution |
+| `--surface` | `#1e2128` | The fill of code blocks and inline code |
+| `--line` | `#2c3038` | Rules, table lines, the blockquote bar |
+| `--font-body` | `system-ui, -apple-system, 'Segoe UI', sans-serif` | Text |
+| `--font-heading` | the value of `--font-body` | Headings and the `quote` text |
+| `--font-code` | `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` | Code |
+| `--slide-padding-x` / `--slide-padding-y` | `72px` / `56px` | The space between the slide's edge and its content |
+| `--slide-gap` | `48px` | The space between the halves of a `split` slide |
+| `--box-radius` | `14px` | The corners of boxes and code blocks |
+| `--box-note`, `--box-tip`, `--box-important`, `--box-warning`, `--box-caution` | `#6ea8fe`, `#7ccf8a`, `#b69cff`, `#f2c15a`, `#f27a6e` | Each box type's label; its fill mixes 14% of it into `--slide-bg` |
+
+Set them on `:root` for the whole deck, or on a slide class for some slides. The built-in rules are in a CSS cascade layer like the transitions and steps, so a rule of your template on any element wins over them too.
