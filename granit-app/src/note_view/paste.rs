@@ -10,13 +10,26 @@
 //! the caret ([`NoteView::insert_image_links`], one undo step). A failure
 //! shows as the header's error and inserts nothing. Only notes take a pasted
 //! image; a template, skill or task refuses it with the header's error.
+//!
+//! Image files work the same way, pasted (files copied in a file manager:
+//! [`clipboard::pasted_paths`]; zorite-editor passes that paste on too) or
+//! dropped on the note's page (the view's `on_drop::<ExternalPaths>`):
+//! [`NoteView::add_image_files`] keeps the files the editor can show
+//! ([`is_image_file`]), has the core copy them in order off the UI thread
+//! ([`cave_ops::copy_images`]; a file already in the cave is linked where it
+//! is) and inserts one image line per file at the caret, as one undo step.
+//! Skipped files (not images, folders) are counted in the header, and a file
+//! that could not be added is named there; the others still go in.
 
 use std::ops::Range;
+use std::path::PathBuf;
 
 use gpui::{AppContext as _, Context, Focusable as _, Window};
+use granit_core::cave::{CaveError, SavedImage};
 use log::warn;
 
 use super::commands::Edit;
+use super::images::is_image_file;
 use super::save::DocKind;
 use super::{Note, NoteView};
 use crate::cave_ops;
@@ -25,6 +38,22 @@ use crate::host::Host;
 
 /// Shown when an image is pasted into a template, skill or task.
 pub(super) const NOT_A_NOTE: &str = "Images can be pasted into notes only";
+
+/// The header's message after adding image files: how many were skipped as
+/// not images, and why each failed one could not be added. `None` when all
+/// went in.
+fn files_message(skipped: usize, failed: &[(String, String)]) -> Option<String> {
+    let mut parts = Vec::new();
+    match skipped {
+        0 => {}
+        1 => parts.push("Skipped 1 file that is not an image".to_string()),
+        n => parts.push(format!("Skipped {n} files that are not images")),
+    }
+    for (name, err) in failed {
+        parts.push(format!("Could not add {name}: {err}"));
+    }
+    (!parts.is_empty()).then(|| parts.join(". "))
+}
 
 /// What reading the clipboard off the UI thread found.
 enum Pasted {
@@ -107,6 +136,10 @@ impl NoteView {
         if !in_editor {
             return;
         }
+        if let Some(paths) = clipboard::pasted_paths(cx) {
+            self.add_image_files(paths, window, cx);
+            return;
+        }
         let Note::Loaded(loaded) = &self.note else {
             return;
         };
@@ -180,6 +213,98 @@ impl NoteView {
                 warn!("Could not paste an image into {slug}: {err}");
                 self.show_header_error(format!("Could not paste the image: {err}").into(), cx);
             }
+        }
+    }
+
+    /// Add the image files of `paths` (pasted or dropped) to the open note:
+    /// the ones the editor can show are copied in (or linked where they are
+    /// in the cave) off the UI thread and linked at the caret, in order, as
+    /// one undo step; the others are skipped and counted in the header.
+    /// Ignored while the view is locked or the agent's changes are
+    /// reviewed; refused with the header's error for a template, skill or
+    /// task.
+    pub(super) fn add_image_files(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // Neither the paste nor the page that takes a drop is offered while
+        // the view is locked or reviewing; this only guards.
+        if self.locked.is_some() || self.review.is_some() {
+            return;
+        }
+        let Note::Loaded(loaded) = &self.note else {
+            return;
+        };
+        if loaded.session.kind() != DocKind::Note {
+            self.show_header_error(NOT_A_NOTE.into(), cx);
+            return;
+        }
+        let slug = loaded.session.slug().to_string();
+        let cave = loaded.cave.clone();
+        if Host::cave_path(cx).as_ref() != Some(&cave) {
+            return;
+        }
+        let (images, others): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.into_iter().partition(|path| is_image_file(path));
+        if images.is_empty() {
+            if let Some(message) = files_message(others.len(), &[]) {
+                self.show_header_error(message.into(), cx);
+            }
+            return;
+        }
+        let generation = self.load_generation;
+        let copying = cave_ops::copy_images(&slug, cave, images.clone(), cx);
+        let skipped = others.len();
+        cx.spawn_in(window, async move |this, cx| {
+            let results = copying.await;
+            this.update_in(cx, |this, window, cx| {
+                this.finish_image_files(generation, &images, results, skipped, window, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Link the files [`cave_ops::copy_images`] added and report the rest,
+    /// unless another document was opened meanwhile (the files are in the
+    /// cave then, but linked from nothing).
+    fn finish_image_files(
+        &mut self,
+        generation: u64,
+        paths: &[PathBuf],
+        results: Vec<Result<SavedImage, CaveError>>,
+        mut skipped: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.load_generation != generation || self.locked.is_some() || self.review.is_some() {
+            return;
+        }
+        let mut links = Vec::new();
+        let mut failed = Vec::new();
+        for (path, result) in paths.iter().zip(results) {
+            match result {
+                Ok(saved) => links.push(saved.link),
+                // A folder named like an image file.
+                Err(CaveError::InvalidArguments(_)) if path.is_dir() => skipped += 1,
+                Err(err) => {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    warn!("Could not add the image {}: {err}", path.display());
+                    failed.push((name, err.to_string()));
+                }
+            }
+        }
+        match files_message(skipped, &failed) {
+            Some(message) => self.show_header_error(message.into(), cx),
+            None => self.clear_header_error(cx),
+        }
+        if !links.is_empty() {
+            self.insert_image_links(&links, window, cx);
         }
     }
 

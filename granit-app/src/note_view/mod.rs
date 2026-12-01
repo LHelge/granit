@@ -53,8 +53,8 @@ use std::rc::Rc;
 
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyWindowHandle, App, AppContext as _, Context, Entity,
-    EventEmitter, Focusable, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
+    EventEmitter, ExternalPaths, Focusable, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement, Pixels, Point, Render, ScrollHandle, SharedString,
     StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{kbd::Kbd, v_flex, ActiveTheme, Icon, IconName, Sizable as _, Theme};
@@ -1486,6 +1486,12 @@ impl Render for NoteView {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
+                    // Files dropped from the file manager (zorite-editor
+                    // handles no drop): images are added at the caret. The
+                    // explorer's drags carry other payload types.
+                    .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        this.add_image_files(paths.paths().to_vec(), window, cx)
+                    }))
                     .child(page),
             )
             .children(completion)

@@ -1,13 +1,18 @@
 //! Pasting an image from the clipboard: saved into the images folder or
 //! beside the note, linked on its own line, shown, undone in one step; a
-//! failure or a template shows the header's error. The clipboard is the
+//! failure or a template shows the header's error. Image files pasted or
+//! dropped are copied (or linked where they are in the cave), the others
+//! counted in the header. The clipboard is the
 //! test platform's (GPUI's path) or a fake `arboard` reader, never the real
 //! one.
 
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use gpui::{AppContext as _, ClipboardItem, Image, ImageFormat, TestAppContext};
+use gpui::{
+    AppContext as _, ClipboardEntry, ClipboardItem, ExternalPaths, FileDropEvent, Image,
+    ImageFormat, TestAppContext, VisualTestContext,
+};
 
 use super::{focus_at_end, open, open_template, template_cave, text, view, App, NOTE_A_BODY};
 use crate::clipboard::{self, ClipboardImage};
@@ -184,6 +189,155 @@ fn a_template_refuses_a_pasted_image(cx: &mut TestAppContext) {
     assert_eq!(text(&app, cx), before);
     assert_eq!(header_error(&app, cx).as_deref(), Some(NOT_A_NOTE));
     assert_eq!(files(&dir.path().join(".granit/templates")), ["day.md"]);
+}
+
+/// Two files outside the cave: a PNG and a text file.
+fn two_files() -> (tempfile::TempDir, PathBuf, PathBuf) {
+    let outside = tempfile::tempdir().unwrap();
+    let photo = outside.path().join("Photo 1.PNG");
+    std::fs::write(&photo, png()).unwrap();
+    let notes = outside.path().join("notes.txt");
+    std::fs::write(&notes, "not an image").unwrap();
+    (outside, photo, notes)
+}
+
+/// Drop `paths` on the middle of the note's page, as the file manager does.
+fn drop_files(app: &App, paths: &[PathBuf], cx: &mut TestAppContext) {
+    app.draw(cx);
+    let mut vcx = VisualTestContext::from_window(app.window, cx);
+    let position = vcx
+        .debug_bounds("note-page")
+        .expect("the page is drawn")
+        .center();
+    vcx.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(paths.iter().cloned().collect()),
+    });
+    vcx.simulate_event(FileDropEvent::Submit { position });
+    vcx.run_until_parked();
+    app.draw(cx);
+}
+
+/// The one image in the images folder, checked to be a copy of `source`.
+fn copied(dir: &Path, source: &Path) -> String {
+    let saved = files(&dir.join("images"));
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    let name = saved[0].clone();
+    assert!(name.starts_with("a-") && name.ends_with(".png"), "{name}");
+    assert_eq!(
+        std::fs::read(dir.join("images").join(&name)).unwrap(),
+        std::fs::read(source).unwrap()
+    );
+    name
+}
+
+#[gpui::test]
+fn pasted_files_add_their_images_and_count_the_others(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (_outside, photo, notes) = two_files();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    cx.write_to_clipboard(ClipboardItem {
+        entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+            [notes.clone(), photo.clone()].into_iter().collect(),
+        ))],
+    });
+    paste(&app, cx);
+
+    let name = copied(dir.path(), &photo);
+    assert_eq!(
+        text(&app, cx),
+        format!("{NOTE_A_BODY}\n![](/images/{name})\n"),
+        "one line for the image, nothing for the text file"
+    );
+    let file = dir.path().join("images").join(&name);
+    assert!(is_cached(&app, &file, cx), "the picture is shown");
+    assert_eq!(
+        header_error(&app, cx).as_deref(),
+        Some("Skipped 1 file that is not an image")
+    );
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), "not an image");
+
+    cx.dispatch_action(app.window, zorite_editor::Undo);
+    cx.run_until_parked();
+    assert_eq!(text(&app, cx), NOTE_A_BODY);
+}
+
+#[gpui::test]
+fn dropped_files_add_their_images_at_the_caret(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (_outside, photo, notes) = two_files();
+    // A picture already in the cave, beside the note: linked, not copied.
+    let chart = dir.path().join("chart.png");
+    std::fs::write(&chart, png()).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    drop_files(&app, &[photo.clone(), notes, chart], cx);
+
+    let name = copied(dir.path(), &photo);
+    assert_eq!(
+        text(&app, cx),
+        format!("{NOTE_A_BODY}\n![](/images/{name})\n\n![](chart.png)\n"),
+        "in the order dropped"
+    );
+    assert_eq!(
+        header_error(&app, cx).as_deref(),
+        Some("Skipped 1 file that is not an image")
+    );
+}
+
+#[gpui::test]
+fn a_file_that_cannot_be_read_is_named_and_the_others_go_in(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (outside, photo, _) = two_files();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    drop_files(&app, &[outside.path().join("gone.png"), photo.clone()], cx);
+
+    let name = copied(dir.path(), &photo);
+    assert_eq!(
+        text(&app, cx),
+        format!("{NOTE_A_BODY}\n![](/images/{name})\n")
+    );
+    let error = header_error(&app, cx).expect("the failure is shown");
+    assert!(error.starts_with("Could not add gone.png: "), "{error}");
+}
+
+#[gpui::test]
+fn a_dropped_folder_is_skipped(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let outside = tempfile::tempdir().unwrap();
+    let folder = outside.path().join("shots.png");
+    std::fs::create_dir(&folder).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    set_images_folder("images", cx);
+    open(&app, "a", cx);
+    focus_at_end(&app, cx);
+    drop_files(&app, &[folder, outside.path().to_path_buf()], cx);
+    assert_eq!(text(&app, cx), NOTE_A_BODY);
+    assert_eq!(
+        header_error(&app, cx).as_deref(),
+        Some("Skipped 2 files that are not images")
+    );
+    assert!(!dir.path().join("images").exists());
+}
+
+#[gpui::test]
+fn a_template_refuses_dropped_files(cx: &mut TestAppContext) {
+    let dir = template_cave();
+    let (_outside, photo, _) = two_files();
+    let app = App::with_cave(dir.path(), cx);
+    open_template(&app, "day", cx);
+    let before = text(&app, cx);
+    drop_files(&app, &[photo], cx);
+    assert_eq!(text(&app, cx), before);
+    assert_eq!(header_error(&app, cx).as_deref(), Some(NOT_A_NOTE));
 }
 
 #[gpui::test]
