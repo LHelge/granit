@@ -29,7 +29,9 @@ A fenced `mermaid` block in a note is drawn as its diagram while the caret is el
 
 ## Implementation Notes
 
-- Fill in from the spike's outcome: crate, version, features, theming mechanism, known unsupported diagram types (document them).
+- **Spike outcome (`4na.2t`, read its "Outcome" section first)**: `merman` 0.11.0, `default-features = false` with `svg`, `layout-cytoscape` and the `diagram-*` features wanted. Site config through `MermaidEngine::with_site_config`: `"htmlLabels": false` (also under `flowchart`, `class`, `state`), since GPUI's resvg does not draw `foreignObject`; `"theme": "base"` with `themeVariables` as concrete colours from the app's theme. Give every render an `OperationControl::with_deadline` and `RenderResourcePolicy::interactive()`; merman's own limits refuse huge diagrams with an error. Fallback crate if merman fails in the app: `mermaid-svg` 0.8.0.
+- Measure and state in the commit: the size merman adds to the release binary, and that a diagram rasterizes through GPUI's `SvgRenderer` with its labels (the spike used resvg directly).
+- Document what was seen not to theme (gantt weekend bands, pie shades) and any diagram type left out by features.
 - `Cargo.toml` / `Cargo.lock` change: a shared seam.
 
 ## Edge Cases

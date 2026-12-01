@@ -28,7 +28,7 @@ A fenced `mermaid` block on a slide is rendered by the presentation server as in
 ## Implementation Notes
 
 - Present-epic seams: `Markdown::render_deck`, `Slide::hash`, `@layer granit-components` in `presentation.css`, the built-in template `cave/presentations/default.css`.
-- If the renderer cannot emit CSS variables, post-process the SVG's colours into `var(--…)` once in the core function's slide variant.
+- **Spike outcome (`4na.2t`)**: the renderer is `merman` 0.11.0 behind the core function of `4na.54`. Whether its `themeVariables` take `var(--…)` strings was not tried (Mermaid derives shades from them, so probably not): render with fixed marker colours and post-process them into `var(--…)` once in the core function's slide variant, or override the SVG's id-scoped `<style>` from the components layer. With `htmlLabels` off the output has no `foreignObject` (check the journey diagram, which kept some) and never a `<script>`.
 
 ## Edge Cases
 
