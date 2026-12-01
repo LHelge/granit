@@ -27,7 +27,8 @@
 //! [`tags`] (`#tag` completion in the same popup),
 //! [`find`] (the find and replace bar), [`review`] (the agent's staged
 //! changes, shown instead of the editor), [`images`], [`style`] and
-//! [`commands`] (link, task and select-next shortcuts, copy as HTML).
+//! [`commands`] (link, task and select-next shortcuts, copy as HTML),
+//! [`present`] (presenting the note as slides, following the editor).
 
 mod alerts;
 mod commands;
@@ -35,6 +36,7 @@ mod find;
 mod header;
 mod images;
 mod links;
+mod present;
 mod review;
 mod save;
 mod style;
@@ -117,6 +119,8 @@ gpui_kit::actions!(
         ///
         /// Drop the current change of the agent.
         RejectChange,
+        /// Present the open note as slides in the browser.
+        PresentNote,
     ]
 );
 
@@ -171,6 +175,13 @@ pub const SELECT_NEXT_KEY: &str = "cmd-d";
 #[cfg(not(target_os = "macos"))]
 pub const SELECT_NEXT_KEY: &str = "ctrl-d";
 
+/// Present the open note as slides in the browser. Bound app-wide (the
+/// workspace handles it), so it works wherever the focus is.
+#[cfg(target_os = "macos")]
+pub const PRESENT_NOTE_KEY: &str = "cmd-shift-p";
+#[cfg(not(target_os = "macos"))]
+pub const PRESENT_NOTE_KEY: &str = "ctrl-shift-p";
+
 /// The next of the agent's changes, while its review is shown.
 #[cfg(target_os = "macos")]
 pub const NEXT_CHANGE_KEY: &str = "cmd-down";
@@ -214,6 +225,8 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new(INSERT_LINK_KEY, InsertLink, context),
         gpui::KeyBinding::new(TOGGLE_TASK_KEY, ToggleTask, context),
         gpui::KeyBinding::new(SELECT_NEXT_KEY, SelectNext, Some(EDITOR_KEY_CONTEXT)),
+        // No context: the workspace's root handles it, whatever has focus.
+        gpui::KeyBinding::new(PRESENT_NOTE_KEY, PresentNote, None),
     ]);
     let review = Some(review::REVIEW_KEY_CONTEXT);
     cx.bind_keys([
@@ -377,6 +390,9 @@ pub struct NoteView {
     scroll: ScrollHandle,
     /// The pending debounced save; replacing or dropping it cancels it.
     autosave: Option<Task<()>>,
+    /// The pending debounced push of the editor's text to the open note's
+    /// presentation (only while it is presented; see [`present`]).
+    present_push: Option<Task<()>>,
     /// The open `[[` completion popup.
     completion: Option<LinkCompletion>,
     /// Start of a `[[` whose popup was dismissed with Escape; it stays
@@ -456,6 +472,7 @@ impl NoteView {
             link_spans: SpanCache::default(),
             scroll: ScrollHandle::new(),
             autosave: None,
+            present_push: None,
             completion: None,
             dismissed_link: None,
             last_press: None,
@@ -784,6 +801,8 @@ impl NoteView {
     /// one without writing it. The editor is created once the window is
     /// free (see [`Self::install_editor`]).
     fn load(&mut self, doc: Option<DocRef>, cx: &mut Context<Self>) {
+        // The last edits of the note being left still reach its slides.
+        self.push_to_presentation_now(cx);
         self.autosave = None;
         self.completion = None;
         self.dismissed_link = None;
@@ -904,6 +923,9 @@ impl NoteView {
         if let Some(find) = &mut self.find {
             find.refresh(self.editor.as_ref(), cx);
         }
+        // The loaded body emits no `Changed`: a presented note's slides
+        // get it here (a reload after a change on disk).
+        self.push_loaded_to_presentation(cx);
         cx.notify();
     }
 
@@ -1023,6 +1045,7 @@ impl NoteView {
             }
             EditorEvent::Changed => {
                 self.note_edited(window, cx);
+                self.schedule_present_push(cx);
                 self.mark_broken_links(cx);
                 self.request_images(cx);
                 self.update_completion(true, window, cx);

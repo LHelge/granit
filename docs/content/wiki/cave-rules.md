@@ -32,7 +32,7 @@ Not every file in the cave directory becomes a note:
 
 Templates are deliberately kept outside the note tree in `.granit/templates/` and use their own separate, flat slug namespace, so a template name never collides with a note name. See [[templates]] for details.
 
-Granit also keeps a `.granit/presentations/` folder of slide templates, and creates it when it is missing. Earlier versions could present notes as slides; this version cannot, and leaves the folder's files as they are.
+Granit also keeps a `.granit/presentations/` folder of slide templates, and creates it when it is missing; see [[presentations#templates]].
 
 # Next steps
 

@@ -238,6 +238,21 @@ impl PresentationServer {
         self.presented_slug(slug).is_some()
     }
 
+    /// The slugs of every presented note, as the cave spelled them when
+    /// they were presented, sorted (for the host to close the decks of
+    /// notes that are gone).
+    pub fn presented_slugs(&self) -> Vec<String> {
+        let mut slugs: Vec<String> = self
+            .shared
+            .decks
+            .lock()
+            .values()
+            .map(|deck| deck.slug.clone())
+            .collect();
+        slugs.sort();
+        slugs
+    }
+
     /// The presented slug matching `slug`, as the cave spelled it.
     fn presented_slug(&self, slug: &str) -> Option<String> {
         self.shared

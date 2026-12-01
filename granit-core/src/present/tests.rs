@@ -387,3 +387,14 @@ async fn close_all_and_drop_end_every_deck() {
     drop(server);
     read_until(&mut b_stream, &mut b, "event: closed", 1).await;
 }
+
+#[tokio::test]
+async fn presented_slugs_lists_the_open_decks() {
+    let f = fixture();
+    assert!(f.server.presented_slugs().is_empty());
+    f.server.present("TALK").unwrap();
+    f.server.present("themed").unwrap();
+    assert_eq!(f.server.presented_slugs(), ["talk", "themed"]);
+    f.server.close("talk");
+    assert_eq!(f.server.presented_slugs(), ["themed"]);
+}

@@ -2,7 +2,7 @@
 //!
 //! The top bar stays fixed: the folder path and name as a breadcrumb (with a
 //! badge for a template, skill or task), the save state, and the find, copy,
-//! favorite and chat buttons. The header scrolls with the note in the same
+//! present (notes only), favorite and chat buttons. The header scrolls with the note in the same
 //! centred column: the icon picker and the title, which a click turns into
 //! a rename input; the tag pills with an "Add tag" pill that becomes an
 //! input; one meta line of created/modified dates, word count, reading time
@@ -319,6 +319,13 @@ impl NoteView {
         self.header.error.as_ref()
     }
 
+    /// Show `error` in the header, under the meta line (a failed action of
+    /// the top bar, such as presenting).
+    pub(super) fn show_header_error(&mut self, error: SharedString, cx: &mut Context<Self>) {
+        self.header.error = Some(error);
+        cx.notify();
+    }
+
     /// Apply `edit` to the open document's frontmatter, after writing its
     /// pending edits (if they cannot be written, nothing is changed and the
     /// error is shown).
@@ -613,6 +620,23 @@ impl NoteView {
             )
             .on_click(cx.listener(|this, _, _, cx| this.toggle_favorite(cx)))
         });
+        // Notes only; disabled while the agent's changes are reviewed (the
+        // editor, whose text the slides follow, is not shown then).
+        let present = is_note.then(|| {
+            div().debug_selector(|| "note-present".into()).child(
+                ui::icon_button(
+                    "note-present",
+                    AppIcon::Presentation,
+                    if reviewing {
+                        super::review::REVIEWING_TOOLTIP
+                    } else {
+                        "Present as slides in the browser"
+                    },
+                )
+                .disabled(reviewing)
+                .on_click(cx.listener(|this, _, _, cx| this.present(cx))),
+            )
+        });
         // The breadcrumb shrinks (the name truncates) before the buttons
         // are pushed out.
         let crumbs = h_flex()
@@ -692,6 +716,7 @@ impl NoteView {
                     .on_click(cx.listener(|this, _, _, cx| this.copy_as_html(cx))),
                 ),
             )
+            .children(present)
             .children(star)
             .child(chat)
             .into_any_element()

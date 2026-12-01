@@ -22,7 +22,7 @@ The bar above the note shows whether it has unsaved changes (**Saved**, **Edited
 
 # The note header
 
-A bar stays fixed above the note. On its left it shows where the note is — its folder path and name — and the save state; on its right are the **Find and replace**, **Copy**, **Favorite** (the star, see [[explorer#favorites]]), and chat buttons.
+A bar stays fixed above the note. On its left it shows where the note is — its folder path and name — and the save state; on its right are the **Find and replace**, **Copy**, **Present** (see [[presentations]]), **Favorite** (the star, see [[explorer#favorites]]), and chat buttons.
 
 Below the bar, the note is laid out as a page: a centred column, at most 680 pixels wide, that starts with the note's metadata and scrolls with the text. The metadata is edited in place rather than as raw YAML:
 
@@ -64,6 +64,7 @@ Notes may begin with a YAML frontmatter block delimited by `---`. The editor nev
 - `created_at` / `modified_at` — when the note was created and last changed.
 - `icon` — an optional icon shown next to the note.
 - `favorite` — a boolean flag; favorite notes appear in the Favorites tab of the [[explorer]].
+- `presentation` — the stylesheet the note's slides use when it is presented, see [[presentations#templates]].
 
 A minimal example:
 
@@ -77,9 +78,6 @@ favorite: true
 
 Body text starts here.
 ```
-
-> [!NOTE]
-> Earlier versions of Granit could present a note as slides, chosen with a `presentation` field. Slides are no longer part of the app. The field is kept in your notes as written, like any other key Granit does not manage, and so are the files in `.granit/presentations/`.
 
 ## How Granit writes frontmatter
 

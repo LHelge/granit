@@ -1,14 +1,15 @@
 ---
 id: eut.29
 title: Present a note as slides in the browser, following the editor as you type
-status: open
+status: done
 priority: P1
 created: "2026-12-01T17:04:12.102800179Z"
-updated: "2026-12-01T17:04:12.102800179Z"
+updated: "2026-12-01T17:29:32.708583675Z"
 tags:
   - frontend
 depends_on:
   - eut.m5
+attempts: 1
 ---
 
 ## Summary
