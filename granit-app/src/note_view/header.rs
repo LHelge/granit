@@ -2,7 +2,8 @@
 //!
 //! The top bar stays fixed: the folder path and name as a breadcrumb (with a
 //! badge for a template, skill or task), the save state, and the find, copy,
-//! present (notes only), favorite and chat buttons. The header scrolls with the note in the same
+//! present (notes only, with its presentation template dropdown), favorite
+//! and chat buttons. The header scrolls with the note in the same
 //! centred column: the icon picker and the title, which a click turns into
 //! a rename input; the tag pills with an "Add tag" pill that becomes an
 //! input; one meta line of created/modified dates, word count, reading time
@@ -35,6 +36,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
     tooltip::Tooltip,
     v_flex, ActiveTheme, Disableable as _, Icon, IconName, Sizable,
@@ -358,6 +360,109 @@ impl NoteView {
         self.edit_header(HeaderEdit::Favorite(!favorite), cx);
     }
 
+    /// The open note's `presentation` field, as the header read it from
+    /// disk (`None`: the default template).
+    pub(super) fn presentation(&self) -> Option<&str> {
+        self.header.info.as_ref()?.presentation.as_deref()
+    }
+
+    /// Present the open note with the template `template` (`None`: the
+    /// default, which removes the field), after writing its pending edits
+    /// (if they cannot be written, nothing is changed and the error is
+    /// shown). Only the `presentation` key changes; a deck of the note that
+    /// is presented gets the note again at once, so it switches template.
+    pub fn choose_presentation(&mut self, template: Option<String>, cx: &mut Context<Self>) {
+        let Some(slug) = self.presentable_slug() else {
+            return;
+        };
+        if self.presentation() == template.as_deref() {
+            return;
+        }
+        if let FlushOutcome::Failed(err) = self.flush(cx) {
+            self.show_header_error(
+                format!("The edits to {slug} could not be saved: {err}").into(),
+                cx,
+            );
+            return;
+        }
+        let result = cave_ops::set_note_presentation(&slug, template.as_deref(), cx);
+        self.header.error = result.err().map(|err| {
+            warn!("Could not set the presentation template of {slug}: {err}");
+            format!("Could not set the presentation template of {slug}: {err}").into()
+        });
+        self.refresh_header(cx);
+        // Only the frontmatter changed, so the editor does not reload from
+        // disk and would not push: the deck reads the field on this push.
+        self.push_loaded_to_presentation(cx);
+    }
+
+    /// The presentation template dropdown beside the Present button: a
+    /// chevron whose menu lists `cave_ops::presentation_choices` for the
+    /// note's field, read when the menu opens, as text rows with the check
+    /// on the right (a template the note names but the cave lacks is marked
+    /// "not found"). Disabled while the agent's changes are reviewed, like
+    /// the Present button.
+    fn render_template_picker(&self, reviewing: bool, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.presentation().map(str::to_string);
+        let view = cx.entity().downgrade();
+        let button = ui::icon_button(
+            "note-present-template",
+            IconName::ChevronDown,
+            if reviewing {
+                super::review::REVIEWING_TOOLTIP
+            } else {
+                "Presentation template"
+            },
+        )
+        // Half as wide as an icon button: it belongs to the Present button.
+        .w(ui::icon_size())
+        .disabled(reviewing)
+        .dropdown_menu(move |menu, _, cx| {
+            let choices = cave_ops::presentation_choices(current.as_deref(), cx)
+                .inspect_err(|err| warn!("Could not list the presentation templates: {err}"))
+                .unwrap_or_default();
+            choices.into_iter().fold(
+                menu.check_side(gpui_kit::component::Side::Right),
+                |menu, choice| {
+                    let view = view.clone();
+                    let checked = choice.current;
+                    let selector = match &choice.name {
+                        Some(name) => format!("note-present-template-{name}"),
+                        None => "note-present-template-default".to_string(),
+                    };
+                    let label: SharedString = if choice.missing {
+                        format!("{} (not found)", choice.label()).into()
+                    } else {
+                        choice.label().to_string().into()
+                    };
+                    let name = choice.name;
+                    menu.item(
+                        PopupMenuItem::element(move |_, cx| {
+                            let theme = cx.theme();
+                            let selector = selector.clone();
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .when(checked, |label| label.text_color(theme.primary))
+                                .child(label.clone())
+                                .debug_selector(move || selector.clone())
+                        })
+                        .checked(checked)
+                        .on_click(move |_, _, cx| {
+                            let name = name.clone();
+                            view.update(cx, |this, cx| this.choose_presentation(name, cx))
+                                .ok();
+                        }),
+                    )
+                },
+            )
+        });
+        div()
+            .debug_selector(|| "note-present-template".into())
+            .child(button)
+            .into_any_element()
+    }
+
     /// Add the tags typed into the "Add tag" input: everything when `all`
     /// (Enter), else what precedes the last comma, keeping the rest typed.
     fn commit_tags(&mut self, all: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -568,6 +673,10 @@ impl NoteView {
         folder: &str,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        // Built before the theme is borrowed: it needs `cx` itself.
+        let template_picker = session
+            .is_some_and(|session| session.kind() == DocKind::Note)
+            .then(|| self.render_template_picker(self.reviewing(), cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let chat = div().debug_selector(|| "note-chat".into()).child(
@@ -623,19 +732,24 @@ impl NoteView {
         // Notes only; disabled while the agent's changes are reviewed (the
         // editor, whose text the slides follow, is not shown then).
         let present = is_note.then(|| {
-            div().debug_selector(|| "note-present".into()).child(
-                ui::icon_button(
-                    "note-present",
-                    AppIcon::Presentation,
-                    if reviewing {
-                        super::review::REVIEWING_TOOLTIP
-                    } else {
-                        "Present as slides in the browser"
-                    },
+            h_flex()
+                .flex_none()
+                .child(
+                    div().debug_selector(|| "note-present".into()).child(
+                        ui::icon_button(
+                            "note-present",
+                            AppIcon::Presentation,
+                            if reviewing {
+                                super::review::REVIEWING_TOOLTIP
+                            } else {
+                                "Present as slides in the browser"
+                            },
+                        )
+                        .disabled(reviewing)
+                        .on_click(cx.listener(|this, _, _, cx| this.present(cx))),
+                    ),
                 )
-                .disabled(reviewing)
-                .on_click(cx.listener(|this, _, _, cx| this.present(cx))),
-            )
+                .children(template_picker)
         });
         // The breadcrumb shrinks (the name truncates) before the buttons
         // are pushed out.

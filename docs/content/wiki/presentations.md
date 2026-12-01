@@ -64,6 +64,8 @@ presentation: talk
 
 uses `.granit/presentations/talk.css`. Other files in the folder, such as fonts or a logo, can be referenced from the CSS by their relative path. A note without the field, or naming a template that does not exist, gets a built-in dark look for now; a later version replaces it with a designed default. An edited template shows when you reload the page.
 
+You can also pick the template in the app: the small arrow beside the **Present** button lists **Default** and the templates in `.granit/presentations/`, with a check on the one the note uses. Picking one writes the `presentation` field and changes nothing else in the note (it first saves what you typed); **Default** removes the field. A template the note names but the folder does not have is listed as well, marked "not found". A deck that is being presented switches to the new look at once, without a reload.
+
 ## Writing a template
 
 The page is a plain HTML document. A built-in stylesheet that only handles the mechanics (which slide shows, scaling, clipping) comes first, then your template, so any rule of yours wins.

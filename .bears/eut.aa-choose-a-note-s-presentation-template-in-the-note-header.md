@@ -1,14 +1,15 @@
 ---
 id: eut.aa
 title: Choose a note's presentation template in the note header
-status: open
+status: done
 priority: P2
 created: "2026-12-01T17:04:29.300971896Z"
-updated: "2026-12-01T17:04:29.300971896Z"
+updated: "2026-12-01T17:40:00.587805694Z"
 tags:
   - frontend
 depends_on:
   - eut.29
+attempts: 1
 ---
 
 ## Summary

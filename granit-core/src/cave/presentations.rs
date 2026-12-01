@@ -45,6 +45,27 @@ fn css_filename(slug: &str) -> String {
     format!("{slug}.css")
 }
 
+/// One choice of a note's presentation template picker
+/// ([`Cave::presentation_choices`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PresentationChoice {
+    /// The `presentation` value a pick writes; `None` is "Default", which
+    /// unsets the field (the deck uses the built-in stylesheet).
+    pub name: Option<String>,
+    /// Whether the note is presented with it now.
+    pub current: bool,
+    /// The template the note names is not in the cave (its deck uses the
+    /// built-in stylesheet until it is).
+    pub missing: bool,
+}
+
+impl PresentationChoice {
+    /// What the picker shows: the template's name, or "Default".
+    pub fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or("Default")
+    }
+}
+
 impl Cave {
     /// Directory holding presentation templates and their assets.
     pub fn presentations_dir(&self) -> PathBuf {
@@ -82,6 +103,38 @@ impl Cave {
             .collect();
         presentations.sort_by_key(|p| p.slug.to_lowercase());
         Ok(presentations)
+    }
+
+    /// The templates a note can be presented with, for the note's picker:
+    /// "Default" first, then every template of the cave
+    /// ([`Cave::list_presentations`]). `current` is the note's
+    /// `presentation` field (trimmed; blank is none), matched as the
+    /// presentation server matches it ([`Cave::presentation_path`]); the
+    /// matching choice is `current`, "Default" when there is none. A name
+    /// that matches no template is listed right after "Default", `current`
+    /// and `missing`.
+    pub fn presentation_choices(&self, current: Option<&str>) -> Vec<PresentationChoice> {
+        let current = current.map(str::trim).filter(|name| !name.is_empty());
+        let mut choices = vec![PresentationChoice {
+            name: None,
+            current: current.is_none(),
+            missing: false,
+        }];
+        if let Some(name) = current.filter(|name| self.presentation_path(name).is_err()) {
+            choices.push(PresentationChoice {
+                name: Some(name.to_string()),
+                current: true,
+                missing: true,
+            });
+        }
+        // Listing reads only the in-memory index; it cannot fail.
+        let templates = self.list_presentations().unwrap_or_default();
+        choices.extend(templates.into_iter().map(|meta| PresentationChoice {
+            current: current == Some(meta.slug.as_str()),
+            name: Some(meta.slug),
+            missing: false,
+        }));
+        choices
     }
 
     /// Absolute path of the template `slug`, or `PresentationNotFound`.
@@ -195,6 +248,60 @@ mod tests {
         }
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         (dir, cave)
+    }
+
+    // ── Choices ─────────────────────────────────────────────────────
+
+    /// `(label, current, missing)` of each choice.
+    fn choices(cave: &Cave, current: Option<&str>) -> Vec<(String, bool, bool)> {
+        cave.presentation_choices(current)
+            .iter()
+            .map(|choice| (choice.label().to_string(), choice.current, choice.missing))
+            .collect()
+    }
+
+    #[test]
+    fn test_choices_list_default_then_the_templates() {
+        let (_dir, cave) =
+            cave_with_presentations(&[("corporate.css", "a"), ("brand.css", "b"), ("x.png", "")]);
+        let row = |label: &str, current: bool| (label.to_string(), current, false);
+        assert_eq!(
+            choices(&cave, None),
+            vec![
+                row("Default", true),
+                row("brand", false),
+                row("corporate", false)
+            ]
+        );
+        assert_eq!(choices(&cave, Some("  ")), choices(&cave, None));
+        assert_eq!(
+            choices(&cave, Some(" corporate ")),
+            vec![
+                row("Default", false),
+                row("brand", false),
+                row("corporate", true)
+            ]
+        );
+        assert_eq!(cave.presentation_choices(None)[0].name, None);
+    }
+
+    #[test]
+    fn test_choices_keep_a_missing_template_checked() {
+        let (_dir, cave) = cave_with_presentations(&[("corporate.css", "a")]);
+        // Matched as `presentation_path` matches: exactly.
+        assert_eq!(
+            choices(&cave, Some("Corporate")),
+            vec![
+                ("Default".to_string(), false, false),
+                ("Corporate".to_string(), true, true),
+                ("corporate".to_string(), false, false),
+            ]
+        );
+        let (_dir, empty) = cave_with_presentations(&[]);
+        assert_eq!(
+            choices(&empty, None),
+            vec![("Default".to_string(), true, false)]
+        );
     }
 
     // ── Scanning ────────────────────────────────────────────────────
