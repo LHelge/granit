@@ -52,13 +52,13 @@
 //! Wiki-links flatten to their label text, task checkboxes render disabled,
 //! `{#id}` heading anchors are stripped while the `{.class}` attributes of a
 //! slide's first heading move onto the `<section>` as layout classes (any
-//! name except the reserved `slide` and `active`; `steps` is read by the
+//! name except the reserved `slide`, `active` and `entered`; `steps` is read by the
 //! page script, see below), relative image sources
 //! point at
 //! the cave file route, HTML comments are dropped (so they can hold speaker
 //! notes) and any other raw HTML is escaped. A fenced block in a language
 //! syntect knows is highlighted on the server (`super::highlight`): still
-//! `<pre><code class="language-x">`, its text in `<span>`s of the token
+//! `<pre data-lang="x"><code class="language-x">`, its text in `<span>`s of the token
 //! classes `tok-comment`, `tok-keyword`, `tok-string`, `tok-number`,
 //! `tok-function`, `tok-type`, `tok-constant` and `tok-punctuation`
 //! (punctuation and operators), the rest bare; an unknown or missing
@@ -428,7 +428,7 @@ fn push_slide(
 }
 
 /// Class names reserved by the base stylesheet and the page script.
-const RESERVED_CLASSES: [&str; 2] = ["slide", "active"];
+const RESERVED_CLASSES: [&str; 3] = ["slide", "active", "entered"];
 
 /// Layout classes for a slide: the `{.class}` attributes of its first
 /// heading, keeping only well-formed CSS identifiers that are not reserved.
@@ -525,9 +525,9 @@ fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
             let (lang, text) = code.take().unwrap_or_default();
             vec![Event::Html(
                 format!(
-                    "<pre><code class=\"language-{}\">{}</code></pre>\n",
-                    escape_html(&lang),
-                    highlight::highlight(&lang, &text)
+                    "<pre data-lang=\"{name}\"><code class=\"language-{name}\">{}</code></pre>\n",
+                    highlight::highlight(&lang, &text),
+                    name = escape_html(&lang),
                 )
                 .into(),
             )]
@@ -1103,7 +1103,7 @@ mod tests {
         assert!(
             slides[0]
                 .html
-                .contains(r#"<pre><code class="language-rust">"#),
+                .contains(r#"<pre data-lang="rust"><code class="language-rust">"#),
             "got: {}",
             slides[0].html
         );
@@ -1114,7 +1114,7 @@ mod tests {
         let md = "# Code\n\n```rust title=\"x\"\nfn main() {\n    let x = \"<b>&\"; // done\n}\n```\n\nafter\n";
         let html = &Markdown::new(md).render_slides()[0].html;
         let block = html
-            .split_once("<pre><code class=\"language-rust\">")
+            .split_once("<pre data-lang=\"rust\"><code class=\"language-rust\">")
             .and_then(|(_, rest)| rest.split_once("</code></pre>\n"))
             .map(|(block, _)| block)
             .unwrap_or_else(|| panic!("got: {html}"));

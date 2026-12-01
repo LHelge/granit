@@ -323,7 +323,7 @@ mod tests {
         // wins without a specificity fight.
         assert!(BUILTIN_CSS.contains("@layer granit-template {"));
         assert!(BUILTIN_CSS.contains("color-scheme: light dark"));
-        assert!(BUILTIN_CSS.contains("--transition: slide"));
+        assert!(BUILTIN_CSS.contains("--transition: fade"));
         assert!(!BUILTIN_CSS.contains("@font-face"));
         assert!(!BUILTIN_CSS.contains("http"));
     }

@@ -39,6 +39,12 @@
 // slide switches at once. A template's own `view-transition-name`s are left
 // alone, so they morph between slides.
 //
+// Arrival: the slide entered by a change of slide (and the first one shown
+// on load) gets the class `entered` until another slide is entered, so a
+// template can animate its content in with CSS; a live update never sets
+// it, and a kept section keeps it without replaying (an animation restarts
+// only when its slide is shown again).
+//
 // Live updates: the page listens to `<page>/events` (server-sent events). A
 // `change` event fetches `<page>/slides`, the deck as a fragment, and
 // applies it: sections whose `data-hash` is unchanged are kept (with their
@@ -112,6 +118,8 @@
 
   var root = document.documentElement;
   var position = { index: 0, step: 0 };
+  // The section entered last, which carries `entered`.
+  var arrived = null;
 
   function sectionsOf(parent) {
     return Array.prototype.slice.call(parent.querySelectorAll("section.slide"));
@@ -180,6 +188,7 @@
   function render() {
     slides.forEach(function (slide, i) {
       slide.classList.toggle("active", i === position.index);
+      slide.classList.toggle("entered", slide === arrived);
     });
     var slide = slides[position.index];
     if (slide) {
@@ -208,6 +217,7 @@
     var name = "none";
     var duration = "";
     if (slide && position.index !== from) {
+      arrived = slide;
       var style = getComputedStyle(slide);
       name = transitionName(style.getPropertyValue("--transition"));
       duration = style.getPropertyValue("--transition-duration").trim();
@@ -259,6 +269,7 @@
   }
 
   position = jump(position, stepCounts(), indexFromHash());
+  arrived = slides[position.index] || null;
   render();
   window.addEventListener("hashchange", function () {
     if (indexFromHash() !== position.index) go(jump(position, stepCounts(), indexFromHash()));
