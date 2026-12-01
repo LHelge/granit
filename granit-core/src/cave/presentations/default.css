@@ -7,376 +7,611 @@
  * any rule of a cave template that imports it wins:
  *
  *   @import url("../builtin/default.css");
- *   :root { --accent: #7fd1a0; --transition: fade; }
+ *   :root { --accent: #7fd1a0; --transition: slide; }
  *
  * It follows the system's light or dark mode; `:root { color-scheme: dark; }`
  * (or `light`) in a cave template pins one.
+ *
+ * Motion: slides fade into each other, and the blocks of the slide just
+ * entered (`.slide.entered`, set by the page script) rise into place one
+ * after another, 100 ms apart. Steps rise in one per key press; the earlier
+ * ones dim.
  */
 
 @layer granit-template {
   :root {
     color-scheme: light dark;
 
-    --slide-bg: light-dark(#f6f4ef, #15171c);
-    --slide-fg: light-dark(#1c1e22, #e8e6e1);
-    --strong: light-dark(#000000, #ffffff);
-    --muted: light-dark(#5d6068, #9a9ca3);
-    --surface: light-dark(#ebe8e1, #1e2128);
-    --line: light-dark(#dedad1, #2c3038);
-    --accent: light-dark(#b3541e, #f2a65a);
-    --on-accent: light-dark(#ffffff, #15171c);
+    --slide-bg: light-dark(#f7f6f3, #0e1116);
+    /* Section, quote and image slides. */
+    --slide-bg-deep: light-dark(#eeece7, #090c10);
+    --slide-fg: light-dark(#39414c, #c3cad3);
+    --strong: light-dark(#12161c, #eceef1);
+    --muted: light-dark(#5e6877, #8590a0);
+    --surface: light-dark(#efede8, #090c10);
+    --line: light-dark(rgba(18, 22, 28, 0.12), rgba(255, 255, 255, 0.1));
+    --accent: light-dark(#965700, #f0b24a);
+    /* The current slide's share of the progress line. */
+    --accent-hi: light-dark(#d9941f, #ffd98f);
+    --track: light-dark(rgba(18, 22, 28, 0.12), rgba(255, 255, 255, 0.12));
 
-    --box-note: light-dark(#1f5fbf, #8fb4ff);
-    --box-tip: light-dark(#1d7a48, #7fd1a0);
-    --box-important: light-dark(#6a45c9, #b9a3ff);
-    --box-warning: light-dark(#7a5200, #f2c35a);
-    --box-caution: light-dark(#b3261e, #ff9a91);
+    --box-note: light-dark(#1f6fa8, #6cc5f0);
+    --box-tip: light-dark(#2a7a3f, #7bd88f);
+    --box-important: light-dark(#6b4fc4, #b7a2f7);
+    --box-warning: light-dark(#965700, #f0b24a);
+    --box-caution: light-dark(#b83a2e, #f27d72);
 
     /* Code on `--surface`: every colour at 4.5:1 or more on it in both
-     * modes (the light function green is a shade darker than the tip box
-     * for it). */
-    --code-comment: light-dark(#5d6068, #9a9ca3);
-    --code-keyword: light-dark(#6a45c9, #b9a3ff);
-    --code-type: light-dark(#1f5fbf, #8fb4ff);
-    --code-function: light-dark(#1a7244, #7fd1a0);
-    --code-string: light-dark(#7a5200, #f2c35a);
-    --code-number: light-dark(#1c1e22, #e8e6e1);
-    --code-constant: light-dark(#1c1e22, #e8e6e1);
-    --code-punctuation: light-dark(#1c1e22, #e8e6e1);
+     * modes. */
+    --code-comment: light-dark(#5e6877, #8590a0);
+    --code-keyword: light-dark(#965700, #f0b24a);
+    --code-type: light-dark(#1f6fa8, #6cc5f0);
+    --code-function: light-dark(#1f6fa8, #6cc5f0);
+    --code-string: light-dark(#2a7a3f, #7bd88f);
+    --code-number: light-dark(#b83a2e, #f27d72);
+    --code-constant: light-dark(#b83a2e, #f27d72);
+    --code-punctuation: light-dark(#2a313a, #d5dae1);
+    /* Inline code. */
+    --code-inline: light-dark(#1f6fa8, #6cc5f0);
 
-    --slide-padding-x: 88px;
-    --slide-padding-y: 72px;
-    --rail-height: 6px;
+    --font-body: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-heading: "Space Grotesk", Inter, system-ui, -apple-system, "Segoe UI",
+      sans-serif;
+    --font-code: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas,
+      monospace;
 
-    --transition: slide;
-    --transition-duration: 450ms;
+    --slide-padding-x: 85px;
+    --slide-padding-y: 85px;
+    --slide-gap: 53px;
+    /* Space between the blocks of a slide. */
+    --block-gap: 27px;
+    /* Prose stops at a line length readable from the back of the room. */
+    --measure: 760px;
+    --box-radius: 8px;
+
+    --transition: fade;
+    --transition-duration: 380ms;
+
+    /* How a block of an entered slide arrives, and a step when revealed. */
+    --rise: 460ms cubic-bezier(0.16, 0.8, 0.24, 1);
   }
 
   /* ── The slide ──────────────────────────────────────────────────
-   * The progress line along the bottom is two background layers: the
-   * accent up to this slide's share of the deck, over the full-width
-   * track. */
+   * Blocks stack with one gap between them. Along the bottom: the chapter
+   * (the latest level-1 heading), the progress line and "03 / 12". The line
+   * is three background layers (`--slide-progress`): the track, the slides
+   * shown before this one in the accent, this one in the brighter accent. */
   .slide {
-    padding-bottom: 96px;
-    font-size: 30px;
+    --progress-left: calc(var(--slide-padding-x) + 261px);
+    --progress-width: calc(var(--slide-width) - 2 * var(--slide-padding-x) - 375px);
+    --progress-y: calc(100% - 49px);
+    --slide-progress:
+      linear-gradient(var(--accent-hi), var(--accent-hi))
+        calc(
+          var(--progress-left) + var(--progress-width) * (var(--slide-number) - 1) /
+            var(--slide-count)
+        )
+        var(--progress-y) / calc(var(--progress-width) / var(--slide-count)) 4px no-repeat,
+      linear-gradient(var(--accent), var(--accent)) var(--progress-left) var(--progress-y) /
+        calc(var(--progress-width) * (var(--slide-number) - 1) / var(--slide-count)) 4px
+        no-repeat,
+      linear-gradient(var(--track), var(--track)) var(--progress-left) var(--progress-y) /
+        var(--progress-width) 4px no-repeat;
+
+    display: flex;
+    flex-direction: column;
+    gap: var(--block-gap);
+    padding-bottom: 107px;
+    font-size: 21px;
     line-height: 1.4;
     counter-reset: slide-number var(--slide-number) slide-count var(--slide-count);
-    background:
-      linear-gradient(var(--accent), var(--accent)) left bottom /
-        calc(100% * var(--slide-number) / var(--slide-count)) var(--rail-height) no-repeat,
-      linear-gradient(var(--line), var(--line)) left bottom / 100% var(--rail-height) no-repeat,
-      var(--slide-bg);
+    background: var(--slide-progress), var(--slide-bg);
+  }
+  .slide > * {
+    flex: none;
+    margin-top: 0;
+    margin-bottom: 0;
   }
 
-  /* The chapter (the latest level-1 heading) and "03 / 12" above the line. */
   .slide::before,
   .slide::after {
     position: absolute;
-    bottom: 34px;
+    z-index: 2;
+    bottom: 43px;
     font-family: var(--font-code);
-    font-size: 15px;
+    font-size: 16px;
     font-weight: 400;
-    line-height: 1;
-    letter-spacing: 0.14em;
+    line-height: 16px;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     color: var(--muted);
   }
   .slide::before {
     content: var(--slide-chapter);
     left: var(--slide-padding-x);
+    width: 240px;
   }
   .slide::after {
     content: counter(slide-number, decimal-leading-zero) " / "
       counter(slide-count, decimal-leading-zero);
     right: var(--slide-padding-x);
+    width: 93px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── Arrival ────────────────────────────────────────────────────
+   * The blocks of a slide entered by navigation rise in one after another;
+   * from the sixth on they come together. A live update never replays it. */
+  @keyframes granit-rise {
+    from {
+      opacity: 0;
+      transform: translateY(19px);
+    }
+  }
+  @keyframes granit-appear {
+    from {
+      opacity: 0;
+    }
+  }
+  .slide.entered > * {
+    animation: granit-rise var(--rise) both;
+    animation-delay: 500ms;
+  }
+  .slide.entered > :nth-child(1) {
+    animation-delay: 100ms;
+  }
+  .slide.entered > :nth-child(2) {
+    animation-delay: 200ms;
+  }
+  .slide.entered > :nth-child(3) {
+    animation-delay: 300ms;
+  }
+  .slide.entered > :nth-child(4) {
+    animation-delay: 400ms;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slide.entered > *,
+    .slide.entered::before {
+      animation: none !important;
+    }
   }
 
   /* ── Type ───────────────────────────────────────────────────── */
   .slide :is(h1, h2, h3, h4, h5, h6) {
-    font-weight: 750;
-    letter-spacing: -0.025em;
-    line-height: 1.05;
+    font-family: var(--font-heading);
+    font-weight: 600;
     color: var(--strong);
-    margin: 0 0 0.7em;
   }
   .slide h1 {
-    font-size: 64px;
+    font-size: 48px;
+    line-height: 1.1;
+    letter-spacing: -0.02em;
   }
   .slide h2 {
-    font-size: 56px;
+    font-size: 37px;
+    line-height: 1.1;
+    letter-spacing: -0.018em;
   }
-  .slide h3 {
-    font-size: 40px;
-    letter-spacing: -0.015em;
+  .slide :is(h3, h4, h5, h6) {
+    font-family: var(--font-body);
+    font-size: 21px;
+    line-height: 1.4;
   }
-  .slide :is(h4, h5, h6) {
-    font-size: 30px;
-    letter-spacing: 0;
+  /* A small heading labels the block under it. */
+  .slide > :is(h3, h4, h5, h6) + * {
+    margin-top: calc(8px - var(--block-gap));
   }
-  .slide strong {
+  .slide > :is(p, ul, ol, blockquote) {
+    max-width: var(--measure);
+  }
+  .slide :is(strong, b) {
+    font-weight: 600;
     color: var(--strong);
-    font-weight: 650;
+  }
+  .slide a {
+    color: var(--accent);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 0.15em;
+  }
+  .slide :not(pre) > code {
+    background: none;
+    padding: 0;
+    font-size: 0.9em;
+    color: var(--code-inline);
   }
 
-  /* ── Lists ──────────────────────────────────────────────────────
-   * Square accent bullets; ordered lists count in small monospace
-   * numbers. */
+  /* ── Lists ──────────────────────────────────────────────────── */
   .slide :is(ul, ol) {
-    list-style: none;
-    padding-left: 0;
+    padding-left: 1.2em;
   }
   .slide li {
-    position: relative;
-    padding-left: 1.5em;
-    margin-bottom: 0.5em;
+    margin: 5px 0;
   }
-  .slide li > :is(ul, ol) {
-    margin: 0.4em 0 0;
-    font-size: 0.9em;
-  }
-  .slide ul > li::before {
-    content: "";
-    position: absolute;
-    left: 0.2em;
-    top: 0.52em;
-    width: 0.32em;
-    height: 0.32em;
-    background: var(--accent);
-  }
-  .slide ol {
-    counter-reset: item;
-  }
-  .slide ol > li {
-    counter-increment: item;
-    padding-left: 2.2em;
-  }
-  .slide ol > li::before {
-    content: counter(item, decimal-leading-zero);
-    position: absolute;
-    left: 0;
-    top: 0.42em;
-    font-family: var(--font-code);
-    font-size: 0.7em;
-    line-height: 1;
+  .slide li::marker {
     color: var(--muted);
   }
-  /* A task list keeps its checkbox instead of the bullet. */
-  .slide ul > li:has(> input[type="checkbox"]) {
-    padding-left: 0;
+  .slide li > :is(ul, ol) {
+    margin: 0;
   }
-  .slide ul > li:has(> input[type="checkbox"])::before {
-    display: none;
+  .slide ul > li:has(> input[type="checkbox"]) {
+    list-style: none;
+    margin-left: -1.2em;
   }
 
-  /* Steps: the newest item is bright, earlier ones settle to body
-   * colour. */
+  /* ── Steps ──────────────────────────────────────────────────────
+   * On a `{.steps}` slide each top-level item is a row under a rule,
+   * numbered in the accent. A step rises in when revealed, the earlier
+   * ones dim and the newest stays bright. */
+  .slide.steps > :is(ul, ol) {
+    list-style: none;
+    padding-left: 0;
+    counter-reset: granit-step;
+  }
+  .slide.steps > :is(ul, ol) > li {
+    counter-increment: granit-step;
+    position: relative;
+    margin: 0;
+    padding: 19px 0 19px 75px;
+    border-top: 1px solid var(--line);
+    font-weight: 500;
+    color: var(--strong);
+  }
+  .slide.steps > :is(ul, ol) > li::before {
+    content: counter(granit-step, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 19px;
+    font-family: var(--font-code);
+    font-weight: 500;
+    color: var(--accent);
+  }
+  .slide.steps > :is(ul, ol) > li > :is(ul, ol) {
+    font-weight: 400;
+    color: var(--slide-fg);
+  }
   .slide.steps li.step {
     transition:
-      opacity 300ms ease,
-      transform 300ms ease,
-      visibility 300ms,
-      color 300ms ease;
+      opacity 420ms ease,
+      transform var(--rise),
+      visibility 420ms;
+  }
+  .slide.steps li.step:not(.step-shown) {
+    transform: translateY(13px);
+  }
+  .slide.steps li.step-shown {
+    opacity: 0.6;
+  }
+  .slide.steps li.step-current {
+    opacity: 1;
   }
   @media (prefers-reduced-motion: reduce) {
     .slide.steps li.step {
       transition: none;
     }
   }
-  .slide.steps li.step-current {
-    color: var(--strong);
-    font-weight: 650;
-  }
-  .slide.steps ol > li.step-current::before {
-    color: var(--accent);
-  }
 
   /* ── Quotes, code, tables ───────────────────────────────────── */
   .slide blockquote {
-    border-left: 4px solid var(--accent);
+    border-left: 3px solid var(--accent);
     padding-left: 0.8em;
     color: var(--slide-fg);
   }
-  .slide a {
-    color: var(--accent);
-    text-decoration-thickness: 2px;
-    text-underline-offset: 0.18em;
-  }
+
+  /* A code block on its own surface; a highlighted one is headed by its
+   * language (`data-lang`). */
   .slide pre {
-    padding: 24px 28px;
-    font-size: 24px;
+    padding: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+    background: var(--surface);
+    color: var(--code-punctuation);
+    font-size: 19px;
     line-height: 1.5;
   }
-  .slide table {
-    width: 100%;
-    font-size: 26px;
-  }
-  .slide th {
+  .slide pre[data-lang]::before {
+    content: attr(data-lang);
+    display: block;
+    padding: 11px 24px;
+    border-bottom: 1px solid var(--line);
     font-family: var(--font-code);
-    font-size: 15px;
-    font-weight: 400;
-    letter-spacing: 0.14em;
+    font-size: 16px;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
     color: var(--muted);
-    border-bottom: 2px solid var(--line);
-    padding: 0 0.8em 0.8em 0;
   }
-  .slide td {
-    padding: 0.5em 0.8em 0.5em 0;
+  .slide pre > code {
+    display: block;
+    padding: 19px 24px 21px;
+  }
+
+  .slide table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  .slide :is(th, td) {
+    padding: 0.35em 0.6em;
+    border: 1px solid var(--line);
+  }
+  .slide th {
+    font-weight: 600;
+    color: var(--strong);
+    background: color-mix(in srgb, var(--strong) 7%, var(--slide-bg));
+  }
+  .slide tbody tr:nth-child(even) {
+    background: color-mix(in srgb, var(--strong) 3%, var(--slide-bg));
   }
 
   /* ── Boxes ──────────────────────────────────────────────────── */
   .slide .markdown-alert {
-    padding: 22px 26px;
-    font-size: 26px;
+    padding: 16px 21px 19px;
+    border: 1px solid color-mix(in srgb, var(--granit-box) 38%, transparent);
+    background: color-mix(in srgb, var(--granit-box) 9%, var(--slide-bg));
+    color: var(--strong);
   }
   .slide .markdown-alert-title {
-    margin: 0 0 10px;
+    margin: 0 0 5px;
     font-family: var(--font-code);
-    font-size: 15px;
-    font-weight: 400;
-    letter-spacing: 0.14em;
+    font-size: 16px;
+    font-weight: 700;
+    line-height: 1.3;
+    letter-spacing: 0.08em;
+  }
+  .slide .markdown-alert > :not(.markdown-alert-title) {
+    margin: 0;
   }
 
   /* ── Layouts ────────────────────────────────────────────────── */
 
-  /* {.title}: the heading large at the bottom left, beside a stack of
-   * strata that ends in the accent instead of the progress line. */
+  /* {.title}: an accent bar and the heading large at the bottom left, under
+   * a field of dots that fades out from the top right. The paragraph after
+   * the heading is the subtitle, a last one after it the byline. */
   .slide.title {
     justify-content: flex-end;
     align-items: flex-start;
     text-align: left;
-    padding-bottom: 88px;
-    background:
-      linear-gradient(
-          to top,
-          var(--accent) 0 18px,
-          var(--line) 18px 78px,
-          color-mix(in srgb, var(--line) 55%, var(--surface)) 78px 162px,
-          var(--surface) 162px 294px,
-          color-mix(in srgb, var(--surface) 55%, var(--slide-bg)) 294px 390px,
-          transparent 390px
-        )
-        right bottom / 420px 100% no-repeat,
-      var(--slide-bg);
+    gap: 21px;
+    padding: 85px;
+    background: var(--slide-bg);
   }
-  .slide.title::before,
+  .slide.title::before {
+    content: "";
+    inset: 0;
+    width: auto;
+    z-index: 0;
+    background: radial-gradient(
+        circle,
+        color-mix(in srgb, var(--muted) 60%, var(--slide-bg)) 1.4px,
+        transparent 1.8px
+      )
+      0 0 / 32px 32px;
+    mask-image: radial-gradient(
+      circle 767px at 1040px 147px,
+      #000,
+      rgba(0, 0, 0, 0.35) 55%,
+      transparent
+    );
+  }
+  .slide.title.entered::before {
+    animation: granit-appear 900ms ease both;
+  }
   .slide.title::after {
     display: none;
   }
   .slide.title > * {
-    max-width: 760px;
+    position: relative;
+    z-index: 1;
   }
-  .slide.title :is(h1, h2) {
-    font-size: 104px;
-    font-weight: 800;
-    letter-spacing: -0.035em;
-    line-height: 0.98;
-    margin-bottom: 0.27em;
+  .slide.title > :is(h1, h2):first-child {
+    max-width: 933px;
+    font-size: 75px;
+    line-height: 1.02;
+    letter-spacing: -0.027em;
   }
-  .slide.title > :is(h1, h2) ~ :is(p, h2, h3) {
-    font-size: 30px;
-    font-weight: 400;
-    letter-spacing: 0;
-    line-height: 1.35;
-    color: var(--muted);
-    margin-bottom: 0.4em;
-  }
-
-  /* {.section}: a chapter divider under a small accent square. */
-  .slide.section > :is(h1, h2, h3):first-child {
-    font-size: 88px;
-    letter-spacing: -0.035em;
-    border-left: none;
-    padding-left: 0;
-    max-width: 900px;
-  }
+  .slide.title > :is(h1, h2):first-child::before,
   .slide.section > :is(h1, h2, h3):first-child::before {
     content: "";
     display: block;
-    width: 14px;
-    height: 14px;
-    margin-bottom: 32px;
+    width: 64px;
+    height: 5px;
+    margin-bottom: 27px;
+    border-radius: 2px;
     background: var(--accent);
   }
-  .slide.section > :first-child ~ * {
+  .slide.title > :is(h1, h2) ~ * {
+    max-width: 667px;
+    color: var(--slide-fg);
+  }
+  .slide.title > p ~ p:last-child {
+    margin-top: 27px;
+    font-family: var(--font-code);
+    font-size: 16px;
+    letter-spacing: 0.04em;
     color: var(--muted);
   }
 
-  /* {.split}: the image half stops above the progress line, and the
-   * slide number, which would sit on the image, is left out. */
-  .slide.split > p:has(> img):not(:has(> img) ~ p) {
-    bottom: var(--rail-height);
-    background: var(--surface);
+  /* {.section}: a chapter divider on the deep background, its heading
+   * large at the bottom under an accent bar. */
+  .slide.section {
+    justify-content: flex-end;
+    gap: 19px;
+    background: var(--slide-progress), var(--slide-bg-deep);
   }
-  .slide.split:has(> p > img)::after {
-    display: none;
+  .slide.section > :is(h1, h2, h3):first-child {
+    max-width: 667px;
+    border: none;
+    padding: 0;
+    font-family: var(--font-heading);
+    font-size: 75px;
+    line-height: 1.02;
+    letter-spacing: -0.027em;
+  }
+  .slide.section > :first-child ~ * {
+    max-width: 600px;
+    color: var(--slide-fg);
   }
 
-  /* {.quote}: the whole slide in the accent. */
+  /* {.center}: one statement, centred. */
+  .slide.center {
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+  .slide.center > :is(h1, h2, h3):first-child {
+    max-width: 933px;
+    font-family: var(--font-heading);
+    font-size: 48px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  .slide.center > :first-child ~ * {
+    max-width: 667px;
+    color: var(--muted);
+  }
+
+  /* {.split}: the heading across the slide, then two columns from one
+   * line: the text on the left, on the right the first image paragraph,
+   * else the last block. Laid out as a grid instead of the component
+   * layer's absolute right half; rows that hold nothing take no room. */
+  .slide.split:has(> :nth-child(2)) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-rows: min-content;
+    align-content: start;
+    column-gap: var(--slide-gap);
+    row-gap: 0;
+  }
+  .slide.split:has(> :nth-child(2)) > * {
+    grid-column: 1;
+    position: static;
+    width: auto;
+    max-width: none;
+    max-height: none;
+    transform: none;
+    margin-bottom: var(--block-gap);
+  }
+  .slide.split:has(> :nth-child(2)) > :is(h1, h2, h3):first-child {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  /* The class twice: more specific than the column-1 rule above. */
+  .slide.split.split:has(> p > img) > p:has(> img):not(:has(> img) ~ p),
+  .slide.split.split:not(:has(> p > img)):has(> :nth-child(2)) > :last-child:not(:first-child) {
+    grid-column: 2;
+    grid-row: 2 / span 30;
+    display: block;
+  }
+  .slide.split > p:has(> img):not(:has(> img) ~ p) > img {
+    display: block;
+    width: 100%;
+    height: auto;
+    max-width: none;
+    max-height: 420px;
+    aspect-ratio: 4 / 3;
+    object-fit: cover;
+    border-radius: 11px;
+  }
+
+  /* {.quote}: on the deep background, the heading a small label over a
+   * large quotation mark and the quote; the attribution (the paragraph
+   * after it, or the quote's own last paragraph) after a short rule. */
   .slide.quote {
-    color: var(--on-accent);
-    background:
-      linear-gradient(var(--on-accent), var(--on-accent)) left bottom / 100%
-        var(--rail-height) no-repeat,
-      var(--accent);
+    justify-content: center;
+    gap: 21px;
+    color: var(--slide-fg);
+    background: var(--slide-progress), var(--slide-bg-deep);
   }
-  .slide.quote::before,
-  .slide.quote::after {
-    color: var(--on-accent);
-  }
-  /* The heading that carries the class is a small label over the quote. */
   .slide.quote > :is(h1, h2, h3, h4, h5, h6) {
-    margin-bottom: 32px;
     font-family: var(--font-code);
-    font-size: 20px;
-    font-weight: 400;
-    letter-spacing: 0.14em;
-    line-height: 1;
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
-    color: var(--on-accent);
+    color: var(--muted);
   }
   .slide.quote > blockquote {
-    border-left: none;
-    padding-left: 0;
     max-width: 1000px;
-    font-size: 68px;
-    font-weight: 750;
-    letter-spacing: -0.03em;
-    line-height: 1.12;
-    color: var(--on-accent);
+    border: none;
+    padding: 0;
+    font-family: var(--font-heading);
+    font-size: 48px;
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+    color: var(--strong);
+  }
+  .slide.quote > blockquote::before {
+    content: "\201C";
+    display: block;
+    margin-bottom: 8px;
+    font-size: 75px;
+    font-weight: 600;
+    line-height: 0.6;
+    color: var(--accent);
+  }
+  .slide.quote > blockquote > p {
+    margin: 0;
   }
   .slide.quote > blockquote > p:last-child:not(:first-child),
   .slide.quote > blockquote + p {
-    margin-top: 40px;
-    font-family: var(--font-code);
-    font-size: 20px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--on-accent);
-  }
-  .slide.quote :is(a, strong) {
-    color: inherit;
-  }
-  .slide.quote code {
-    background: color-mix(in srgb, var(--on-accent) 12%, transparent);
-  }
-  /* A code block keeps its own surface, so also its own text colour. */
-  .slide.quote pre {
+    margin-top: 21px;
+    font-family: var(--font-body);
+    font-size: 21px;
+    font-weight: 400;
+    line-height: 1.4;
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--slide-fg);
   }
-  .slide.quote pre code {
-    background: none;
+  .slide.quote > blockquote > p:last-child:not(:first-child)::before,
+  .slide.quote > blockquote + p::before {
+    content: "";
+    display: inline-block;
+    width: 32px;
+    height: 2px;
+    margin-right: 16px;
+    vertical-align: middle;
+    background: var(--accent);
   }
 
-  /* {.image}: nothing of the chrome over the picture. */
+  /* {.image}: the picture fills the slide and fades in; the text sits at
+   * the bottom on a scrim, which also carries the progress line. */
   .slide.image {
-    background: var(--slide-bg);
+    justify-content: flex-end;
+    gap: 11px;
+    background: var(--slide-bg-deep);
   }
-  .slide.image::before,
-  .slide.image::after {
-    display: none;
+  .slide.image > * {
+    text-shadow: none;
   }
-  .slide.image :is(h1, h2, h3) {
-    margin-bottom: 0.3em;
+  .slide.image > p:has(> img):not(:has(> img) ~ p) {
+    max-width: none;
+  }
+  .slide.image > p:has(> img):not(:has(> img) ~ p)::after {
+    background:
+      var(--slide-progress),
+      linear-gradient(
+        to bottom,
+        transparent 0 40%,
+        color-mix(in srgb, var(--slide-bg-deep) 88%, transparent) 78%,
+        color-mix(in srgb, var(--slide-bg-deep) 96%, transparent)
+      );
+  }
+  .slide.image.entered > p:has(> img):not(:has(> img) ~ p) {
+    animation: granit-appear 800ms ease both;
+    animation-delay: 0ms;
+  }
+  .slide.image > :is(h1, h2, h3) {
+    max-width: 800px;
+  }
+  .slide.image > p:not(:has(> img)) {
+    max-width: 733px;
+    color: var(--strong);
   }
 }

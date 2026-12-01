@@ -73,7 +73,7 @@ You can also pick the template in the app: the small arrow beside the **Present*
 
 ## The built-in template {#built-in-template}
 
-The built-in template is what **Default** shows. It follows your system's light or dark mode, uses only fonts every system has, and slides from one slide to the next. Along the bottom of each slide it draws a progress line, the current chapter (the latest level-1 heading) and the slide number. The newest item of a [[#steps|step-by-step list]] is emphasised, a `title` slide gets a stack of bands ending in the accent colour, and a `quote` slide is filled with the accent.
+The built-in template is what **Default** shows: a calm look with an amber accent. It follows your system's light or dark mode and needs no downloaded fonts (it uses Inter, Space Grotesk and JetBrains Mono when they are installed, else the system's own). Slides fade into each other, and the blocks of a slide just entered rise into place one after another, so the heading comes first and the rest follows within half a second. Along the bottom of each slide it draws the current chapter (the latest level-1 heading), a progress line and the slide number. A [[#steps|step-by-step list]] is a numbered list of rows: each step rises in on its key press, and earlier steps dim. A highlighted code block is headed by its language. A `title` slide puts the heading large at the bottom left under a field of dots, the paragraph after it as the subtitle and a last paragraph as the byline; `section` and `quote` slides sit on a deeper background, and a `split` slide puts its heading across the top with the two columns under it.
 
 To make it yours, create a CSS file in `.granit/presentations/` that imports it and changes a few [[#custom-properties|properties]]:
 
@@ -96,7 +96,7 @@ To make it yours, create a CSS file in `.granit/presentations/` that imports it 
 
 The import has to be the first rule of the file. Leave it out to start from the bare defaults described below instead.
 
-Besides the shared properties, the built-in template reads `--strong` (headings and bold text), `--on-accent` (text on the accent, as on a `quote` slide) and `--rail-height` (the progress line's thickness, `0px` hides it). Its colours are set with `light-dark()`, so set a colour once for both modes, or with `light-dark(<light>, <dark>)` to keep following the system.
+Besides the shared properties, the built-in template reads `--strong` (headings and bold text), `--slide-bg-deep` (the background of `section`, `quote` and `image` slides), `--accent-hi` (the current slide's part of the progress line), `--track` (the rest of the line), `--code-inline` (inline code), `--block-gap` (the space between blocks), `--measure` (the widest a paragraph or list gets) and `--rise` (the length and easing of the rise). Its colours are set with `light-dark()`, so set a colour once for both modes, or with `light-dark(<light>, <dark>)` to keep following the system.
 
 Older versions of Granit put `default-dark.css` and `default-light.css` into each cave. If your cave has them they still work as templates of your own, and you can delete them.
 
@@ -205,7 +205,7 @@ Kent Beck
 
 The page is a plain HTML document. A built-in stylesheet with the mechanics (which slide shows, scaling, clipping) and modest defaults (see [[#custom-properties]]) comes first, then your template, so any rule of yours wins.
 
-- Each slide is a `<section class="slide">` in `<body>`; the one shown also has the class `active`. Its content is the slide's Markdown rendered as HTML: `h1`–`h6`, `p`, `ul`, `ol`, `blockquote`, `pre > code`, `table`, `img` and so on.
+- Each slide is a `<section class="slide">` in `<body>`; the one shown also has the class `active`, and the slide entered last by moving through the deck (or the first one shown) has `entered`, so a template can animate its content in with `.slide.entered > *` (an edit of the note never replays it). Its content is the slide's Markdown rendered as HTML: `h1`–`h6`, `p`, `ul`, `ol`, `blockquote`, `pre > code`, `table`, `img` and so on.
 - Each section carries `data-index` (from 0) and `data-number` (from 1).
 - Custom properties on `<body>`: `--slide-count` (a number), `--deck-title` (the note's name), `--deck-created` and `--deck-modified` (the note's frontmatter dates as `YYYY-MM-DD`, empty when missing), and `--slide-width` / `--slide-height` (the canvas, 1280 × 720 pixels).
 - Custom properties on each section: `--slide-index` and `--slide-number` (numbers), `--slide-heading` (the slide's first heading) and `--slide-chapter` (the latest top-level `#` heading up to and including the slide); empty strings when there is none.
@@ -276,7 +276,7 @@ The page gives each such item the class `step`, the shown ones also `step-shown`
 }
 ```
 
-The built-in rules sit in a CSS cascade layer, so any rule in your template wins over them whatever its specificity. The class names `slide` and `active` are reserved and dropped from a heading's `{.…}`; `steps` works as described here, and any other name is yours to style.
+The built-in rules sit in a CSS cascade layer, so any rule in your template wins over them whatever its specificity. The class names `slide`, `active` and `entered` are reserved and dropped from a heading's `{.…}`; `steps` works as described here, and any other name is yours to style.
 
 ## Boxes {#boxes}
 
@@ -403,7 +403,7 @@ Set them on `:root` for the whole deck, or on a slide class for some slides. The
 
 ## Code {#code}
 
-A code block in a known language keeps its `<pre><code class="language-rust">`, and its text is wrapped in `<span>`s with one of eight classes; text none of them covers (names of variables, for one) stays bare, in the text colour.
+A code block in a known language is `<pre data-lang="rust"><code class="language-rust">`, and its text is wrapped in `<span>`s with one of eight classes; text none of them covers (names of variables, for one) stays bare, in the text colour.
 
 | Class | Property | Covers |
 | --- | --- | --- |
@@ -416,7 +416,7 @@ A code block in a known language keeps its `<pre><code class="language-rust">`, 
 | `tok-constant` | `--code-constant` | Other constants: `true`, `None`, `self`, escapes |
 | `tok-punctuation` | `--code-punctuation` | Punctuation and operators |
 
-The built-in template colours comments muted, keywords violet, types blue, functions green and strings amber, and leaves numbers, constants and punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.
+The built-in template colours comments muted, keywords amber, types and functions blue, strings green and numbers and constants red, and leaves punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.
 
 # Decks with the agent {#agent}
 
