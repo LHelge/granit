@@ -1,12 +1,13 @@
 ---
 id: cec
 title: A pasted clipboard image is written to disk on the UI thread
-status: open
+status: done
 priority: P3
 created: "2026-12-01T23:03:23.773984897Z"
-updated: "2026-12-01T23:03:23.773984897Z"
+updated: "2026-12-01T23:23:50.111690837Z"
 tags:
   - editor
+attempts: 1
 ---
 
 ## Summary
