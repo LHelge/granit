@@ -1,15 +1,15 @@
-//! URLs of the `granit://` custom URI scheme.
+//! URLs of the `granit://` custom URI scheme, and the path encoding the
+//! presentation server's URLs share with them.
 //!
-//! Rendered markdown links note images and the presentation page links its
-//! template CSS and the mermaid bundle through these URLs. Serving them was
-//! the Tauri app's job; the GPUI app serves none of them yet (it reads note
-//! images from disk itself), and this module only builds them.
-//! Routes are the first path segment:
+//! Rendered markdown (`Markdown::render`, the clipboard export) links note
+//! images through `granit://` cave URLs. Serving them was the Tauri app's
+//! job; the GPUI app serves none of them (it reads note images from disk
+//! itself), and this module only builds them. The presentation page does not
+//! use them: the presentation server ([`crate::present`]) links its images
+//! and template CSS as http URLs of its own routes.
 //!
-//! - `cave/<path>` — any file under the cave root.
-//! - `presentation/<path>` — files under `.granit/presentations/`, or the
-//!   rendered presentation page of a bare note slug.
-//! - `asset/<name>` — assets bundled into the app.
+//! The one route is the first path segment `cave/<path>`: any file under the
+//! cave root.
 //!
 //! Platforms spell custom schemes differently: macOS and Linux use
 //! `granit://localhost/cave/a.png`, while WebView2 on Windows (and Android)
@@ -23,13 +23,6 @@ pub const SCHEME: &str = "granit";
 
 /// First path segment of the route serving files from the cave root.
 pub const ROUTE_CAVE: &str = "cave";
-/// First path segment of the route serving files from `.granit/presentations/`.
-pub const ROUTE_PRESENTATION: &str = "presentation";
-/// First path segment of the route serving bundled app assets.
-pub const ROUTE_ASSET: &str = "asset";
-
-/// File name of the mermaid bundle under the asset route.
-pub const MERMAID_ASSET: &str = "mermaid.js";
 
 /// Origin the webview uses for scheme URLs, with a trailing slash.
 pub fn base_url() -> &'static str {
@@ -45,17 +38,6 @@ pub fn cave_file_url(relative: &str) -> String {
     route_url(ROUTE_CAVE, relative)
 }
 
-/// URL serving the file at `relative` (forward-slash path under
-/// `.granit/presentations/`).
-pub fn presentation_url(relative: &str) -> String {
-    route_url(ROUTE_PRESENTATION, relative)
-}
-
-/// URL of a bundled app asset (`mermaid.js`).
-pub fn asset_url(name: &str) -> String {
-    route_url(ROUTE_ASSET, name)
-}
-
 /// Characters percent-encoded inside a path segment: everything except the
 /// RFC 3986 unreserved set.
 const SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -64,13 +46,30 @@ const SEGMENT_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'.')
     .remove(b'~');
 
+/// One path segment, percent-encoded (everything but the unreserved set).
+pub fn encode_segment(segment: &str) -> String {
+    utf8_percent_encode(segment, SEGMENT_ENCODE_SET).to_string()
+}
+
+/// A forward-slash path with each segment percent-encoded and empty
+/// segments dropped, joined with `/` and without a leading one.
+pub fn encode_path(relative: &str) -> String {
+    relative
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
 /// URL of `relative` under `route`, each path segment percent-encoded.
 pub fn route_url(route: &str, relative: &str) -> String {
     let mut url = String::from(base_url());
     url.push_str(route);
-    for segment in relative.split('/').filter(|s| !s.is_empty()) {
+    let path = encode_path(relative);
+    if !path.is_empty() {
         url.push('/');
-        url.push_str(&utf8_percent_encode(segment, SEGMENT_ENCODE_SET).to_string());
+        url.push_str(&path);
     }
     url
 }
@@ -91,5 +90,12 @@ mod tests {
             cave_file_url("/a//b.png"),
             format!("{}cave/a/b.png", base_url())
         );
+    }
+
+    #[test]
+    fn test_encode_path() {
+        assert_eq!(encode_path("a b/ö:c.png"), "a%20b/%C3%B6%3Ac.png");
+        assert_eq!(encode_path("/x//y/"), "x/y");
+        assert_eq!(encode_path(""), "");
     }
 }

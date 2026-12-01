@@ -8,7 +8,8 @@
 //! Two defaults, `default-dark` and `default-light`, are seeded when the
 //! directory does not exist yet. They are ordinary files: renaming or
 //! deleting one is allowed, and a note that still references a missing
-//! template simply fails to present until it is pointed elsewhere.
+//! template is presented with the built-in stylesheet
+//! (`present::fallback_template`).
 
 use super::helpers::{template_meta_from_path, validate_name, write_atomic, write_new};
 use super::{Cave, CaveError};

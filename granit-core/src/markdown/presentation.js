@@ -1,17 +1,29 @@
-// Granit presentation page script: canvas scaling, cursor hiding and
-// navigation. Runs in the presentation window with no app code around it.
+// Granit presentation page script: canvas scaling, cursor hiding,
+// navigation, fullscreen and live updates. Runs in the browser on the page
+// the presentation server serves, with no other script around it.
 //
 // Keys: arrows, space, PageUp/PageDown, Home/End move between slides;
-// F or F11 toggles fullscreen; Escape leaves fullscreen, then closes the
-// window. A click or tap on the right half advances, on the left half goes
-// back. The current slide index lives in the URL hash so a reload keeps
-// its position.
+// F or F11 toggles fullscreen (the browser's own; Escape leaves it). A click
+// or tap on the right half advances, on the left half goes back; a click on
+// a link opens it in a new tab. The current slide index lives in the URL
+// hash so a reload keeps its position.
+//
+// Live updates: the page listens to `<page>/events` (server-sent events). A
+// `change` event fetches `<page>/slides`, the deck as a fragment, and
+// applies it: sections whose `data-hash` is unchanged are kept, others
+// replaced, added or removed, the body's custom properties updated and the
+// current slide kept (clamped when slides were removed). A `closed` event,
+// or a connection lost for good, shows a "Presentation ended" notice.
 (function () {
   "use strict";
 
   var root = document.documentElement;
-  var slides = Array.prototype.slice.call(document.querySelectorAll("section.slide"));
   var current = 0;
+
+  function sectionsOf(parent) {
+    return Array.prototype.slice.call(parent.querySelectorAll("section.slide"));
+  }
+  var slides = sectionsOf(document.body);
 
   // ── Canvas scaling ──────────────────────────────────────────────
   // The canvas size is read from the base stylesheet's custom properties
@@ -48,21 +60,11 @@
   // ── Slides ──────────────────────────────────────────────────────
 
   function show(index) {
-    if (slides.length === 0) return;
     current = Math.max(0, Math.min(slides.length - 1, index));
     slides.forEach(function (slide, i) {
       slide.classList.toggle("active", i === current);
     });
     history.replaceState(null, "", "#" + current);
-    renderDiagrams(slides[current]);
-  }
-
-  // ── Diagrams ────────────────────────────────────────────────────
-  // The mermaid bundle is only loaded for a deck with a diagram; a slide's
-  // blocks are rendered when the slide is shown (see js/mermaid.ts).
-
-  function renderDiagrams(slide) {
-    if (window.GranitMermaid && slide) window.GranitMermaid.run(slide);
   }
 
   function indexFromHash() {
@@ -75,36 +77,13 @@
     if (indexFromHash() !== current) show(indexFromHash());
   });
 
-  // ── Window control ──────────────────────────────────────────────
-  // Inside Granit the Tauri window API is available and drives the native
-  // fullscreen mode and close; elsewhere fall back to the browser APIs.
-
-  var tauriWindow =
-    window.__TAURI__ && window.__TAURI__.window && window.__TAURI__.window.getCurrentWindow
-      ? window.__TAURI__.window.getCurrentWindow()
-      : null;
+  // ── Fullscreen ──────────────────────────────────────────────────
 
   function toggleFullscreen() {
-    if (tauriWindow) {
-      tauriWindow.isFullscreen().then(function (full) {
-        return tauriWindow.setFullscreen(!full);
-      });
-    } else if (document.fullscreenElement) {
+    if (document.fullscreenElement) {
       document.exitFullscreen();
     } else if (root.requestFullscreen) {
       root.requestFullscreen();
-    }
-  }
-
-  function escape() {
-    if (tauriWindow) {
-      tauriWindow.isFullscreen().then(function (full) {
-        return full ? tauriWindow.setFullscreen(false) : tauriWindow.close();
-      });
-    } else if (document.fullscreenElement) {
-      document.exitFullscreen();
-    } else {
-      window.close();
     }
   }
 
@@ -135,24 +114,127 @@
       case "F11":
         toggleFullscreen();
         break;
-      case "Escape":
-        escape();
-        break;
       default:
         return;
     }
-    // Space and the page keys would otherwise scroll the webview.
+    // Space and the page keys would otherwise scroll the page.
     event.preventDefault();
   });
 
-  // Clicks navigate; links are inert so a slide can never navigate the
-  // presentation window away from the presentation.
+  // Clicks navigate. A link opens in a new tab, so the deck never
+  // navigates away from itself.
   window.addEventListener("click", function (event) {
     event.preventDefault();
-    if (event.clientX >= window.innerWidth / 2) {
+    var link = event.target.closest ? event.target.closest("a[href]") : null;
+    if (link) {
+      window.open(link.href, "_blank", "noopener");
+    } else if (event.clientX >= window.innerWidth / 2) {
       show(current + 1);
     } else {
       show(current - 1);
     }
   });
+
+  // ── Live updates ────────────────────────────────────────────────
+
+  var base = location.pathname.replace(/\/+$/, "");
+  var fetching = false;
+  var again = false;
+  var ended = false;
+
+  // Copied from a fresh section onto a kept one, whose content and classes
+  // are the same (its hash says so) but whose place in the deck may not be.
+  var MOVING_ATTRIBUTES = ["data-index", "data-number", "style"];
+
+  function apply(html) {
+    var deck = new DOMParser().parseFromString(html, "text/html").getElementById("granit-deck");
+    if (!deck) return;
+    document.body.setAttribute("style", deck.getAttribute("style") || "");
+    var template = deck.getAttribute("data-template");
+    var link = document.querySelector('head link[rel="stylesheet"]');
+    if (template && link && link.getAttribute("href") !== template) {
+      link.setAttribute("href", template);
+    }
+
+    var kept = {};
+    slides.forEach(function (slide) {
+      var hash = slide.getAttribute("data-hash");
+      (kept[hash] = kept[hash] || []).push(slide);
+    });
+    var next = sectionsOf(deck).map(function (fresh) {
+      var same = kept[fresh.getAttribute("data-hash")];
+      if (same && same.length) {
+        var slide = same.shift();
+        MOVING_ATTRIBUTES.forEach(function (name) {
+          var value = fresh.getAttribute(name);
+          if (value === null) slide.removeAttribute(name);
+          else slide.setAttribute(name, value);
+        });
+        return slide;
+      }
+      return document.importNode(fresh, true);
+    });
+    Object.keys(kept).forEach(function (hash) {
+      kept[hash].forEach(function (slide) {
+        slide.parentNode.removeChild(slide);
+      });
+    });
+    // Sections go before the page script, in the new order (moving a kept
+    // one keeps its element, so its images are not loaded again).
+    var anchor = document.querySelector("body > script");
+    next.forEach(function (slide) {
+      document.body.insertBefore(slide, anchor);
+    });
+    slides = next;
+    show(current);
+  }
+
+  function refresh() {
+    if (fetching) {
+      again = true;
+      return;
+    }
+    fetching = true;
+    fetch(base + "/slides", { cache: "no-store" })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.text();
+      })
+      .then(apply)
+      .catch(function () {})
+      .then(function () {
+        fetching = false;
+        if (again && !ended) {
+          again = false;
+          refresh();
+        }
+      });
+  }
+
+  function end() {
+    if (ended) return;
+    ended = true;
+    if (source) source.close();
+    var notice = document.createElement("div");
+    notice.className = "granit-notice";
+    notice.textContent = "Presentation ended";
+    document.body.appendChild(notice);
+  }
+
+  // The browser reconnects a dropped stream by itself; a few failures in a
+  // row without a connection in between mean the server is gone.
+  var MAX_FAILURES = 3;
+  var failures = 0;
+  var source = window.EventSource ? new EventSource(base + "/events") : null;
+  if (source) {
+    source.addEventListener("open", function () {
+      failures = 0;
+    });
+    source.addEventListener("change", refresh);
+    source.addEventListener("closed", end);
+    source.addEventListener("error", function () {
+      failures += 1;
+      if (source.readyState === EventSource.CLOSED || failures >= MAX_FAILURES) end();
+    });
+  }
 })();

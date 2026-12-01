@@ -1,12 +1,13 @@
 ---
 id: eut.m5
 title: "Presentation server in the core: slides over localhost with live reload"
-status: open
+status: done
 priority: P1
 created: "2026-12-01T17:03:50.792059884Z"
-updated: "2026-12-01T17:03:50.792059884Z"
+updated: "2026-12-01T17:20:55.550357010Z"
 tags:
   - backend
+attempts: 1
 ---
 
 ## Summary
