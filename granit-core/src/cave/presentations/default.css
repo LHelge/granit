@@ -1,0 +1,382 @@
+/*
+ * Granit's built-in presentation template.
+ *
+ * A note without a `presentation` template is shown with this file. It
+ * builds on Granit's base stylesheet (mechanics, transitions, steps) and
+ * component layer (boxes, layouts), and is itself in a cascade layer, so
+ * any rule of a cave template that imports it wins:
+ *
+ *   @import url("../builtin/default.css");
+ *   :root { --accent: #7fd1a0; --transition: fade; }
+ *
+ * It follows the system's light or dark mode; `:root { color-scheme: dark; }`
+ * (or `light`) in a cave template pins one.
+ */
+
+@layer granit-template {
+  :root {
+    color-scheme: light dark;
+
+    --slide-bg: light-dark(#f6f4ef, #15171c);
+    --slide-fg: light-dark(#1c1e22, #e8e6e1);
+    --strong: light-dark(#000000, #ffffff);
+    --muted: light-dark(#5d6068, #9a9ca3);
+    --surface: light-dark(#ebe8e1, #1e2128);
+    --line: light-dark(#dedad1, #2c3038);
+    --accent: light-dark(#b3541e, #f2a65a);
+    --on-accent: light-dark(#ffffff, #15171c);
+
+    --box-note: light-dark(#1f5fbf, #8fb4ff);
+    --box-tip: light-dark(#1d7a48, #7fd1a0);
+    --box-important: light-dark(#6a45c9, #b9a3ff);
+    --box-warning: light-dark(#7a5200, #f2c35a);
+    --box-caution: light-dark(#b3261e, #ff9a91);
+
+    /* Code on `--surface`: every colour at 4.5:1 or more on it in both
+     * modes (the light function green is a shade darker than the tip box
+     * for it). */
+    --code-comment: light-dark(#5d6068, #9a9ca3);
+    --code-keyword: light-dark(#6a45c9, #b9a3ff);
+    --code-type: light-dark(#1f5fbf, #8fb4ff);
+    --code-function: light-dark(#1a7244, #7fd1a0);
+    --code-string: light-dark(#7a5200, #f2c35a);
+    --code-number: light-dark(#1c1e22, #e8e6e1);
+    --code-constant: light-dark(#1c1e22, #e8e6e1);
+    --code-punctuation: light-dark(#1c1e22, #e8e6e1);
+
+    --slide-padding-x: 88px;
+    --slide-padding-y: 72px;
+    --rail-height: 6px;
+
+    --transition: slide;
+    --transition-duration: 450ms;
+  }
+
+  /* ── The slide ──────────────────────────────────────────────────
+   * The progress line along the bottom is two background layers: the
+   * accent up to this slide's share of the deck, over the full-width
+   * track. */
+  .slide {
+    padding-bottom: 96px;
+    font-size: 30px;
+    line-height: 1.4;
+    counter-reset: slide-number var(--slide-number) slide-count var(--slide-count);
+    background:
+      linear-gradient(var(--accent), var(--accent)) left bottom /
+        calc(100% * var(--slide-number) / var(--slide-count)) var(--rail-height) no-repeat,
+      linear-gradient(var(--line), var(--line)) left bottom / 100% var(--rail-height) no-repeat,
+      var(--slide-bg);
+  }
+
+  /* The chapter (the latest level-1 heading) and "03 / 12" above the line. */
+  .slide::before,
+  .slide::after {
+    position: absolute;
+    bottom: 34px;
+    font-family: var(--font-code);
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 1;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  .slide::before {
+    content: var(--slide-chapter);
+    left: var(--slide-padding-x);
+  }
+  .slide::after {
+    content: counter(slide-number, decimal-leading-zero) " / "
+      counter(slide-count, decimal-leading-zero);
+    right: var(--slide-padding-x);
+  }
+
+  /* ── Type ───────────────────────────────────────────────────── */
+  .slide :is(h1, h2, h3, h4, h5, h6) {
+    font-weight: 750;
+    letter-spacing: -0.025em;
+    line-height: 1.05;
+    color: var(--strong);
+    margin: 0 0 0.7em;
+  }
+  .slide h1 {
+    font-size: 64px;
+  }
+  .slide h2 {
+    font-size: 56px;
+  }
+  .slide h3 {
+    font-size: 40px;
+    letter-spacing: -0.015em;
+  }
+  .slide :is(h4, h5, h6) {
+    font-size: 30px;
+    letter-spacing: 0;
+  }
+  .slide strong {
+    color: var(--strong);
+    font-weight: 650;
+  }
+
+  /* ── Lists ──────────────────────────────────────────────────────
+   * Square accent bullets; ordered lists count in small monospace
+   * numbers. */
+  .slide :is(ul, ol) {
+    list-style: none;
+    padding-left: 0;
+  }
+  .slide li {
+    position: relative;
+    padding-left: 1.5em;
+    margin-bottom: 0.5em;
+  }
+  .slide li > :is(ul, ol) {
+    margin: 0.4em 0 0;
+    font-size: 0.9em;
+  }
+  .slide ul > li::before {
+    content: "";
+    position: absolute;
+    left: 0.2em;
+    top: 0.52em;
+    width: 0.32em;
+    height: 0.32em;
+    background: var(--accent);
+  }
+  .slide ol {
+    counter-reset: item;
+  }
+  .slide ol > li {
+    counter-increment: item;
+    padding-left: 2.2em;
+  }
+  .slide ol > li::before {
+    content: counter(item, decimal-leading-zero);
+    position: absolute;
+    left: 0;
+    top: 0.42em;
+    font-family: var(--font-code);
+    font-size: 0.7em;
+    line-height: 1;
+    color: var(--muted);
+  }
+  /* A task list keeps its checkbox instead of the bullet. */
+  .slide ul > li:has(> input[type="checkbox"]) {
+    padding-left: 0;
+  }
+  .slide ul > li:has(> input[type="checkbox"])::before {
+    display: none;
+  }
+
+  /* Steps: the newest item is bright, earlier ones settle to body
+   * colour. */
+  .slide.steps li.step {
+    transition:
+      opacity 300ms ease,
+      transform 300ms ease,
+      visibility 300ms,
+      color 300ms ease;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .slide.steps li.step {
+      transition: none;
+    }
+  }
+  .slide.steps li.step-current {
+    color: var(--strong);
+    font-weight: 650;
+  }
+  .slide.steps ol > li.step-current::before {
+    color: var(--accent);
+  }
+
+  /* ── Quotes, code, tables ───────────────────────────────────── */
+  .slide blockquote {
+    border-left: 4px solid var(--accent);
+    padding-left: 0.8em;
+    color: var(--slide-fg);
+  }
+  .slide a {
+    color: var(--accent);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.18em;
+  }
+  .slide pre {
+    padding: 24px 28px;
+    font-size: 24px;
+    line-height: 1.5;
+  }
+  .slide table {
+    width: 100%;
+    font-size: 26px;
+  }
+  .slide th {
+    font-family: var(--font-code);
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 2px solid var(--line);
+    padding: 0 0.8em 0.8em 0;
+  }
+  .slide td {
+    padding: 0.5em 0.8em 0.5em 0;
+  }
+
+  /* ── Boxes ──────────────────────────────────────────────────── */
+  .slide .markdown-alert {
+    padding: 22px 26px;
+    font-size: 26px;
+  }
+  .slide .markdown-alert-title {
+    margin: 0 0 10px;
+    font-family: var(--font-code);
+    font-size: 15px;
+    font-weight: 400;
+    letter-spacing: 0.14em;
+  }
+
+  /* ── Layouts ────────────────────────────────────────────────── */
+
+  /* {.title}: the heading large at the bottom left, beside a stack of
+   * strata that ends in the accent instead of the progress line. */
+  .slide.title {
+    justify-content: flex-end;
+    align-items: flex-start;
+    text-align: left;
+    padding-bottom: 88px;
+    background:
+      linear-gradient(
+          to top,
+          var(--accent) 0 18px,
+          var(--line) 18px 78px,
+          color-mix(in srgb, var(--line) 55%, var(--surface)) 78px 162px,
+          var(--surface) 162px 294px,
+          color-mix(in srgb, var(--surface) 55%, var(--slide-bg)) 294px 390px,
+          transparent 390px
+        )
+        right bottom / 420px 100% no-repeat,
+      var(--slide-bg);
+  }
+  .slide.title::before,
+  .slide.title::after {
+    display: none;
+  }
+  .slide.title > * {
+    max-width: 760px;
+  }
+  .slide.title :is(h1, h2) {
+    font-size: 104px;
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 0.98;
+    margin-bottom: 0.27em;
+  }
+  .slide.title > :is(h1, h2) ~ :is(p, h2, h3) {
+    font-size: 30px;
+    font-weight: 400;
+    letter-spacing: 0;
+    line-height: 1.35;
+    color: var(--muted);
+    margin-bottom: 0.4em;
+  }
+
+  /* {.section}: a chapter divider under a small accent square. */
+  .slide.section > :is(h1, h2, h3):first-child {
+    font-size: 88px;
+    letter-spacing: -0.035em;
+    border-left: none;
+    padding-left: 0;
+    max-width: 900px;
+  }
+  .slide.section > :is(h1, h2, h3):first-child::before {
+    content: "";
+    display: block;
+    width: 14px;
+    height: 14px;
+    margin-bottom: 32px;
+    background: var(--accent);
+  }
+  .slide.section > :first-child ~ * {
+    color: var(--muted);
+  }
+
+  /* {.split}: the image half stops above the progress line, and the
+   * slide number, which would sit on the image, is left out. */
+  .slide.split > p:has(> img):not(:has(> img) ~ p) {
+    bottom: var(--rail-height);
+    background: var(--surface);
+  }
+  .slide.split:has(> p > img)::after {
+    display: none;
+  }
+
+  /* {.quote}: the whole slide in the accent. */
+  .slide.quote {
+    color: var(--on-accent);
+    background:
+      linear-gradient(var(--on-accent), var(--on-accent)) left bottom / 100%
+        var(--rail-height) no-repeat,
+      var(--accent);
+  }
+  .slide.quote::before,
+  .slide.quote::after {
+    color: var(--on-accent);
+  }
+  /* The heading that carries the class is a small label over the quote. */
+  .slide.quote > :is(h1, h2, h3, h4, h5, h6) {
+    margin-bottom: 32px;
+    font-family: var(--font-code);
+    font-size: 20px;
+    font-weight: 400;
+    letter-spacing: 0.14em;
+    line-height: 1;
+    text-transform: uppercase;
+    color: var(--on-accent);
+  }
+  .slide.quote > blockquote {
+    border-left: none;
+    padding-left: 0;
+    max-width: 1000px;
+    font-size: 68px;
+    font-weight: 750;
+    letter-spacing: -0.03em;
+    line-height: 1.12;
+    color: var(--on-accent);
+  }
+  .slide.quote > blockquote > p:last-child:not(:first-child),
+  .slide.quote > blockquote + p {
+    margin-top: 40px;
+    font-family: var(--font-code);
+    font-size: 20px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--on-accent);
+  }
+  .slide.quote :is(a, strong) {
+    color: inherit;
+  }
+  .slide.quote code {
+    background: color-mix(in srgb, var(--on-accent) 12%, transparent);
+  }
+  /* A code block keeps its own surface, so also its own text colour. */
+  .slide.quote pre {
+    color: var(--slide-fg);
+  }
+  .slide.quote pre code {
+    background: none;
+  }
+
+  /* {.image}: nothing of the chrome over the picture. */
+  .slide.image {
+    background: var(--slide-bg);
+  }
+  .slide.image::before,
+  .slide.image::after {
+    display: none;
+  }
+  .slide.image :is(h1, h2, h3) {
+    margin-bottom: 0.3em;
+  }
+}

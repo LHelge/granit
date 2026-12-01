@@ -1,0 +1,419 @@
+---
+title: Presentations
+category: Notes & Writing
+tags: [presentations, slides, notes]
+---
+
+Any note can be shown as a slide deck in your web browser. The slides follow the editor as you type, so you can fix a typo during a talk without leaving the slide you are on.
+
+# Presenting a note
+
+Open the note and click **Present** in the bar above it, or press `Cmd/Ctrl+Shift+P`. Granit opens the note's slides in your default browser. The button is shown for notes only, not for templates or the agent's skills and tasks, and it is disabled while the agent's changes to the note wait for review.
+
+The slides are served by Granit itself, on your own computer only: the address is a `127.0.0.1` address with a random part that no other program or web page can guess. Presenting the same note again opens the same deck. The deck lives as long as Granit runs; it ends (the page says so) when you open another cave, restore the cave from a backup, or rename or delete the note.
+
+While the note is presented, every change you make in the editor reaches the slides a moment after you stop typing, including changes not saved yet. The browser also follows the cursor: it shows the slide the cursor is in, with all of its [[#steps|steps]], so you can write a deck without clicking between windows. If you switch to another note, the deck keeps its last text and follows again when you come back to the note. A template set on the note outside the picker, for example by the agent, reaches the deck as well.
+
+Following is per browser tab. Once you move through the slides in a tab yourself, with a key or a click, that tab stops following the cursor and stays where you put it, so a deck shown to an audience is not moved by the editor; press `L` in it to follow again. The choice survives a reload of the tab.
+
+# Writing slides
+
+A slide ends at a horizontal rule: a line with `---`, `***` or `___`. A note without one is a single slide.
+
+```markdown
+# Quarterly review
+
+Where we are.
+
+---
+
+## Numbers
+
+- Revenue up 12%
+- Two new customers
+
+<!-- Mention the delayed contract here. -->
+
+---
+
+## Next steps
+```
+
+Leave a blank line above the `---`: directly under a line of text, Markdown reads it as the underline of a heading instead. A `---` inside a code block or a table never splits a slide, and empty slides are skipped.
+
+On slides, wiki-links show as their text, task checkboxes are shown but cannot be clicked, and local images load from the cave as in the editor (see [[notes-and-markdown#local-images]]). A fenced `mermaid` block is shown as code. Raw HTML is shown as text, except HTML comments, which are left out: use them for speaker notes that only you see in the note.
+
+A fenced code block names its language after the opening fence (` ```rust `, ` ```python `, ` ```sh `; a name or a file extension, in any case) and is then syntax-highlighted on the slide; a block with no language or one Granit does not know is shown as plain code. See [[#code]] for the colours.
+
+# In the browser
+
+| Key | Action |
+| --- | --- |
+| `→`, `↓`, `Page Down`, `Space` | Next slide |
+| `←`, `↑`, `Page Up` | Previous slide |
+| `Home` / `End` | First / last slide |
+| `F` or `F11` | Full screen on and off |
+| `L` | Follow the editor's cursor again |
+
+A click on the right half of a slide goes forward, on the left half back; a link on a slide opens in a new tab. The slide number is part of the address (`#3`), so a reload stays on the same slide (a tab that follows the cursor goes back to the cursor's slide). Slides are laid out on a 1280 × 720 canvas that is scaled to fit the window; what does not fit a slide is cut off.
+
+# Templates {#templates}
+
+The look of a deck is a CSS file in the cave's `.granit/presentations/` folder. A note picks one with the `presentation` field of its frontmatter, the file name without `.css`:
+
+```markdown
+---
+presentation: talk
+---
+```
+
+uses `.granit/presentations/talk.css`. Other files in the folder, such as fonts or a logo, can be referenced from the CSS by their relative path. A note without the field, or naming a template that does not exist, gets Granit's [[#built-in-template|built-in template]]. An edited template shows when you reload the page.
+
+You can also pick the template in the app: the small arrow beside the **Present** button lists **Default** and the templates in `.granit/presentations/`, with a check on the one the note uses. Picking one writes the `presentation` field and changes nothing else in the note (it first saves what you typed); **Default** removes the field. A template the note names but the folder does not have is listed as well, marked "not found". A deck that is being presented switches to the new look at once, without a reload.
+
+## The built-in template {#built-in-template}
+
+The built-in template is what **Default** shows. It follows your system's light or dark mode, uses only fonts every system has, and slides from one slide to the next. Along the bottom of each slide it draws a progress line, the current chapter (the latest level-1 heading) and the slide number. The newest item of a [[#steps|step-by-step list]] is emphasised, a `title` slide gets a stack of bands ending in the accent colour, and a `quote` slide is filled with the accent.
+
+To make it yours, create a CSS file in `.granit/presentations/` that imports it and changes a few [[#custom-properties|properties]]:
+
+```css
+@import url("../builtin/default.css");
+
+:root {
+  color-scheme: dark;            /* pin dark (or light) instead of following the system */
+  --accent: #7fd1a0;
+  --font-heading: Georgia, serif;
+  --transition: fade;
+  --transition-duration: 300ms;
+}
+
+/* Any rule of yours wins over the built-in ones. */
+.slide h1 {
+  text-transform: uppercase;
+}
+```
+
+The import has to be the first rule of the file. Leave it out to start from the bare defaults described below instead.
+
+Besides the shared properties, the built-in template reads `--strong` (headings and bold text), `--on-accent` (text on the accent, as on a `quote` slide) and `--rail-height` (the progress line's thickness, `0px` hides it). Its colours are set with `light-dark()`, so set a colour once for both modes, or with `light-dark(<light>, <dark>)` to keep following the system.
+
+Older versions of Granit put `default-dark.css` and `default-light.css` into each cave. If your cave has them they still work as templates of your own, and you can delete them.
+
+### A deck to try it with
+
+Paste this into a note and present it: it shows every layout, box and step. Put any picture beside the note as `picture.png`.
+
+````markdown
+# Notes that turn into slides {.title}
+
+One Markdown note, split on rules.
+
+---
+
+# Getting started {.section}
+
+Three things to know before the first deck.
+
+---
+
+## How a deck is built {.steps}
+
+1. Write a note in plain Markdown
+2. Put a rule between slides
+3. Press Present and keep typing
+
+---
+
+## Boxes are GitHub alerts
+
+> [!NOTE]
+> Background the audience may want.
+
+> [!TIP]
+> A shortcut worth remembering.
+
+> [!IMPORTANT]
+> The one thing to take away.
+
+---
+
+## More boxes
+
+> [!WARNING]
+> Something that bites if ignored.
+
+> [!CAUTION]
+> Do not do this in production.
+
+- [x] A finished task
+- [ ] An open one
+
+---
+
+## Text left, picture right {.split}
+
+A split slide sends its image to the right half.
+
+![](picture.png)
+
+---
+
+## Text left, list right {.split}
+
+Without an image, the last block moves over.
+
+- One
+- Two
+- Three
+
+---
+
+## Code and tables
+
+```rust
+let url = server.present("Quarterly review")?;
+```
+
+| Layout | Use |
+| --- | --- |
+| `title` | The first slide |
+| `quote` | One sentence |
+
+---
+
+## One thought, centred {.center}
+
+Nothing else on the slide.
+
+---
+
+## Words to live by {.quote}
+
+> Make it work, make it right, make it fast.
+
+Kent Beck
+
+---
+
+## A picture says it {.image}
+
+![](picture.png)
+````
+
+## Writing a template
+
+The page is a plain HTML document. A built-in stylesheet with the mechanics (which slide shows, scaling, clipping) and modest defaults (see [[#custom-properties]]) comes first, then your template, so any rule of yours wins.
+
+- Each slide is a `<section class="slide">` in `<body>`; the one shown also has the class `active`. Its content is the slide's Markdown rendered as HTML: `h1`–`h6`, `p`, `ul`, `ol`, `blockquote`, `pre > code`, `table`, `img` and so on.
+- Each section carries `data-index` (from 0) and `data-number` (from 1).
+- Custom properties on `<body>`: `--slide-count` (a number), `--deck-title` (the note's name), `--deck-created` and `--deck-modified` (the note's frontmatter dates as `YYYY-MM-DD`, empty when missing), and `--slide-width` / `--slide-height` (the canvas, 1280 × 720 pixels).
+- Custom properties on each section: `--slide-index` and `--slide-number` (numbers), `--slide-heading` (the slide's first heading) and `--slide-chapter` (the latest top-level `#` heading up to and including the slide); empty strings when there is none.
+
+The numbers work in `calc()` and `counter-reset`, the strings in `content:`, for example a footer with the slide number:
+
+```css
+.slide::after {
+  counter-reset: slide var(--slide-number);
+  content: var(--deck-title) " · " counter(slide);
+  position: absolute;
+  bottom: 24px;
+  right: 40px;
+}
+```
+
+When the note changes, the page replaces only the slides whose content changed, so a template must not rely on state kept in a slide's elements.
+
+## Transitions {#transitions}
+
+Slides change instantly unless the template picks a transition with the `--transition` property, on `:root` for the whole deck or on a slide class for some slides: `none` (the default), `fade`, `slide` or `zoom`. `--transition-duration` sets its length (default `400ms`). The slide being entered decides which transition runs.
+
+```css
+:root {
+  --transition: fade;
+  --transition-duration: 300ms;
+}
+
+/* Slides whose first heading has {.chapter} slide in. */
+.slide.chapter {
+  --transition: slide;
+}
+```
+
+`slide` moves the deck left going forward and right going back; `zoom` grows the old slide away going forward and shrinks it going back. Transitions run in browsers with view transitions (current Chrome, Edge, Safari and Firefox); elsewhere, and when the system asks for reduced motion, the slide changes instantly. While a transition runs, `<html>` has `data-transition` (the name) and `data-direction` (`forward` or `back`), so a template can write its own animations for `::view-transition-old(root)` and `::view-transition-new(root)`. Pressing a key during a transition finishes it at once and goes on, so no slide is skipped.
+
+An element with a `view-transition-name` moves smoothly from its place on one slide to its place on the next, for example the heading:
+
+```css
+.slide h1,
+.slide h2 {
+  view-transition-name: slide-heading;
+}
+```
+
+A live update after an edit never runs a transition.
+
+## Step-by-step lists {#steps}
+
+Put `{.steps}` after a slide's first heading to show its list one item at a time:
+
+```markdown
+## Next steps {.steps}
+
+- Hire two engineers
+- Ship the beta
+  - Nested items appear with their parent
+- Plan the launch
+```
+
+On such a slide each forward key or click on the right half shows the next top-level list item, and only after the last one goes to the next slide. Going back hides the items again one by one; a slide entered going back, or with `End`, shows all of its items, one entered going forward, or with `Home`, none. A reload starts the slide with no items shown. A `{.steps}` slide without a list is an ordinary slide. When you edit the slide being shown, it keeps the items it was showing (at most as many as it now has).
+
+The page gives each such item the class `step`, the shown ones also `step-shown`, and the item shown last also `step-current`. By default hidden items are transparent and slightly lower, keep their room on the slide, and fade and rise in; a template overrides that with its own rules, for example to dim earlier items:
+
+```css
+.step.step-shown:not(.step-current) {
+  opacity: 0.6;
+}
+```
+
+The built-in rules sit in a CSS cascade layer, so any rule in your template wins over them whatever its specificity. The class names `slide` and `active` are reserved and dropped from a heading's `{.…}`; `steps` works as described here, and any other name is yours to style.
+
+## Boxes {#boxes}
+
+GitHub alerts become coloured boxes on a slide:
+
+```markdown
+> [!TIP]
+> Press `F` for full screen.
+```
+
+The five types are `NOTE`, `TIP`, `IMPORTANT`, `WARNING` and `CAUTION`. A box has a fill tinted with its type's colour, rounded corners and the type's name as a small label on top. A box inside a `{.steps}` list item appears with its item.
+
+In the page a box is a `<div class="markdown-alert markdown-alert-tip">` (the type in lower case), whose first child is a `<p class="markdown-alert-title">` holding an icon (an inline `<svg>`, hidden by default) and the type's name, followed by the box's content. The same markup as in Granit's own rendering of a note, so a template can style `.markdown-alert-title svg` back in. The colours come from the `--box-…` properties below.
+
+## Layouts {#layouts}
+
+Put a layout class after a slide's first heading to arrange the slide. Classes combine, for example `{.split .steps}`.
+
+| Class | Layout |
+| --- | --- |
+| `title` | A title slide: everything centred, the heading large, the text after it muted. |
+| `section` | A chapter divider: the heading large and marked with the accent, centred top to bottom. |
+| `center` | The content centred both ways. |
+| `split` | Two halves: the heading and text on the left, the first paragraph with an image filling the right half edge to edge. Without an image, the slide's last block moves to the right, so a heading and one paragraph split too; a slide that is nothing but its heading stays one column. |
+| `quote` | One large blockquote; its attribution (the paragraph after it, or the quote's own last paragraph) small and muted. |
+| `image` | The first paragraph with an image fills the whole slide; the rest of the slide's text sits over it at the bottom. |
+
+```markdown
+# Quarterly review {.title}
+
+Q3 2026
+
+---
+
+# Results {.section}
+
+---
+
+## Ask {.center}
+
+Questions?
+
+---
+
+## The new editor {.split}
+
+- Live preview
+- Wiki-links
+
+![](editor.png)
+
+---
+
+## Before and after {.split}
+
+It used to take three steps.
+
+- Now it takes one
+
+---
+
+## Words to live by {.quote}
+
+> Simplicity is prerequisite for reliability.
+
+— Edsger W. Dijkstra
+
+---
+
+## Our office {.image}
+
+![](office.jpg)
+
+Stockholm, since 2024
+```
+
+Images on consecutive lines are one paragraph, so in `split` they share the right half. In `image`, only the first image of the paragraph is shown.
+
+These class names are the built-in layouts; any rule of your template on them, such as `.slide.title`, still wins.
+
+## Custom properties {#custom-properties}
+
+The built-in look reads its colours, fonts and spacing from custom properties, so a template can be a few lines of variables on `:root`:
+
+```css
+:root {
+  --slide-bg: #fdfaf3;
+  --slide-fg: #222;
+  --accent: #c2410c;
+  --muted: #6b6b6b;
+  --surface: #f1ece1;
+  --line: #ddd5c4;
+  --font-body: "Inter", sans-serif;
+}
+```
+
+The defaults in this table are those of the bare component layer, which a template that does not import the built-in one starts from; the built-in template sets its own.
+
+| Property | Default | Used for |
+| --- | --- | --- |
+| `--slide-bg` | `#15171c` | The slide and the area around it |
+| `--slide-fg` | `#e8e6e1` | Text |
+| `--accent` | `#f2a65a` | Links, the `section` mark, checkboxes |
+| `--muted` | `#9a9ca3` | Secondary text: blockquotes, the `title` subtitle, the `quote` attribution |
+| `--surface` | `#1e2128` | The fill of code blocks and inline code |
+| `--line` | `#2c3038` | Rules, table lines, the blockquote bar |
+| `--font-body` | `system-ui, -apple-system, 'Segoe UI', sans-serif` | Text |
+| `--font-heading` | the value of `--font-body` | Headings and the `quote` text |
+| `--font-code` | `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` | Code |
+| `--slide-padding-x` / `--slide-padding-y` | `72px` / `56px` | The space between the slide's edge and its content |
+| `--slide-gap` | `48px` | The space between the halves of a `split` slide |
+| `--box-radius` | `14px` | The corners of boxes and code blocks |
+| `--box-note`, `--box-tip`, `--box-important`, `--box-warning`, `--box-caution` | `#6ea8fe`, `#7ccf8a`, `#b69cff`, `#f2c15a`, `#f27a6e` | Each box type's label; its fill mixes 14% of it into `--slide-bg` |
+| `--code-comment` | the value of `--muted` | Comments in [[#code|highlighted code]] |
+| `--code-keyword` | the value of `--box-important` | Keywords |
+| `--code-string` | the value of `--box-warning` | Strings |
+| `--code-number` | the value of `--box-caution` | Numbers |
+| `--code-function` | the value of `--box-tip` | Function names |
+| `--code-type` | the value of `--box-note` | Type names |
+| `--code-constant` | the value of `--box-caution` | Other constants |
+| `--code-punctuation` | the value of `--slide-fg` | Punctuation and operators |
+
+Set them on `:root` for the whole deck, or on a slide class for some slides. The built-in rules are in a CSS cascade layer like the transitions and steps, so a rule of your template on any element wins over them too.
+
+## Code {#code}
+
+A code block in a known language keeps its `<pre><code class="language-rust">`, and its text is wrapped in `<span>`s with one of eight classes; text none of them covers (names of variables, for one) stays bare, in the text colour.
+
+| Class | Property | Covers |
+| --- | --- | --- |
+| `tok-comment` | `--code-comment` | Comments |
+| `tok-keyword` | `--code-keyword` | Keywords and storage words such as `fn`, `let`, `def`, `pub`, `i32` |
+| `tok-string` | `--code-string` | Strings and characters, quotes included |
+| `tok-number` | `--code-number` | Numbers |
+| `tok-function` | `--code-function` | Function names, defined or called |
+| `tok-type` | `--code-type` | Type, class and trait names |
+| `tok-constant` | `--code-constant` | Other constants: `true`, `None`, `self`, escapes |
+| `tok-punctuation` | `--code-punctuation` | Punctuation and operators |
+
+The built-in template colours comments muted, keywords violet, types blue, functions green and strings amber, and leaves numbers, constants and punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.

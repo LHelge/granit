@@ -62,11 +62,14 @@ use crate::disaster_restore::{DisasterRestore, DisasterRestoreEvent};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::explorer::{Explorer, ExplorerEvent};
 use crate::host::Host;
-use crate::note_view::{DocKind, DocRef, FlushOutcome, NoteView, NoteViewEvent, Reveal};
+use crate::note_view::{
+    DocKind, DocRef, FlushOutcome, NoteView, NoteViewEvent, PresentNote, Reveal,
+};
 use crate::panels::{
     AgentFilesPanel, CalendarPanel, FavoritesPanel, PanelEvent, SearchPanel, SidebarTab, TagsPanel,
     TemplatesPanel, TodosPanel,
 };
+use crate::present_ops;
 use crate::resize::PanelResize;
 use crate::review_ops;
 use crate::settings::{SettingsEvent, SettingsView};
@@ -639,6 +642,13 @@ impl Workspace {
         self.toggle_chat(cx);
     }
 
+    /// The present key, from anywhere in the window: the note view presents
+    /// the open note (it does nothing for a template, skill or task, or
+    /// while the agent's changes are reviewed).
+    fn on_present_note(&mut self, _: &PresentNote, _: &mut Window, cx: &mut Context<Self>) {
+        self.note_view.update(cx, |view, cx| view.present(cx));
+    }
+
     /// Whether the sidebar's panel column is shown beside the rail: as the
     /// cave's config says, and never while no cave is open (the main area's
     /// no-cave screen takes its place).
@@ -957,6 +967,8 @@ impl Workspace {
                 .update(cx, |view, cx| view.save_before_leaving(cx))
                 .unwrap_or(Ok(()))?;
             chat.update(cx, |chat, cx| chat.stop_reply(cx)).ok();
+            // The presented notes are this cave's: their pages end.
+            present_ops::close_all(cx);
             Ok(())
         };
         let task = cave_ops::open_cave(path.clone(), before_install, cx);
@@ -1023,6 +1035,8 @@ impl Workspace {
             // reply's tools must not act on it meanwhile, or on what
             // replaces it.
             self.chat.update(cx, |chat, cx| chat.stop_reply(cx));
+            // Its presented notes end with it.
+            present_ops::close_all(cx);
             // Nor may a late write of the chat's conversation land in the
             // folder moved aside, or over the restored one, until a cave
             // opens again.
@@ -1698,6 +1712,7 @@ impl Render for Workspace {
             .track_focus(&self.focus_handle)
             .on_action(cx.listener(Self::on_open_cave))
             .on_action(cx.listener(Self::on_toggle_chat))
+            .on_action(cx.listener(Self::on_present_note))
             .on_action(cx.listener(Self::on_toggle_sidebar))
             .on_action(cx.listener(Self::on_toggle_settings))
             .on_action(cx.listener(Self::on_search_notes))

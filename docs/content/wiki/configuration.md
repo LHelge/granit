@@ -21,7 +21,7 @@ key you omit falls back to its default, so a minimal config file is valid.
 | `config.yml` | The cave's settings, described on this page. |
 | `templates/` | Note [[templates]]. |
 | `agent/` | The agent's `system.md` ([[system-prompt]]), `skills/` and `tasks/` ([[skills-and-tasks]]). |
-| `presentations/` | Slide templates kept from earlier versions. |
+| `presentations/` | Slide templates (CSS) and their assets, see [[presentations#templates]]. |
 | `conversation.json` | The chat's saved conversation, restored when the cave opens and deleted by **New conversation** (see [[ai-agent#saved-conversation]]). |
 | `embeddings.bin` | The cache of the RAG index, rebuilt when missing (see [[agent-tools-and-rag]]). |
 | `backup.key` | The cached backup key (see [[#backup]]). |

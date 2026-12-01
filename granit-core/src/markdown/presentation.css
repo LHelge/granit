@@ -1,9 +1,15 @@
-/* Granit presentation base stylesheet — mechanics only.
+/* Granit presentation base stylesheet.
  *
- * Placed before the template CSS. Handles the active-slide toggle, the
- * fixed logical canvas and its scaling, overflow clipping and cursor
- * hiding. Colours, fonts and spacing belong to the template.
+ * Placed before the template CSS. Unlayered rules are the mechanics: the
+ * active-slide toggle, the fixed logical canvas and its scaling, overflow
+ * clipping and cursor hiding. Visual defaults (transitions, steps) are in
+ * the `granit-base` cascade layer, the components (shared custom
+ * properties, type, code tokens, alert boxes and the layout classes) in
+ * `granit-components`, so any unlayered template rule wins over both
+ * whatever its specificity.
  */
+
+@layer granit-base, granit-components;
 
 :root {
   --slide-width: 1280px;
@@ -43,4 +49,507 @@ body {
 body.cursor-hidden,
 body.cursor-hidden * {
   cursor: none !important;
+}
+
+@layer granit-base {
+  /* ── Transitions ────────────────────────────────────────────────
+   * A template picks one with `--transition` on `:root` or a slide (the
+   * slide being entered decides): `none`, `fade`, `slide` or `zoom`, and
+   * its length with `--transition-duration`. While a change of slide runs,
+   * the page script sets `data-transition` and `data-direction`
+   * (`forward` / `back`) on `<html>`, and the entered slide's duration as
+   * `--granit-transition-duration`. */
+  :root {
+    --transition: none;
+    --transition-duration: 400ms;
+  }
+
+  html[data-transition]::view-transition-group(root),
+  html[data-transition]::view-transition-old(root),
+  html[data-transition]::view-transition-new(root) {
+    animation-duration: var(--granit-transition-duration, var(--transition-duration));
+    animation-timing-function: ease-in-out;
+    animation-fill-mode: both;
+  }
+
+  html[data-transition="fade"]::view-transition-old(root) {
+    animation-name: granit-fade-out;
+  }
+  html[data-transition="fade"]::view-transition-new(root) {
+    animation-name: granit-fade-in;
+  }
+
+  html[data-transition="slide"][data-direction="forward"]::view-transition-old(root) {
+    animation-name: granit-out-to-left;
+  }
+  html[data-transition="slide"][data-direction="forward"]::view-transition-new(root) {
+    animation-name: granit-in-from-right;
+  }
+  html[data-transition="slide"][data-direction="back"]::view-transition-old(root) {
+    animation-name: granit-out-to-right;
+  }
+  html[data-transition="slide"][data-direction="back"]::view-transition-new(root) {
+    animation-name: granit-in-from-left;
+  }
+
+  html[data-transition="zoom"][data-direction="forward"]::view-transition-old(root) {
+    animation-name: granit-zoom-out-larger;
+  }
+  html[data-transition="zoom"][data-direction="forward"]::view-transition-new(root) {
+    animation-name: granit-zoom-in-from-smaller;
+  }
+  html[data-transition="zoom"][data-direction="back"]::view-transition-old(root) {
+    animation-name: granit-zoom-out-smaller;
+  }
+  html[data-transition="zoom"][data-direction="back"]::view-transition-new(root) {
+    animation-name: granit-zoom-in-from-larger;
+  }
+
+  /* ── Steps ──────────────────────────────────────────────────────
+   * On a `{.steps}` slide the page script gives each top-level list item
+   * the class `step`, the revealed ones `step-shown` and the latest
+   * revealed one `step-current`. Hidden steps keep their room, so the
+   * slide does not move as they appear. */
+  .step {
+    transition:
+      opacity 300ms ease,
+      transform 300ms ease,
+      visibility 300ms;
+  }
+  .step:not(.step-shown) {
+    opacity: 0;
+    visibility: hidden;
+    transform: translateY(0.4em);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .step {
+      transition: none;
+    }
+    ::view-transition-group(*),
+    ::view-transition-old(*),
+    ::view-transition-new(*) {
+      animation: none !important;
+    }
+  }
+}
+
+@layer granit-components {
+  /* ── Shared properties ──────────────────────────────────────────
+   * Colours, fonts and spacing the components below use. A template sets
+   * them on `:root` (or a slide class) and gets every component in its
+   * colours; its own unlayered rules still win over anything here. */
+  :root {
+    --slide-bg: #15171c;
+    --slide-fg: #e8e6e1;
+    --accent: #f2a65a;
+    --muted: #9a9ca3;
+    --surface: #1e2128;
+    --line: #2c3038;
+    --font-body: system-ui, -apple-system, "Segoe UI", sans-serif;
+    --font-heading: var(--font-body);
+    --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --slide-padding-x: 72px;
+    --slide-padding-y: 56px;
+    --slide-gap: 48px;
+    --box-radius: 14px;
+    --box-note: #6ea8fe;
+    --box-tip: #7ccf8a;
+    --box-important: #b69cff;
+    --box-warning: #f2c15a;
+    --box-caution: #f27a6e;
+    --code-comment: var(--muted);
+    --code-keyword: var(--box-important);
+    --code-string: var(--box-warning);
+    --code-number: var(--box-caution);
+    --code-function: var(--box-tip);
+    --code-type: var(--box-note);
+    --code-constant: var(--box-caution);
+    --code-punctuation: var(--slide-fg);
+  }
+
+  /* ── Canvas and type ────────────────────────────────────────── */
+  body {
+    background: var(--slide-bg);
+  }
+
+  .slide {
+    padding: var(--slide-padding-y) var(--slide-padding-x);
+    background: var(--slide-bg);
+    color: var(--slide-fg);
+    font-family: var(--font-body);
+    font-size: 30px;
+    line-height: 1.4;
+  }
+
+  .slide :is(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-heading);
+    line-height: 1.15;
+    margin: 0 0 0.5em;
+  }
+  .slide h1 {
+    font-size: 60px;
+  }
+  .slide h2 {
+    font-size: 46px;
+  }
+  .slide h3 {
+    font-size: 36px;
+  }
+  .slide :is(h4, h5, h6) {
+    font-size: 30px;
+  }
+
+  .slide :is(p, ul, ol, pre, blockquote, table, .markdown-alert) {
+    margin: 0 0 0.6em;
+  }
+  .slide :is(ul, ol) {
+    padding-left: 1.2em;
+  }
+  .slide li {
+    margin-bottom: 0.2em;
+  }
+  .slide a {
+    color: var(--accent);
+  }
+  .slide blockquote {
+    border-left: 4px solid var(--line);
+    padding-left: 0.7em;
+    margin-left: 0;
+    color: var(--muted);
+  }
+
+  .slide code {
+    font-family: var(--font-code);
+    font-size: 0.85em;
+    background: var(--surface);
+    padding: 0.1em 0.3em;
+    border-radius: 6px;
+  }
+  .slide pre {
+    background: var(--surface);
+    padding: 0.6em 0.8em;
+    border-radius: var(--box-radius);
+    font-size: 22px;
+    overflow: hidden;
+  }
+  .slide pre code {
+    background: none;
+    padding: 0;
+    font-size: inherit;
+  }
+
+  /* ── Code tokens ────────────────────────────────────────────────
+   * A fenced block in a known language is highlighted on the server:
+   * its text in `<span class="tok-<token>">`s, each coloured by its
+   * `--code-<token>` property. */
+  .slide .tok-comment {
+    color: var(--code-comment);
+  }
+  .slide .tok-keyword {
+    color: var(--code-keyword);
+  }
+  .slide .tok-string {
+    color: var(--code-string);
+  }
+  .slide .tok-number {
+    color: var(--code-number);
+  }
+  .slide .tok-function {
+    color: var(--code-function);
+  }
+  .slide .tok-type {
+    color: var(--code-type);
+  }
+  .slide .tok-constant {
+    color: var(--code-constant);
+  }
+  .slide .tok-punctuation {
+    color: var(--code-punctuation);
+  }
+
+  .slide table {
+    border-collapse: collapse;
+  }
+  .slide :is(th, td) {
+    border-bottom: 1px solid var(--line);
+    padding: 0.2em 0.6em;
+    text-align: left;
+  }
+  .slide hr {
+    border: none;
+    border-top: 1px solid var(--line);
+  }
+  .slide img {
+    max-width: 100%;
+    max-height: 100%;
+  }
+  .slide input[type="checkbox"] {
+    width: 0.7em;
+    height: 0.7em;
+    margin-right: 0.3em;
+    accent-color: var(--accent);
+  }
+
+  /* ── Boxes ──────────────────────────────────────────────────────
+   * GitHub alerts (`> [!NOTE]` …) render as
+   * `<div class="markdown-alert markdown-alert-<type>">` holding a
+   * `<p class="markdown-alert-title">` (an icon and the type's name) and
+   * the content: a tinted fill with the type as a small label on top. */
+  .slide .markdown-alert {
+    --granit-box: var(--box-note);
+    background: color-mix(in srgb, var(--granit-box) 14%, var(--slide-bg));
+    border-radius: var(--box-radius);
+    padding: 0.6em 0.9em;
+  }
+  .slide .markdown-alert-tip {
+    --granit-box: var(--box-tip);
+  }
+  .slide .markdown-alert-important {
+    --granit-box: var(--box-important);
+  }
+  .slide .markdown-alert-warning {
+    --granit-box: var(--box-warning);
+  }
+  .slide .markdown-alert-caution {
+    --granit-box: var(--box-caution);
+  }
+  .slide .markdown-alert > :last-child {
+    margin-bottom: 0;
+  }
+  .slide .markdown-alert-title {
+    margin: 0 0 0.3em;
+    color: var(--granit-box);
+    font-size: 0.6em;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .slide .markdown-alert-title svg {
+    display: none;
+  }
+
+  /* ── Layouts ────────────────────────────────────────────────────
+   * Picked with `{.class}` on a slide's first heading. */
+
+  /* {.title}: a title slide, centred both ways. */
+  .slide.title {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+  .slide.title :is(h1, h2) {
+    font-size: 80px;
+  }
+  .slide.title > :is(h1, h2) ~ :is(p, h2, h3) {
+    color: var(--muted);
+  }
+
+  /* {.section}: a chapter divider, its heading large and centred
+   * vertically, marked with the accent. */
+  .slide.section {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .slide.section > :is(h1, h2, h3):first-child {
+    font-size: 72px;
+    border-left: 8px solid var(--accent);
+    padding-left: 0.4em;
+  }
+
+  /* {.center}: the content centred both ways. */
+  .slide.center {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+  }
+
+  /* {.split}: two halves. The heading and text stay in the left half;
+   * the first paragraph with an image fills the right half edge to edge.
+   * Without an image the slide's last block moves to the right half, so a
+   * heading and one paragraph split too; a slide that is nothing but its
+   * heading stays one column. */
+  .slide.split {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  /* The left blocks are kept to the left half by their own width, not by
+   * the section's padding, which a template's `.slide { padding }` would
+   * override: half the content box less half the gap ends at the middle
+   * of the canvas whenever the left and right padding are equal. */
+  .slide.split:has(> p > img) > :not(p:has(> img):not(:has(> img) ~ p)),
+  .slide.split:not(:has(> p > img)):has(> :nth-child(2)) > :not(:last-child) {
+    box-sizing: border-box;
+    max-width: calc(50% - var(--slide-gap) / 2);
+  }
+  .slide.split > p:has(> img):not(:has(> img) ~ p) {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 50%;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .slide.split > p:has(> img):not(:has(> img) ~ p) > img {
+    flex: 1 1 0;
+    min-height: 0;
+    width: 100%;
+    max-width: none;
+    max-height: none;
+    object-fit: cover;
+    display: block;
+  }
+  .slide.split:not(:has(> p > img)) > :last-child:not(:first-child) {
+    position: absolute;
+    top: 50%;
+    right: var(--slide-padding-x);
+    width: calc(50% - var(--slide-padding-x) - var(--slide-gap) / 2);
+    max-height: calc(100% - 2 * var(--slide-padding-y));
+    margin: 0;
+    transform: translateY(-50%);
+    box-sizing: border-box;
+  }
+
+  /* {.quote}: one large blockquote, its attribution (the paragraph after
+   * it, or the quote's own last paragraph) small. */
+  .slide.quote {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .slide.quote > blockquote {
+    border-left: none;
+    padding: 0;
+    color: var(--slide-fg);
+    font-family: var(--font-heading);
+    font-size: 52px;
+    font-weight: 700;
+    line-height: 1.2;
+  }
+  .slide.quote > blockquote > p:last-child:not(:first-child),
+  .slide.quote > blockquote + p {
+    color: var(--muted);
+    font-family: var(--font-body);
+    font-size: 26px;
+    font-weight: 400;
+  }
+
+  /* {.image}: the slide's first image fills the slide, the text over it
+   * at the bottom. */
+  .slide.image {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+  }
+  .slide.image > * {
+    position: relative;
+    z-index: 1;
+    text-shadow: 0 1px 12px color-mix(in srgb, var(--slide-bg) 80%, transparent);
+  }
+  .slide.image > p:has(> img):not(:has(> img) ~ p) {
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    margin: 0;
+  }
+  .slide.image > p:has(> img):not(:has(> img) ~ p) > img:first-of-type {
+    display: block;
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+    object-fit: cover;
+  }
+  .slide.image > p:has(> img):not(:has(> img) ~ p) > :not(img:first-of-type) {
+    display: none;
+  }
+  .slide.image > p:has(> img):not(:has(> img) ~ p)::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      to top,
+      color-mix(in srgb, var(--slide-bg) 85%, transparent),
+      transparent 60%
+    );
+  }
+}
+
+@keyframes granit-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes granit-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes granit-out-to-left {
+  to {
+    transform: translateX(-100%);
+  }
+}
+@keyframes granit-in-from-right {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes granit-out-to-right {
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes granit-in-from-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes granit-zoom-out-larger {
+  to {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+@keyframes granit-zoom-in-from-smaller {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@keyframes granit-zoom-out-smaller {
+  to {
+    opacity: 0;
+    transform: scale(0.85);
+  }
+}
+@keyframes granit-zoom-in-from-larger {
+  from {
+    opacity: 0;
+    transform: scale(1.15);
+  }
+}
+
+/* Shown by the page script when the presentation was closed in Granit or
+ * the app is gone. */
+.granit-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 2147483647;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font: 14px/1.4 system-ui, sans-serif;
+  pointer-events: none;
 }

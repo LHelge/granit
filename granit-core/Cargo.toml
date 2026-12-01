@@ -17,7 +17,10 @@ granit-types = { path = "../granit-types" }
 granit-api = { path = "../granit-api" }
 pulldown-cmark = "0.13.4"
 chrono = { version = "0.4.45", features = ["serde"] }
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+# The presentation server (`present`): HTTP/1 on localhost, SSE for live
+# updates.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 # The `reqwest` feature gives the provider clients their shared HTTP
 # transport (no longer on by default); rustls is rig-core's default TLS.
 rig-core = { version = "0.47.1", features = ["reqwest"] }
@@ -50,6 +53,9 @@ semver = "1"
 tempfile = "3.27.0"
 # The line and word diff of the agent's staged note edits.
 similar = "2.7"
+# Syntax highlighting of code on slides: the default syntaxes, scopes only
+# (no themes, no HTML writer), on the pure-Rust regex engine.
+syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
 
 [dev-dependencies]
 # Signs test releases with a key pair made in the test.
@@ -60,4 +66,4 @@ proptest = "1.12"
 rig-agent = { version = "0.47.1", features = ["test-utils"] }
 # A paused clock, to show that waiting for the user's approval never times
 # out a reply.
-tokio = { version = "1.53.1", features = ["test-util"] }
+tokio = { version = "1.53.1", features = ["test-util", "io-util"] }

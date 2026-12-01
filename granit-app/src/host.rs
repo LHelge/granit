@@ -29,7 +29,7 @@ pub const PRODUCT_NAME: &str = "Granit";
 
 /// How the host is set up; [`HostOptions::from_environment`] for the app,
 /// [`HostOptions::default`] (no persistence, no saved conversation, no RAG
-/// index, no model listing, no updates) for tests.
+/// index, no model listing, no updates, no browser) for tests.
 #[derive(Clone, Debug, Default)]
 pub struct HostOptions {
     /// Where the last-open cave is remembered. `None` neither reads nor
@@ -56,6 +56,9 @@ pub struct HostOptions {
     /// `.granit/conversation.json` and restores it when the cave opens
     /// ([`crate::chat_ops`]). `false` neither reads nor writes it.
     pub save_conversation: bool,
+    /// Whether presenting a note opens its slides in the system browser
+    /// ([`crate::present_ops`]). `false` still presents and returns the URL.
+    pub open_browser: bool,
 }
 
 impl HostOptions {
@@ -69,6 +72,7 @@ impl HostOptions {
             pending_update: PendingUpdateStore::in_config_dir(),
             check_for_updates: true,
             save_conversation: true,
+            open_browser: true,
         }
     }
 }
@@ -126,6 +130,7 @@ impl Host {
         ConfigEvents::init(cx);
         BackupOps::init(cx);
         Updates::init(&options, cx);
+        crate::present_ops::init(cx);
         cx.set_global(Host {
             core: Arc::new(CoreState::new(AppConfig::default())),
             options,
@@ -161,6 +166,12 @@ impl Host {
     /// ([`HostOptions::save_conversation`]).
     pub fn saves_conversation(cx: &App) -> bool {
         Self::get(cx).options.save_conversation
+    }
+
+    /// Whether a presented note opens in the system browser
+    /// ([`HostOptions::open_browser`]).
+    pub fn opens_browser(cx: &App) -> bool {
+        Self::get(cx).options.open_browser
     }
 
     /// The path of the open cave.

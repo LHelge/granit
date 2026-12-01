@@ -9,7 +9,9 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use gpui::{App, AppContext as _, Task};
-use granit_core::cave::{CaveError, Document, DocumentHeader, DocumentMeta, HeaderEdit};
+use granit_core::cave::{
+    CaveError, Document, DocumentHeader, DocumentMeta, HeaderEdit, PresentationChoice,
+};
 use granit_core::open::{prepare_cave, sync_vector_index};
 use granit_types::{AgentDocInfo, TodoItem};
 use log::warn;
@@ -158,6 +160,36 @@ pub fn edit_note_header(
     schedule_index_update(meta.slug.clone(), cx);
     CaveEvents::emit(CaveEvent::NotesChanged, cx);
     Ok(meta)
+}
+
+/// Present the note `slug` with the presentation template `template` (a
+/// name of `Cave::presentation_choices`), or with the default one for
+/// `None`, which removes the field. Only the `presentation` key (and
+/// `modified_at`) changes, and the body on disk is kept: write the editor's
+/// pending edits first. Announces [`CaveEvent::NotesChanged`]; a presented
+/// deck follows once the note's body is pushed to it again
+/// (`present_ops::update`), which reads the field from disk.
+pub fn set_note_presentation(
+    slug: &str,
+    template: Option<&str>,
+    cx: &mut App,
+) -> Result<DocumentMeta, CaveError> {
+    // `Some("")` is how the core removes the key.
+    let value = template.unwrap_or_default().to_string();
+    let meta = Host::core(cx).with_cave(|cave| cave.set_note_presentation(slug, Some(value)))?;
+    schedule_index_update(meta.slug.clone(), cx);
+    CaveEvents::emit(CaveEvent::NotesChanged, cx);
+    Ok(meta)
+}
+
+/// The choices of a note's presentation template picker, for its
+/// `presentation` field `current` (the note header's): the core's
+/// `Cave::presentation_choices`.
+pub fn presentation_choices(
+    current: Option<&str>,
+    cx: &App,
+) -> Result<Vec<PresentationChoice>, CaveError> {
+    Host::core(cx).with_cave(|cave| Ok(cave.presentation_choices(current)))
 }
 
 /// Apply a header edit (a tag or the icon) to the template `slug`, keeping

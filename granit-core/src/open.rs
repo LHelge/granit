@@ -27,17 +27,16 @@ pub struct PreparedCave {
 /// Open the cave at `path` and prepare it for use: write a default
 /// `.granit/config.yml` when there is none, load the config, seed
 /// `.granit/agent/system.md` (migrating the legacy `agent.system_prompt`
-/// config field) and seed the default presentation templates.
+/// config field).
 ///
 /// Touches no host state, so it is safe to run off the UI thread. Seeding is
 /// best-effort; only opening the cave and reading or creating its config can
 /// fail.
 pub fn prepare_cave(path: PathBuf) -> Result<PreparedCave, CaveError> {
-    let mut cave = Cave::open(path)?;
+    let cave = Cave::open(path)?;
     cave.ensure_config()?;
     let mut config = cave.load_and_migrate_config()?;
     ensure_system_prompt_file(&cave, &mut config);
-    ensure_presentation_defaults(&mut cave);
     Ok(PreparedCave { cave, config })
 }
 
@@ -163,15 +162,6 @@ fn ensure_system_prompt_file(cave: &Cave, config: &mut AppConfig) {
     }
 }
 
-/// Seed the default presentation templates into a cave that has no
-/// `.granit/presentations/` directory yet. Best-effort: a cave that cannot
-/// be written simply has no templates until the user adds some.
-fn ensure_presentation_defaults(cave: &mut Cave) {
-    if let Err(err) = cave.seed_presentation_defaults() {
-        warn!("Failed to seed presentation templates: {err}");
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,17 +199,10 @@ mod tests {
     }
 
     #[test]
-    fn presentation_defaults_are_seeded_only_when_missing() {
+    fn no_presentation_templates_are_seeded() {
         let dir = tempfile::tempdir().unwrap();
         prepare(&dir);
-        let presentations = dir.path().join(".granit/presentations");
-        assert!(presentations.join("default-dark.css").exists());
-        assert!(presentations.join("default-light.css").exists());
-
-        // A deleted default stays deleted across reopen.
-        std::fs::remove_file(presentations.join("default-light.css")).unwrap();
-        prepare(&dir);
-        assert!(!presentations.join("default-light.css").exists());
+        assert!(!dir.path().join(".granit/presentations").exists());
     }
 
     #[test]

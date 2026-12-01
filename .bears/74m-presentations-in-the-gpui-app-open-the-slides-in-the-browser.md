@@ -1,10 +1,10 @@
 ---
 id: 74m
 title: "Presentations in the GPUI app: open the slides in the browser"
-status: open
+status: cancelled
 priority: P3
 created: "2026-11-28T11:21:15.120428442Z"
-updated: "2026-11-28T11:21:15.120428442Z"
+updated: "2026-12-01T17:09:34.803994806Z"
 tags:
   - gpui
   - presentations
