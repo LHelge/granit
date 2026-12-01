@@ -7,7 +7,10 @@
 //! images folder it goes beside the note and is linked by its bare file
 //! name. The file is named `<note slug>-<YYYYMMDD>-<HHMMSS>.<ext>` in local
 //! time, `-2`, `-3`, … appended when that name is taken. Nothing is ever
-//! overwritten: the file is created with `create_new`.
+//! overwritten: the file is created with `create_new`. An image file pasted
+//! or dropped ([`Cave::start_image_copy`], then [`ImageCopy::finish`] without
+//! the cave) is copied under the same rule, unless it is already inside the
+//! cave outside a hidden folder: then it is linked where it is.
 
 use std::fs::{File, OpenOptions};
 use std::io::{ErrorKind, Write as _};
@@ -28,6 +31,63 @@ pub struct SavedImage {
     /// the bare file name beside the note otherwise; percent-encoded where
     /// Markdown or the editor needs it (a space, parentheses, `%`).
     pub link: String,
+}
+
+/// A new image file created (empty, its name taken) in the cave, to be
+/// filled.
+#[derive(Debug)]
+struct NewImage {
+    path: PathBuf,
+    file: File,
+    saved: SavedImage,
+}
+
+impl NewImage {
+    /// Fill the file with `write` and sync it; a file whose write fails is
+    /// removed again. Needs no cave.
+    fn fill(
+        mut self,
+        write: impl FnOnce(&mut File) -> std::io::Result<()>,
+    ) -> Result<SavedImage, CaveError> {
+        if let Err(err) = write(&mut self.file).and_then(|()| self.file.sync_all()) {
+            drop(self.file);
+            let _ = std::fs::remove_file(&self.path);
+            return Err(err.into());
+        }
+        Ok(self.saved)
+    }
+}
+
+/// What [`Cave::start_image_copy`] decided for a pasted or dropped image
+/// file.
+#[derive(Debug)]
+pub enum ImageCopy {
+    /// The file is in the cave already: linked where it is.
+    Linked(SavedImage),
+    /// The file goes into the cave as a copy, still to be made.
+    Copy(PendingCopy),
+}
+
+/// A copy of an image file into the cave whose target is created (its name
+/// taken) but not filled; [`ImageCopy::finish`] copies the bytes.
+#[derive(Debug)]
+pub struct PendingCopy {
+    from: File,
+    target: NewImage,
+}
+
+impl ImageCopy {
+    /// Copy the bytes, if there are any to copy, and give the image's link.
+    /// Touches no cave state, so a host runs it without the cave's lock; a
+    /// copy that fails removes the target file again.
+    pub fn finish(self) -> Result<SavedImage, CaveError> {
+        match self {
+            ImageCopy::Linked(saved) => Ok(saved),
+            ImageCopy::Copy(PendingCopy { mut from, target }) => {
+                target.fill(|file| std::io::copy(&mut from, file).map(|_| ()))
+            }
+        }
+    }
 }
 
 /// ASCII characters of a file name or folder that a link destination cannot
@@ -104,6 +164,109 @@ impl Cave {
         })
     }
 
+    /// Decide where the image file at `source` (a pasted or dropped file)
+    /// goes for the note `note_slug` (case-insensitive), without copying any
+    /// bytes; [`ImageCopy::finish`] then completes it without the cave, so a
+    /// host holding the cave's lock copies after releasing it. A file
+    /// inside the cave (after resolving symlinks) is linked where it is
+    /// ([`ImageCopy::Linked`]): by its bare name when it is in the note's
+    /// own directory, else from the cave root (`/<path>`), encoded like a
+    /// saved image's link; except under a hidden folder (a component
+    /// starting with `.`, so `.granit/` too), which the presentation server
+    /// never serves: such a file is copied like one from outside. For any
+    /// other file the target is created empty
+    /// under the naming rule of [`Cave::save_image`] (which reserves the
+    /// name, so files added within one second each get their own), its
+    /// extension (stored lowercase) kept, and the source opened
+    /// ([`ImageCopy::Copy`]); [`ImageCopy::finish`] copies the bytes and
+    /// needs no cave. A missing or unreadable `source` is `CaveError::Io`, a
+    /// folder `CaveError::InvalidArguments`; which extensions are images is
+    /// the caller's to decide.
+    pub fn start_image_copy(
+        &self,
+        note_slug: &str,
+        images_folder: Option<&str>,
+        source: &Path,
+    ) -> Result<ImageCopy, CaveError> {
+        let now = chrono::Local::now().naive_local();
+        self.start_image_copy_at(note_slug, images_folder, source, now)
+    }
+
+    /// [`Cave::start_image_copy`] at the time `now`.
+    fn start_image_copy_at(
+        &self,
+        note_slug: &str,
+        images_folder: Option<&str>,
+        source: &Path,
+        now: NaiveDateTime,
+    ) -> Result<ImageCopy, CaveError> {
+        let slug = self.resolve_slug(note_slug)?;
+        let real = std::fs::canonicalize(source)?;
+        if !std::fs::metadata(&real)?.is_file() {
+            return Err(CaveError::InvalidArguments(format!(
+                "not a file: {}",
+                source.display()
+            )));
+        }
+        let root = std::fs::canonicalize(&self.path)?;
+        if let Ok(inside) = real.strip_prefix(&root) {
+            let hidden = inside
+                .components()
+                .any(|part| part.as_os_str().to_string_lossy().starts_with('.'));
+            if !hidden {
+                return self.link_in_cave(&slug, inside).map(ImageCopy::Linked);
+            }
+        }
+        let extension = source
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or_default();
+        let from = File::open(&real)?;
+        let target = self.reserve_image(&slug, images_folder, extension, now)?;
+        Ok(ImageCopy::Copy(PendingCopy { from, target }))
+    }
+
+    /// [`Cave::start_image_copy`] and [`ImageCopy::finish`] at the time
+    /// `now`, for tests.
+    #[cfg(test)]
+    fn copy_image_at(
+        &self,
+        note_slug: &str,
+        images_folder: Option<&str>,
+        source: &Path,
+        now: NaiveDateTime,
+    ) -> Result<SavedImage, CaveError> {
+        self.start_image_copy_at(note_slug, images_folder, source, now)?
+            .finish()
+    }
+
+    /// The link from the note `slug` to the file at the cave-relative
+    /// `inside` (see [`Cave::start_image_copy`]).
+    fn link_in_cave(&self, slug: &str, inside: &Path) -> Result<SavedImage, CaveError> {
+        let parts = inside
+            .components()
+            .map(|component| match component {
+                std::path::Component::Normal(part) => part.to_str(),
+                _ => None,
+            })
+            .collect::<Option<Vec<&str>>>()
+            .filter(|parts| !parts.is_empty())
+            .ok_or_else(|| {
+                CaveError::InvalidName(format!("not a usable file name: {}", inside.display()))
+            })?;
+        let relative_path = parts.join("/");
+        let (dir, name) = parts.split_at(parts.len() - 1);
+        let link = if dir.join("/") == self.note_dir(slug)? {
+            encode_link(name[0])
+        } else {
+            format!("/{}", encode_link(&relative_path))
+        };
+        Ok(SavedImage {
+            relative_path,
+            link,
+        })
+    }
+
     /// Create a new image file for `note_slug` named by the rule of
     /// [`Cave::save_image`] at `now`, and fill it with `write`. A file whose
     /// write fails is removed again.
@@ -115,6 +278,20 @@ impl Cave {
         now: NaiveDateTime,
         write: impl FnOnce(&mut File) -> std::io::Result<()>,
     ) -> Result<SavedImage, CaveError> {
+        self.reserve_image(note_slug, images_folder, extension, now)?
+            .fill(write)
+    }
+
+    /// Create the new, empty image file for `note_slug` named by the rule of
+    /// [`Cave::save_image`] at `now` (`create_new`, so the name is taken),
+    /// to be filled by [`NewImage::fill`].
+    fn reserve_image(
+        &self,
+        note_slug: &str,
+        images_folder: Option<&str>,
+        extension: &str,
+        now: NaiveDateTime,
+    ) -> Result<NewImage, CaveError> {
         if extension.is_empty() || !extension.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(CaveError::InvalidArguments(format!(
                 "not an image file extension: {extension:?}"
@@ -125,7 +302,7 @@ impl Cave {
         let (dir, folder) = self.image_dir(&slug, images_folder)?;
         let base = format!("{slug}-{}", now.format("%Y%m%d-%H%M%S"));
         let mut n = 1u32;
-        let (path, mut file) = loop {
+        let (path, file) = loop {
             let name = format!("{}.{extension}", candidate_stem(&base, n));
             let path = dir.join(&name);
             match OpenOptions::new().write(true).create_new(true).open(&path) {
@@ -138,11 +315,6 @@ impl Cave {
                 Err(err) => return Err(err.into()),
             }
         };
-        if let Err(err) = write(&mut file).and_then(|()| file.sync_all()) {
-            drop(file);
-            let _ = std::fs::remove_file(&path);
-            return Err(err.into());
-        }
         let name = path
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
@@ -152,9 +324,13 @@ impl Cave {
             Some(folder) => format!("/{}", encode_link(&format!("{folder}/{name}"))),
             None => encode_link(&name),
         };
-        Ok(SavedImage {
-            relative_path,
-            link,
+        Ok(NewImage {
+            path,
+            file,
+            saved: SavedImage {
+                relative_path,
+                link,
+            },
         })
     }
 
@@ -392,6 +568,215 @@ mod tests {
             .map(|entry| entry.unwrap().file_name())
             .collect();
         assert_eq!(entries, ["a.md"]);
+    }
+
+    #[test]
+    fn a_file_outside_the_cave_is_copied_under_the_naming_rule() {
+        let (dir, cave) = cave_with(&[("projects/Volvo.md", "")]);
+        let outside = tempfile::tempdir().unwrap();
+        let photo = outside.path().join("Holiday photo.JPG");
+        std::fs::write(&photo, b"jpeg bytes").unwrap();
+        let now = at("2026-12-01 09:05:07");
+        let first = cave
+            .copy_image_at("volvo", Some("images"), &photo, now)
+            .unwrap();
+        assert_eq!(first.relative_path, "images/Volvo-20261201-090507.jpg");
+        assert_eq!(first.link, "/images/Volvo-20261201-090507.jpg");
+        assert_eq!(
+            std::fs::read(dir.path().join(&first.relative_path)).unwrap(),
+            b"jpeg bytes"
+        );
+        // A second file in the same second gets its own name.
+        let second = cave
+            .copy_image_at("volvo", Some("images"), &photo, now)
+            .unwrap();
+        assert_eq!(second.relative_path, "images/Volvo-20261201-090507-2.jpg");
+        // Without an images folder: beside the note, by its bare name.
+        let beside = cave.copy_image_at("volvo", None, &photo, now).unwrap();
+        assert_eq!(beside.relative_path, "projects/Volvo-20261201-090507.jpg");
+        assert_eq!(
+            resolved("projects", &beside).as_deref(),
+            Some(beside.relative_path.as_str())
+        );
+        // The source is left alone.
+        assert_eq!(std::fs::read(&photo).unwrap(), b"jpeg bytes");
+    }
+
+    #[test]
+    fn the_copy_is_finished_without_the_cave() {
+        let (dir, cave) = cave_with(&[("a.md", "")]);
+        let outside = tempfile::tempdir().unwrap();
+        let photo = outside.path().join("p.png");
+        std::fs::write(&photo, b"png bytes").unwrap();
+        let now = at("2026-12-01 10:00:00");
+        let first = cave
+            .start_image_copy_at("a", Some("images"), &photo, now)
+            .unwrap();
+        // The name is taken before any byte is copied.
+        let second = cave
+            .start_image_copy_at("a", Some("images"), &photo, now)
+            .unwrap();
+        assert_eq!(
+            files_under(&dir.path().join("images")),
+            ["a-20261201-100000-2.png", "a-20261201-100000.png"]
+        );
+        drop(cave);
+        assert_eq!(
+            first.finish().unwrap().relative_path,
+            "images/a-20261201-100000.png"
+        );
+        assert_eq!(
+            second.finish().unwrap().relative_path,
+            "images/a-20261201-100000-2.png"
+        );
+        assert_eq!(
+            std::fs::read(dir.path().join("images/a-20261201-100000-2.png")).unwrap(),
+            b"png bytes"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_copy_leaves_no_file() {
+        let (dir, cave) = cave_with(&[("a.md", "")]);
+        let outside = tempfile::tempdir().unwrap();
+        // A directory opens as a file on unix, but reading it fails.
+        let copy = ImageCopy::Copy(PendingCopy {
+            from: File::open(outside.path()).unwrap(),
+            target: cave
+                .reserve_image("a", Some("images"), "png", at("2026-12-01 10:00:00"))
+                .unwrap(),
+        });
+        assert!(matches!(copy.finish(), Err(CaveError::Io(_))));
+        assert!(files_under(&dir.path().join("images")).is_empty());
+    }
+
+    #[test]
+    fn a_file_inside_the_cave_is_linked_where_it_is() {
+        let (dir, cave) = cave_with(&[
+            ("projects/Volvo.md", ""),
+            ("projects/chart.png", "png"),
+            ("assets/My shot (1).png", "png"),
+        ]);
+        let before = files_under(dir.path());
+        let now = at("2026-12-01 09:05:07");
+
+        let beside = cave
+            .copy_image_at(
+                "volvo",
+                Some("images"),
+                &dir.path().join("projects/chart.png"),
+                now,
+            )
+            .unwrap();
+        assert_eq!(beside.relative_path, "projects/chart.png");
+        assert_eq!(beside.link, "chart.png");
+
+        // A path through `..` is the same file.
+        let elsewhere = cave
+            .copy_image_at(
+                "volvo",
+                None,
+                &dir.path().join("projects/../assets/My shot (1).png"),
+                now,
+            )
+            .unwrap();
+        assert_eq!(elsewhere.relative_path, "assets/My shot (1).png");
+        assert_eq!(elsewhere.link, "/assets/My%20shot%20%281%29.png");
+        assert_eq!(
+            resolved("projects", &elsewhere).as_deref(),
+            Some(elsewhere.relative_path.as_str())
+        );
+        // Nothing was copied, no images folder made.
+        assert_eq!(files_under(dir.path()), before);
+    }
+
+    #[test]
+    fn a_file_in_a_hidden_folder_of_the_cave_is_copied() {
+        let (dir, cave) = cave_with(&[
+            ("a.md", ""),
+            (".granit/presentations/bg.png", "background"),
+            ("notes/.drafts/shot.PNG", "shot"),
+        ]);
+        let now = at("2026-12-01 10:00:00");
+        let bg = cave
+            .copy_image_at(
+                "a",
+                Some("images"),
+                &dir.path().join(".granit/presentations/bg.png"),
+                now,
+            )
+            .unwrap();
+        assert_eq!(bg.relative_path, "images/a-20261201-100000.png");
+        assert_eq!(bg.link, "/images/a-20261201-100000.png");
+        assert_eq!(
+            std::fs::read(dir.path().join(&bg.relative_path)).unwrap(),
+            b"background"
+        );
+        let shot = cave
+            .copy_image_at("a", None, &dir.path().join("notes/.drafts/shot.PNG"), now)
+            .unwrap();
+        assert_eq!(shot.relative_path, "a-20261201-100000.png");
+        // The originals stay.
+        assert!(dir.path().join(".granit/presentations/bg.png").is_file());
+        assert!(dir.path().join("notes/.drafts/shot.PNG").is_file());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_into_the_cave_is_linked_to_its_target() {
+        let (dir, cave) = cave_with(&[("a.md", ""), ("pics/a.png", "png")]);
+        let outside = tempfile::tempdir().unwrap();
+        let link = outside.path().join("shortcut.png");
+        std::os::unix::fs::symlink(dir.path().join("pics/a.png"), &link).unwrap();
+        let saved = cave
+            .copy_image_at("a", Some("images"), &link, at("2026-12-01 10:00:00"))
+            .unwrap();
+        assert_eq!(saved.link, "/pics/a.png");
+        assert!(!dir.path().join("images").exists());
+    }
+
+    #[test]
+    fn a_folder_or_a_missing_file_is_not_copied() {
+        let (dir, cave) = cave_with(&[("a.md", "")]);
+        let outside = tempfile::tempdir().unwrap();
+        let folder = outside.path().join("photos.png");
+        std::fs::create_dir(&folder).unwrap();
+        let now = at("2026-12-01 10:00:00");
+        assert!(matches!(
+            cave.copy_image_at("a", Some("images"), &folder, now),
+            Err(CaveError::InvalidArguments(_))
+        ));
+        assert!(matches!(
+            cave.copy_image_at("a", Some("images"), &outside.path().join("gone.png"), now),
+            Err(CaveError::Io(_))
+        ));
+        let file = outside.path().join("x.png");
+        std::fs::write(&file, "png").unwrap();
+        assert!(matches!(
+            cave.copy_image_at("missing", Some("images"), &file, now),
+            Err(CaveError::NotFound(_))
+        ));
+        assert!(!dir.path().join("images").exists());
+    }
+
+    /// Every file under `root`, cave-relative, sorted.
+    fn files_under(root: &Path) -> Vec<String> {
+        fn walk(root: &Path, dir: &Path, out: &mut Vec<String>) {
+            for entry in std::fs::read_dir(dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    walk(root, &path, out);
+                } else {
+                    let relative = path.strip_prefix(root).unwrap();
+                    out.push(relative.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        let mut out = Vec::new();
+        walk(root, root, &mut out);
+        out.sort();
+        out
     }
 
     #[test]

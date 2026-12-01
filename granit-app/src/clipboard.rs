@@ -33,6 +33,7 @@
 
 use std::cell::RefCell;
 use std::io::Cursor;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -200,6 +201,24 @@ pub fn image_source(cx: &App) -> Option<ImageSource> {
     cx.try_global::<RichClipboard>()
         .and_then(|clipboard| clipboard.image_reader.clone())
         .map(ImageSource::Fallback)
+}
+
+/// The files a paste would add: the paths of files copied in a file manager
+/// (GPUI's `ClipboardEntry::ExternalPaths`), in the clipboard's order.
+/// `None` when the clipboard holds no paths.
+pub fn pasted_paths(cx: &App) -> Option<Vec<PathBuf>> {
+    let item = cx.read_from_clipboard()?;
+    let paths: Vec<PathBuf> = item
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(paths) => Some(paths.paths()),
+            _ => None,
+        })
+        .flatten()
+        .cloned()
+        .collect();
+    (!paths.is_empty()).then_some(paths)
 }
 
 /// The bytes to save for a pasted image and their file extension.

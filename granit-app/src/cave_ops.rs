@@ -153,6 +153,42 @@ pub fn save_image(
     core.with_cave(|cave| cave.save_image(slug, folder.as_deref(), bytes, extension))
 }
 
+/// Add the image files `paths` (pasted or dropped) to the note `slug` of
+/// the cave at `cave`, in order, on the background executor so a large
+/// file does not hold up the window: each is copied into the images folder
+/// or beside the note, or, when it is inside the cave already, linked where
+/// it is. The cave is locked per file only to decide and create the target
+/// (`Cave::start_image_copy`); the bytes are copied after it is released
+/// (`ImageCopy::finish`), so a large or slow file never holds up a save on
+/// the foreground. One result per path; once another cave is open the rest
+/// fail with `CaveError::NoCaveOpen`. Announces nothing, like
+/// [`save_image`].
+pub fn copy_images(
+    slug: &str,
+    cave: PathBuf,
+    paths: Vec<PathBuf>,
+    cx: &App,
+) -> Task<Vec<Result<SavedImage, CaveError>>> {
+    let core = Host::core(cx);
+    // Read the folder first: the config lock is not held with the cave's.
+    let folder = core.lock_config().images_folder();
+    let slug = slug.to_string();
+    cx.background_spawn(async move {
+        paths
+            .iter()
+            .map(|path| {
+                core.with_cave(|open| {
+                    if open.path() != cave {
+                        return Err(CaveError::NoCaveOpen);
+                    }
+                    open.start_image_copy(&slug, folder.as_deref(), path)
+                })
+                .and_then(|copy| copy.finish())
+            })
+            .collect()
+    })
+}
+
 /// What the header of the note `slug` shows: its tags, icon and favorite
 /// flag, dates, word count, reading time and backlinks.
 pub fn note_header(slug: &str, cx: &App) -> Result<DocumentHeader, CaveError> {

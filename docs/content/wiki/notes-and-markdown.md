@@ -113,6 +113,15 @@ Paste (Ctrl+V, Cmd+V on macOS) while the clipboard holds a picture, such as a sc
 - Images can be pasted into notes only: in a template or one of the agent's skills or tasks the paste is refused, with a message under the header. A paste that cannot be saved shows its error there too and inserts nothing.
 - The editor's right-click menu's Paste pastes text only; use the key for a picture.
 
+## Pasting or dropping image files {#image-files}
+
+Image files work the same way. Copy one or more files in your file manager and paste them into the note, or drag them from the file manager and drop them anywhere on the note's page: each image is copied into the images folder (or beside the note) under the same kind of name, keeping its format, and linked on a line of its own at the caret, in the order you chose them, as one undo step. A dropped file goes in at the caret, not where you let go of it.
+
+- **Which files**: the ones the editor can show, by their extension: PNG, JPEG, GIF, WebP, SVG, BMP, TIFF and ICO. Other files and folders are skipped, and a message under the header says how many.
+- **Files already in the cave** are linked where they are instead of copied: by their name when they are in the note's folder, else from the cave root (`![](/assets/chart.png)`). A file in a hidden folder (one whose name starts with a dot, such as `.granit`) is copied instead, since slides cannot show it from there.
+- A file that cannot be read is named under the header with the reason; the others still go in.
+- As with a pasted picture, files can be added to notes only, and not while the [[ai-agent#reviewing-edits|agent's changes]] to the note are being reviewed.
+
 # Raw HTML
 
 Raw HTML in a note is never run. The editor shows it as written, apart from the underline (`<u>`) and colored-text markup it formats, and the copied rich text sanitizes it, so scripts and dangerous attributes are stripped. Rely on Markdown rather than arbitrary HTML.

@@ -1,14 +1,15 @@
 ---
 id: 4na.dg
 title: Paste or drop image files into a note
-status: open
+status: done
 priority: P2
 created: "2026-12-01T18:28:40.018933294Z"
-updated: "2026-12-01T18:28:40.018933294Z"
+updated: "2026-12-01T22:54:50.283731694Z"
 tags:
   - editor
 depends_on:
   - 4na.5e
+attempts: 1
 ---
 
 ## Summary

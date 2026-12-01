@@ -86,6 +86,12 @@ fn image_format(path: &Path) -> Option<ImageFormat> {
     })
 }
 
+/// Whether `path` names an image file the editor can show, by its extension
+/// (a pasted or dropped file is added only then).
+pub fn is_image_file(path: &Path) -> bool {
+    image_format(path).is_some()
+}
+
 /// Read and decode the image at `path`, refusing files outside `cave` (a
 /// symlink pointing out of it). Blocking; runs on the background executor.
 pub fn load_image(cave: &Path, path: &Path, svg: SvgRenderer) -> Result<Arc<RenderImage>, String> {
