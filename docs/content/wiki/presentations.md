@@ -62,9 +62,139 @@ presentation: talk
 ---
 ```
 
-uses `.granit/presentations/talk.css`. Other files in the folder, such as fonts or a logo, can be referenced from the CSS by their relative path. A note without the field, or naming a template that does not exist, gets a built-in dark look for now; a later version replaces it with a designed default. An edited template shows when you reload the page.
+uses `.granit/presentations/talk.css`. Other files in the folder, such as fonts or a logo, can be referenced from the CSS by their relative path. A note without the field, or naming a template that does not exist, gets Granit's [[#built-in-template|built-in template]]. An edited template shows when you reload the page.
 
 You can also pick the template in the app: the small arrow beside the **Present** button lists **Default** and the templates in `.granit/presentations/`, with a check on the one the note uses. Picking one writes the `presentation` field and changes nothing else in the note (it first saves what you typed); **Default** removes the field. A template the note names but the folder does not have is listed as well, marked "not found". A deck that is being presented switches to the new look at once, without a reload.
+
+## The built-in template {#built-in-template}
+
+The built-in template is what **Default** shows. It follows your system's light or dark mode, uses only fonts every system has, and slides from one slide to the next. Along the bottom of each slide it draws a progress line, the current chapter (the latest level-1 heading) and the slide number. The newest item of a [[#steps|step-by-step list]] is emphasised, a `title` slide gets a stack of bands ending in the accent colour, and a `quote` slide is filled with the accent.
+
+To make it yours, create a CSS file in `.granit/presentations/` that imports it and changes a few [[#custom-properties|properties]]:
+
+```css
+@import url("../builtin/default.css");
+
+:root {
+  color-scheme: dark;            /* pin dark (or light) instead of following the system */
+  --accent: #7fd1a0;
+  --font-heading: Georgia, serif;
+  --transition: fade;
+  --transition-duration: 300ms;
+}
+
+/* Any rule of yours wins over the built-in ones. */
+.slide h1 {
+  text-transform: uppercase;
+}
+```
+
+The import has to be the first rule of the file. Leave it out to start from the bare defaults described below instead.
+
+Besides the shared properties, the built-in template reads `--strong` (headings and bold text), `--on-accent` (text on the accent, as on a `quote` slide) and `--rail-height` (the progress line's thickness, `0px` hides it). Its colours are set with `light-dark()`, so set a colour once for both modes, or with `light-dark(<light>, <dark>)` to keep following the system.
+
+Older versions of Granit put `default-dark.css` and `default-light.css` into each cave. If your cave has them they still work as templates of your own, and you can delete them.
+
+### A deck to try it with
+
+Paste this into a note and present it: it shows every layout, box and step. Put any picture beside the note as `picture.png`.
+
+````markdown
+# Notes that turn into slides {.title}
+
+One Markdown note, split on rules.
+
+---
+
+# Getting started {.section}
+
+Three things to know before the first deck.
+
+---
+
+## How a deck is built {.steps}
+
+1. Write a note in plain Markdown
+2. Put a rule between slides
+3. Press Present and keep typing
+
+---
+
+## Boxes are GitHub alerts
+
+> [!NOTE]
+> Background the audience may want.
+
+> [!TIP]
+> A shortcut worth remembering.
+
+> [!IMPORTANT]
+> The one thing to take away.
+
+---
+
+## More boxes
+
+> [!WARNING]
+> Something that bites if ignored.
+
+> [!CAUTION]
+> Do not do this in production.
+
+- [x] A finished task
+- [ ] An open one
+
+---
+
+## Text left, picture right {.split}
+
+A split slide sends its image to the right half.
+
+![](picture.png)
+
+---
+
+## Text left, list right {.split}
+
+Without an image, the last block moves over.
+
+- One
+- Two
+- Three
+
+---
+
+## Code and tables
+
+```rust
+let url = server.present("Quarterly review")?;
+```
+
+| Layout | Use |
+| --- | --- |
+| `title` | The first slide |
+| `quote` | One sentence |
+
+---
+
+## One thought, centred {.center}
+
+Nothing else on the slide.
+
+---
+
+## Words to live by {.quote}
+
+> Make it work, make it right, make it fast.
+
+Kent Beck
+
+---
+
+## A picture says it {.image}
+
+![](picture.png)
+````
 
 ## Writing a template
 
@@ -237,6 +367,8 @@ The built-in look reads its colours, fonts and spacing from custom properties, s
   --font-body: "Inter", sans-serif;
 }
 ```
+
+The defaults in this table are those of the bare component layer, which a template that does not import the built-in one starts from; the built-in template sets its own.
 
 | Property | Default | Used for |
 | --- | --- | --- |

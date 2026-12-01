@@ -1,0 +1,28 @@
+/*
+ * A Granit presentation template.
+ *
+ * It starts from Granit's built-in template and changes what is set
+ * below; everything in this file wins over the built-in rules. Remove the
+ * import to start from Granit's bare component layer instead. Files placed
+ * next to this one (logos, fonts) can be referenced by relative path, e.g.
+ * url("logo.png"). The Presentations page of the Granit docs lists every
+ * property, class and layout.
+ */
+@import url("../builtin/default.css");
+
+:root {
+  /* Pin light or dark instead of following the system. */
+  /* color-scheme: dark; */
+
+  /* Colours. */
+  /* --accent: #7fd1a0; */
+  /* --slide-bg: #101418; */
+  /* --slide-fg: #e8e6e1; */
+
+  /* Fonts. */
+  /* --font-heading: Georgia, serif; */
+
+  /* How slides change: none, fade, slide or zoom. */
+  /* --transition: fade; */
+  /* --transition-duration: 300ms; */
+}

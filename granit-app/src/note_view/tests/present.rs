@@ -227,14 +227,24 @@ fn header_presentation(app: &App, cx: &mut TestAppContext) -> Option<String> {
     super::header(app, cx).presentation
 }
 
+/// A fixture cave with two presentation templates of its own.
+fn cave_with_templates() -> tempfile::TempDir {
+    let dir = fixture_cave();
+    let presentations = dir.path().join(".granit/presentations");
+    std::fs::create_dir_all(&presentations).unwrap();
+    for name in ["default-dark", "default-light"] {
+        std::fs::write(presentations.join(format!("{name}.css")), ":root {}").unwrap();
+    }
+    dir
+}
+
 #[gpui::test]
 fn the_template_picker_lists_default_and_the_caves_templates(cx: &mut TestAppContext) {
-    let dir = fixture_cave();
+    let dir = cave_with_templates();
     let app = App::with_cave(dir.path(), cx);
     open(&app, "a", cx);
     app.draw(cx);
     click_selector(&app, "note-present-template", cx);
-    // The cave was seeded with the two default templates when it opened.
     for row in [
         "note-present-template-default",
         "note-present-template-default-dark",
@@ -251,8 +261,7 @@ fn the_template_picker_lists_default_and_the_caves_templates(cx: &mut TestAppCon
 #[gpui::test]
 fn a_cave_without_templates_offers_only_default(cx: &mut TestAppContext) {
     let dir = fixture_cave();
-    // An existing (empty) directory is never seeded.
-    std::fs::create_dir_all(dir.path().join(".granit/presentations")).unwrap();
+    // Nothing is seeded into a cave.
     let app = App::with_cave(dir.path(), cx);
     open(&app, "a", cx);
     app.draw(cx);
@@ -263,7 +272,7 @@ fn a_cave_without_templates_offers_only_default(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn a_pick_sets_only_the_field_and_a_presented_deck_follows(cx: &mut TestAppContext) {
-    let dir = fixture_cave();
+    let dir = cave_with_templates();
     let app = App::with_cave(dir.path(), cx);
     open(&app, "a", cx);
     // Typed and not saved yet: the pick writes it first.
@@ -305,7 +314,7 @@ fn a_pick_sets_only_the_field_and_a_presented_deck_follows(cx: &mut TestAppConte
 
 #[gpui::test]
 fn a_missing_template_is_an_extra_checked_row(cx: &mut TestAppContext) {
-    let dir = fixture_cave();
+    let dir = cave_with_templates();
     std::fs::write(
         dir.path().join("talk.md"),
         "---\npresentation: gone\n---\n# Talk\n",

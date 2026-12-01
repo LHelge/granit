@@ -721,7 +721,8 @@ mod tests {
     async fn note_tools_set_and_validate_the_presentation_template() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = crate::cave::Cave::open(dir.path().to_path_buf()).unwrap();
-        cave.seed_presentation_defaults().unwrap();
+        cave.create_presentation("default-dark").unwrap();
+        cave.create_presentation("default-light").unwrap();
         let cave = shared_cave(cave);
 
         let create = CreateNoteTool {

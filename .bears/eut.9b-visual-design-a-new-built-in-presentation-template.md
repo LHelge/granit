@@ -1,15 +1,16 @@
 ---
 id: eut.9b
 title: "Visual design: a new built-in presentation template"
-status: open
+status: done
 priority: P2
 created: "2026-12-01T17:05:04.714028411Z"
-updated: "2026-12-01T17:05:04.714028411Z"
+updated: "2026-12-01T18:01:17.858230620Z"
 tags:
   - theme
 depends_on:
   - eut.wb
   - eut.aa
+attempts: 1
 ---
 
 ## Summary
