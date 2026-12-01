@@ -477,9 +477,10 @@
     if (!fetching) showFollowed();
   }
 
-  function end() {
+  function end(reason) {
     if (ended) return;
     ended = true;
+    if (window.console) console.warn("Granit: presentation ended: " + reason);
     if (source) source.close();
     var notice = document.createElement("div");
     notice.className = "granit-notice";
@@ -487,21 +488,58 @@
     document.body.appendChild(notice);
   }
 
-  // The browser reconnects a dropped stream by itself; a few failures in a
-  // row without a connection in between mean the server is gone.
+  // The browser reconnects a dropped stream by itself. One it gave up on
+  // (Firefox does when the load is stopped, as Escape does) is opened again
+  // here, unless the deck is gone: only the server's `closed`, a deck it no
+  // longer has, or a server that stays unreachable ends the presentation.
   var MAX_FAILURES = 3;
+  var RETRY_MS = 1000;
   var failures = 0;
-  var source = window.EventSource ? new EventSource(base + "/events") : null;
-  if (source) {
+  var source = null;
+  var retrying = false;
+
+  function retry() {
+    if (ended || retrying) return;
+    retrying = true;
+    setTimeout(function () {
+      fetch(base + "/slides", { cache: "no-store" }).then(
+        function (response) {
+          retrying = false;
+          if (response.ok) connect();
+          else end("the deck is gone (HTTP " + response.status + ")");
+        },
+        function () {
+          retrying = false;
+          failures += 1;
+          if (failures >= MAX_FAILURES) end("Granit does not answer");
+          else retry();
+        }
+      );
+    }, RETRY_MS);
+  }
+
+  function connect() {
+    if (ended || !window.EventSource) return;
+    if (source) source.close();
+    source = new EventSource(base + "/events");
     source.addEventListener("open", function () {
       failures = 0;
     });
     source.addEventListener("change", refresh);
     source.addEventListener("follow", onFollow);
-    source.addEventListener("closed", end);
-    source.addEventListener("error", function () {
+    source.addEventListener("closed", function () {
+      end("Granit closed the deck");
+    });
+    source.addEventListener("error", function (event) {
+      if (event.target !== source) return;
+      if (source.readyState === EventSource.CLOSED) {
+        retry();
+        return;
+      }
       failures += 1;
-      if (source.readyState === EventSource.CLOSED || failures >= MAX_FAILURES) end();
+      if (failures >= MAX_FAILURES) end("the event stream keeps failing");
     });
   }
+
+  connect();
 })();

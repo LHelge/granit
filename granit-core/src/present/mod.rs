@@ -333,6 +333,7 @@ impl Shared {
 
     /// Tell the deck's watchers that it is closed.
     fn close_deck(&self, deck: Deck) {
+        log::info!("Presentation of {} closed", deck.slug);
         let revision = self.next_revision();
         deck.state.send_replace(DeckState {
             revision,
