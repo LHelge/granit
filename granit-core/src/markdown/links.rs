@@ -11,7 +11,7 @@ use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 
-use super::render::base_options;
+use super::render::{base_options, info_language};
 use super::Markdown;
 
 /// The wiki-links, code and heading anchors of one text, in document order.
@@ -392,7 +392,7 @@ impl Markdown<'_> {
             .into_offset_iter()
             .filter_map(|(event, range)| match event {
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
-                    if info.split_whitespace().next() == Some(lang) =>
+                    if info_language(&info) == lang =>
                 {
                     Some(range.start)
                 }
@@ -427,6 +427,20 @@ mod tests {
         assert_eq!(found, ["```gr", "````g"]);
         assert_eq!(starts[0], text.find("```granit-thought 4").unwrap());
         assert!(Markdown::fenced_block_starts(text, "granit").is_empty());
+    }
+
+    #[test]
+    fn a_fence_language_ends_at_any_whitespace() {
+        let text =
+            "```mermaid\ttitle\na\n```\n\n```mermaid title more\nb\n```\n\n```mermaidish\nc\n```\n";
+        let starts = Markdown::fenced_block_starts(text, "mermaid");
+        assert_eq!(
+            starts,
+            [
+                text.find("```mermaid\t").unwrap(),
+                text.find("```mermaid ").unwrap()
+            ]
+        );
     }
 
     #[test]

@@ -5,15 +5,14 @@ use pulldown_cmark::{
 };
 use std::ops::Range;
 
+use super::links::link_options;
 use super::Markdown;
 
 impl Markdown<'_> {
     /// Parse a markdown string and return only the plain text content,
     /// stripping all formatting, links, images, etc.
     pub fn strip(md: &str) -> String {
-        let mut opts = base_options();
-        opts.insert(Options::ENABLE_WIKILINKS);
-        let parser = Parser::new_ext(md, opts);
+        let parser = Parser::new_ext(md, link_options());
         let mut plain = String::new();
         for event in parser {
             if let Event::Text(text) | Event::Code(text) = event {
@@ -30,10 +29,8 @@ impl Markdown<'_> {
     /// [`Markdown::strip`], which would fuse the last word of one block with
     /// the first word of the next.
     pub fn word_count(&self) -> usize {
-        let mut opts = base_options();
-        opts.insert(Options::ENABLE_WIKILINKS);
         let mut plain = String::new();
-        for event in Parser::new_ext(self.body(), opts) {
+        for event in Parser::new_ext(self.body(), link_options()) {
             match event {
                 Event::Text(text) | Event::Code(text) => plain.push_str(&text),
                 Event::SoftBreak | Event::HardBreak => plain.push(' '),
@@ -114,12 +111,10 @@ impl Markdown<'_> {
     /// inside fenced code blocks (and misses ordered-list and blockquote
     /// checkboxes), silently toggling the wrong line.
     pub fn checkbox_source_lines(&self) -> Vec<usize> {
-        let mut opts = base_options();
-        opts.insert(Options::ENABLE_WIKILINKS);
         let body = self.body();
         // `body` is a tail slice of the raw document.
         let body_offset = self.raw.len() - body.len();
-        Parser::new_ext(body, opts)
+        Parser::new_ext(body, link_options())
             .into_offset_iter()
             .filter_map(|(event, range)| {
                 matches!(event, Event::TaskListMarker(_))
@@ -180,9 +175,7 @@ impl<'a> Markdown<'a> {
     /// targets drop `<input>` elements), and raw HTML is sanitized. Regular
     /// markdown links are kept.
     pub fn render_for_export(&self) -> String {
-        let mut options = base_options();
-        options.insert(Options::ENABLE_WIKILINKS);
-        let parser = Parser::new_ext(self.body(), options);
+        let parser = Parser::new_ext(self.body(), link_options());
 
         let mut in_wiki_link = false;
         let events = parser.flat_map(|event| match event {
@@ -252,14 +245,18 @@ impl Markdown<'_> {
         // a permanently broken link on disk.
         let old_lower = old_slug.to_lowercase();
 
-        let mut edits: Vec<(Range<usize>, String)> = Vec::new();
-        for link in Markdown::link_spans(text).links {
-            if link.target.trim().to_lowercase() == old_lower {
-                if let Some(replacement) = rewrite_wiki_span(&text[link.range.clone()], new_slug) {
-                    edits.push((link.range, replacement));
-                }
-            }
-        }
+        let edits: Vec<(Range<usize>, String)> = Markdown::link_spans(text)
+            .links
+            .into_iter()
+            .filter(|link| link.target.trim().to_lowercase() == old_lower)
+            .map(|link| {
+                let replacement = match link.label {
+                    Some(label) => format!("[[{new_slug}|{label}]]"),
+                    None => format!("[[{new_slug}]]"),
+                };
+                (link.range, replacement)
+            })
+            .collect();
 
         if edits.is_empty() {
             return None;
@@ -274,19 +271,53 @@ impl Markdown<'_> {
     }
 }
 
-/// Replace the target of a raw wiki-link span (`[[target]]` / `[[target|label]]`)
-/// with `new_slug`, preserving the brackets and any display label.
-fn rewrite_wiki_span(span: &str, new_slug: &str) -> Option<String> {
-    let inner = span.strip_prefix("[[")?.strip_suffix("]]")?;
-    Some(match inner.split_once('|') {
-        Some((_target, label)) => format!("[[{new_slug}|{label}]]"),
-        None => format!("[[{new_slug}]]"),
-    })
-}
-
 // ── Shared helpers ───────────────────────────────────────────────────────────
 
-/// Base pulldown-cmark options shared by all render paths.
+/// The language of a fenced code block's info string: its first
+/// whitespace-separated word (```` ```mermaid title ```` and
+/// ```` ```mermaid<TAB>title ```` are both `mermaid`), `""` for none. Every
+/// pass that picks a fenced block by its language reads it here.
+pub(super) fn info_language(info: &str) -> &str {
+    info.split_whitespace().next().unwrap_or_default()
+}
+
+/// The HTML of a task checkbox that cannot be toggled (agent replies,
+/// slides).
+pub(super) fn disabled_checkbox_html(checked: bool) -> &'static str {
+    if checked {
+        r#"<input type="checkbox" class="checkbox checkbox-sm" checked disabled>"#
+    } else {
+        r#"<input type="checkbox" class="checkbox checkbox-sm" disabled>"#
+    }
+}
+
+/// `tag` with a relative image source pointed at the cave file route of
+/// `image_base` ([`rewrite_image_src`]); any other tag, or any image without
+/// a base or with a source outside the cave, is returned unchanged.
+pub(super) fn rewrite_image_tag<'a>(tag: Tag<'a>, image_base: Option<ImageBase>) -> Tag<'a> {
+    match tag {
+        Tag::Image {
+            link_type,
+            dest_url,
+            title,
+            id,
+        } => {
+            let dest_url = image_base
+                .and_then(|base| rewrite_image_src(base, &dest_url))
+                .map_or(dest_url, Into::into);
+            Tag::Image {
+                link_type,
+                dest_url,
+                title,
+                id,
+            }
+        }
+        other => other,
+    }
+}
+
+/// Base pulldown-cmark options shared by all render paths. A pass that
+/// sees wiki-links parses with [`link_options`].
 pub(super) fn base_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -403,31 +434,12 @@ fn render_core(
                     r#"<input type="checkbox" class="checkbox checkbox-sm" data-index="{idx}">"#
                 )
                 .into(),
-                (false, true) => {
-                    r#"<input type="checkbox" class="checkbox checkbox-sm" checked disabled>"#
-                        .into()
-                }
-                (false, false) => {
-                    r#"<input type="checkbox" class="checkbox checkbox-sm" disabled>"#.into()
-                }
+                (false, checked) => disabled_checkbox_html(checked).into(),
             })]
         }
         // Point relative image sources at the cave file route.
-        Event::Start(Tag::Image {
-            link_type,
-            dest_url,
-            title,
-            id,
-        }) => {
-            let dest_url = image_base
-                .and_then(|base| rewrite_image_src(base, &dest_url))
-                .map_or(dest_url, Into::into);
-            vec![Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
-            })]
+        Event::Start(image @ Tag::Image { .. }) => {
+            vec![Event::Start(rewrite_image_tag(image, image_base))]
         }
         // Sanitize raw HTML
         Event::Html(raw) | Event::InlineHtml(raw) => sanitize_html_event_vec(raw),
@@ -457,7 +469,7 @@ pub(super) fn mermaid_blocks<'a>(
     let mut source: Option<String> = None;
     events.flat_map(move |event| match event {
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
-            if enabled && info.split_whitespace().next() == Some("mermaid") =>
+            if enabled && info_language(&info) == "mermaid" =>
         {
             source = Some(String::new());
             vec![]
