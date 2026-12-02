@@ -329,7 +329,7 @@ impl NoteView {
     /// Apply `edit` to the open document's frontmatter, after writing its
     /// pending edits (if they cannot be written, nothing is changed and the
     /// error is shown).
-    pub fn edit_header(&mut self, edit: HeaderEdit, cx: &mut Context<Self>) {
+    pub(super) fn edit_header(&mut self, edit: HeaderEdit, cx: &mut Context<Self>) {
         let Some(doc) = self.loaded_doc() else {
             return;
         };
@@ -353,7 +353,7 @@ impl NoteView {
     }
 
     /// Star or unstar the open note.
-    pub fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_favorite(&mut self, cx: &mut Context<Self>) {
         let favorite = self.header.info.as_ref().is_some_and(|info| info.favorite);
         self.edit_header(HeaderEdit::Favorite(!favorite), cx);
     }
@@ -369,7 +369,7 @@ impl NoteView {
     /// (if they cannot be written, nothing is changed and the error is
     /// shown). Only the `presentation` key changes; a deck of the note that
     /// is presented gets the note again at once, so it switches template.
-    pub fn choose_presentation(&mut self, template: Option<String>, cx: &mut Context<Self>) {
+    fn choose_presentation(&mut self, template: Option<String>, cx: &mut Context<Self>) {
         let Some(slug) = self.presentable_slug() else {
             return;
         };
@@ -511,7 +511,7 @@ impl NoteView {
     }
 
     /// Turn the "Add tag" pill into its input, with the keyboard in it.
-    pub fn start_adding_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_adding_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.header.adding_tag = true;
         self.header
             .tag_input
@@ -521,7 +521,7 @@ impl NoteView {
 
     /// Turn the title into a text input holding the name. Enter or leaving
     /// the input renames, Escape cancels.
-    pub fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_title_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.loaded_doc() else {
             return;
         };
@@ -543,14 +543,14 @@ impl NoteView {
     }
 
     /// Stop editing the title without renaming.
-    pub fn cancel_title_edit(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn cancel_title_edit(&mut self, cx: &mut Context<Self>) {
         self.header.rename = None;
         cx.notify();
     }
 
     /// Rename the open document to the typed title; an empty or unchanged
     /// title renames nothing.
-    pub fn commit_title(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn commit_title(&mut self, cx: &mut Context<Self>) {
         let Some(edit) = self.header.rename.take() else {
             return;
         };
@@ -612,7 +612,7 @@ impl NoteView {
 
     /// Set (or, with `None`, remove) the open document's icon and close
     /// the picker.
-    pub fn choose_icon(&mut self, icon: Option<String>, cx: &mut Context<Self>) {
+    pub(super) fn choose_icon(&mut self, icon: Option<String>, cx: &mut Context<Self>) {
         self.close_icon_picker(cx);
         self.edit_header(HeaderEdit::Icon(icon), cx);
     }
@@ -651,13 +651,13 @@ impl NoteView {
     }
 
     /// Fold the backlinks section in or out.
-    pub fn toggle_backlinks(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn toggle_backlinks(&mut self, cx: &mut Context<Self>) {
         self.header.backlinks_open = !self.header.backlinks_open;
         cx.notify();
     }
 
     /// Ask the workspace to open the backlink `slug`.
-    pub fn open_backlink(&mut self, slug: String, cx: &mut Context<Self>) {
+    pub(super) fn open_backlink(&mut self, slug: String, cx: &mut Context<Self>) {
         cx.emit(NoteViewEvent::OpenNote { slug, reveal: None });
     }
 

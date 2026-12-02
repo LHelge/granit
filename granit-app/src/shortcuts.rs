@@ -30,10 +30,10 @@ use crate::ui;
 
 /// The action namespaces whose bindings are listed, and their group titles,
 /// in the order shown.
-pub const GROUPS: &[(&str, &str)] = &[("granit", "General"), ("note_view", "Notes")];
+const GROUPS: &[(&str, &str)] = &[("granit", "General"), ("note_view", "Notes")];
 
 /// zorite-editor's actions listed under "Formatting", with what they do.
-pub const EDITOR_ACTIONS: &[(&str, &str)] = &[
+const EDITOR_ACTIONS: &[(&str, &str)] = &[
     ("zorite_editor::Bold", "Bold"),
     ("zorite_editor::Italic", "Italic"),
     ("zorite_editor::Underline", "Underline"),
@@ -81,21 +81,21 @@ const CHAT: &[(ChatKey, &str)] = &[
 
 /// A group of shortcuts shown as one section.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ShortcutGroup {
-    pub title: &'static str,
-    pub shortcuts: Vec<Shortcut>,
+struct ShortcutGroup {
+    title: &'static str,
+    shortcuts: Vec<Shortcut>,
 }
 
 /// One row: the keys as drawn on this OS and what they do.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Shortcut {
-    pub keys: String,
-    pub description: String,
+struct Shortcut {
+    keys: String,
+    description: String,
 }
 
 /// The shortcuts of the app's keymap, grouped as the dialog shows them.
 /// Empty groups are left out.
-pub fn groups(cx: &App) -> Vec<ShortcutGroup> {
+fn groups(cx: &App) -> Vec<ShortcutGroup> {
     let keymap = cx.key_bindings();
     let keymap = keymap.borrow();
     let docs = cx.action_documentation();

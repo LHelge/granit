@@ -71,7 +71,7 @@ pub fn fence(seconds: u64, reasoning: &str) -> String {
 
 /// The custom node of a thought's fenced block; `None` for any other node.
 /// Its text, which a selection across it copies, is its line.
-pub fn parse(node: &markdown_ast::Node) -> Option<MarkdownNode> {
+fn parse(node: &markdown_ast::Node) -> Option<MarkdownNode> {
     let markdown_ast::Node::Code(code) = node else {
         return None;
     };

@@ -55,7 +55,7 @@ const WORD_TINT: f32 = 0.30;
 const GUTTER: gpui::Pixels = px(28.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum LineKind {
+enum LineKind {
     Context,
     Removed,
     Added,
@@ -63,7 +63,7 @@ pub(super) enum LineKind {
 
 impl LineKind {
     /// The line's sign in the gutter.
-    pub(super) fn sign(self) -> char {
+    fn sign(self) -> char {
         match self {
             LineKind::Context => ' ',
             LineKind::Removed => '\u{2212}',
@@ -74,7 +74,7 @@ impl LineKind {
 
 /// One item of the review list.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Row {
+enum Row {
     /// The note's header (icon, title, tags, dates).
     Header,
     /// A card's head: "Change N", Reject and Keep.
@@ -267,7 +267,7 @@ impl NoteView {
 
     /// Make the next (`delta` 1) or previous (-1) change current, wrapping
     /// around, and scroll it into view.
-    pub fn step_change(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn step_change(&mut self, delta: isize, cx: &mut Context<Self>) {
         let Some(review) = &mut self.review else {
             return;
         };
@@ -302,22 +302,22 @@ impl NoteView {
     }
 
     /// Keep change `index`: it is written to the note.
-    pub fn keep_change(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn keep_change(&mut self, index: usize, cx: &mut Context<Self>) {
         self.review_op(cx, |slug, cx| review_ops::keep(slug, index, cx));
     }
 
     /// Reject change `index`: it is dropped from the agent's proposal.
-    pub fn reject_change(&mut self, index: usize, cx: &mut Context<Self>) {
+    pub(super) fn reject_change(&mut self, index: usize, cx: &mut Context<Self>) {
         self.review_op(cx, |slug, cx| review_ops::reject(slug, index, cx));
     }
 
     /// Keep every change of the note.
-    pub fn keep_all_changes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keep_all_changes(&mut self, cx: &mut Context<Self>) {
         self.review_op(cx, review_ops::keep_all);
     }
 
     /// Reject every change of the note.
-    pub fn reject_all_changes(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn reject_all_changes(&mut self, cx: &mut Context<Self>) {
         self.review_op(cx, |slug, cx| {
             review_ops::reject_all(slug, cx);
             Ok(())
@@ -339,19 +339,14 @@ impl NoteView {
         self.review.as_ref().map(|review| review.current)
     }
 
-    pub(super) fn on_next_change(
-        &mut self,
-        _: &NextChange,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_next_change(&mut self, _: &NextChange, window: &mut Window, cx: &mut Context<Self>) {
         if !self.review_has_keys(window, cx) {
             return;
         }
         self.step_change(1, cx);
     }
 
-    pub(super) fn on_previous_change(
+    fn on_previous_change(
         &mut self,
         _: &PreviousChange,
         window: &mut Window,
@@ -363,12 +358,7 @@ impl NoteView {
         self.step_change(-1, cx);
     }
 
-    pub(super) fn on_keep_change(
-        &mut self,
-        _: &KeepChange,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_keep_change(&mut self, _: &KeepChange, window: &mut Window, cx: &mut Context<Self>) {
         if !self.review_has_keys(window, cx) {
             return;
         }
@@ -377,12 +367,7 @@ impl NoteView {
         }
     }
 
-    pub(super) fn on_reject_change(
-        &mut self,
-        _: &RejectChange,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_reject_change(&mut self, _: &RejectChange, window: &mut Window, cx: &mut Context<Self>) {
         if !self.review_has_keys(window, cx) {
             return;
         }

@@ -80,14 +80,14 @@ pub enum FlushOutcome {
 /// written back with CRLF on every line; anything else (LF, mixed, lone CR,
 /// no line break at all) is written as the editor has it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineEnding {
+enum LineEnding {
     Lf,
     Crlf,
 }
 
 impl LineEnding {
     /// `Crlf` when `body` has line breaks and every `\n` is preceded by `\r`.
-    pub fn of(body: &str) -> Self {
+    fn of(body: &str) -> Self {
         let bytes = body.as_bytes();
         let mut any = false;
         for (ix, &byte) in bytes.iter().enumerate() {
@@ -107,7 +107,7 @@ impl LineEnding {
 
     /// `text` with this line ending: for `Crlf`, every bare `\n` becomes
     /// `\r\n`.
-    pub fn apply<'a>(self, text: &'a str) -> Cow<'a, str> {
+    fn apply<'a>(self, text: &'a str) -> Cow<'a, str> {
         if self == Self::Lf || !has_bare_lf(text) {
             return Cow::Borrowed(text);
         }

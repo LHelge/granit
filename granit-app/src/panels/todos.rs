@@ -40,7 +40,7 @@ enum TodoRow {
 }
 
 /// The list delegate: the rows, and the panel a checkbox reports to.
-pub struct TodoRows {
+struct TodoRows {
     rows: Vec<TodoRow>,
     panel: WeakEntity<TodosPanel>,
 }

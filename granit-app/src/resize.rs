@@ -18,7 +18,7 @@ use gpui_kit::component::resizable::{resize_handle, HandleEdge};
 /// The payload of a dragged panel edge. Every panel's handle drags the same
 /// type, so it carries the id of the panel it belongs to.
 #[derive(Clone, Debug)]
-pub struct EdgeDrag {
+struct EdgeDrag {
     id: &'static str,
 }
 
@@ -68,7 +68,7 @@ impl PanelResize {
 
     /// The pointer is at `x` with the panel at `bounds`. Returns whether the
     /// width changed.
-    pub fn drag_to(&mut self, bounds: Bounds<Pixels>, x: Pixels) -> bool {
+    fn drag_to(&mut self, bounds: Bounds<Pixels>, x: Pixels) -> bool {
         let width = width_at(self.edge, bounds, x).clamp(self.min, self.max);
         let changed = self.dragged != Some(width);
         self.dragged = Some(width);
@@ -76,7 +76,7 @@ impl PanelResize {
     }
 
     /// The drag ended: the width it left, if the edge was dragged.
-    pub fn finish(&mut self) -> Option<f32> {
+    fn finish(&mut self) -> Option<f32> {
         self.dragged.take()
     }
 

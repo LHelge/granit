@@ -354,7 +354,7 @@ impl NoteView {
 
     /// Insert the entry at `ix` (the selected one for `None`) and close the
     /// link with `]]`.
-    pub(super) fn accept_completion(
+    fn accept_completion(
         &mut self,
         ix: Option<usize>,
         window: &mut Window,

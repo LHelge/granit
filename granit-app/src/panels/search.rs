@@ -55,7 +55,7 @@ enum SearchRow {
 }
 
 /// The list delegate: the query and its results.
-pub struct SearchRows {
+struct SearchRows {
     query: String,
     rows: Vec<SearchRow>,
     /// The notes whose agent changes wait for review, by slug.

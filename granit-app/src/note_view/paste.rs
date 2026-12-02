@@ -74,7 +74,7 @@ pub(super) enum Pasted {
 /// the image: a blank line is added before and after where the text there
 /// does not already end or start a paragraph, and between the lines. The
 /// caret goes to the start of the line after the last one.
-pub(super) fn block_lines(text: &str, selection: Range<usize>, lines: &[String]) -> Edit {
+fn block_lines(text: &str, selection: Range<usize>, lines: &[String]) -> Edit {
     let before = &text[..selection.start];
     let after = &text[selection.end..];
     // A line break is `\n` or `\r\n` (a CRLF note), so a blank line is two
@@ -342,7 +342,7 @@ impl NoteView {
     /// Insert `![](link)` for each of `links` (as a [`cave_ops::save_image`]
     /// result gives them) in place of the selection, each on a line of its
     /// own ([`block_lines`]), as one undo step, and load the images.
-    pub(super) fn insert_image_links(
+    fn insert_image_links(
         &mut self,
         links: &[String],
         window: &mut Window,

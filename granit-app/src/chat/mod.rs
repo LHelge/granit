@@ -47,8 +47,8 @@ mod model_picker;
 mod review_card;
 mod tasks;
 mod thought;
-pub mod transcript;
-pub mod wiki_links;
+mod transcript;
+mod wiki_links;
 
 use std::future::Future;
 

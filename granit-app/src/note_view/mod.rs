@@ -1057,7 +1057,7 @@ impl NoteView {
     /// Restyle the editor from the active theme: live-preview colors and
     /// fonts, the broken-link style, plus code-block token colors and the
     /// diagrams, which render again in the new colours.
-    pub fn apply_theme(&mut self, cx: &mut Context<Self>) {
+    fn apply_theme(&mut self, cx: &mut Context<Self>) {
         let theme = cx.theme();
         let style = style::markdown_style(theme);
         let diagnostics = style::diagnostic_style(theme);

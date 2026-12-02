@@ -35,7 +35,7 @@ const POPOVER_WIDTH: f32 = 280.;
 /// the field, the popover stays at about 320 px.
 const ROWS_MAX_HEIGHT: f32 = 280.;
 /// What the list says when the search finds no model.
-pub const NO_MATCH: &str = "No models match";
+const NO_MATCH: &str = "No models match";
 
 /// The list delegate: the provider's models and the search over them.
 struct ModelRows {

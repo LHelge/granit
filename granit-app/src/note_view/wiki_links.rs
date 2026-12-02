@@ -132,7 +132,7 @@ pub struct LinkIndex {
 
 impl LinkIndex {
     /// `anchors` pairs each anchor id with the note declaring it.
-    pub fn new(slugs: Vec<String>, anchors: Vec<(String, String)>, broken: Vec<String>) -> Self {
+    fn new(slugs: Vec<String>, anchors: Vec<(String, String)>, broken: Vec<String>) -> Self {
         let mut candidates: Vec<Candidate> = slugs
             .into_iter()
             .map(|label| Candidate {
@@ -236,7 +236,7 @@ fn kind_rank(kind: &CandidateKind) -> u8 {
 /// by match quality, notes and anchors before broken targets, then shorter
 /// and alphabetical. When the typed text matches no candidate exactly, a
 /// [`CandidateKind::Create`] entry for it comes last.
-pub fn rank(candidates: &[Candidate], query: &str, limit: usize) -> Vec<Candidate> {
+fn rank(candidates: &[Candidate], query: &str, limit: usize) -> Vec<Candidate> {
     let typed = query.trim();
     let query = typed.to_lowercase();
     let mut scored: Vec<(u8, u8, usize, String, &Candidate)> = candidates

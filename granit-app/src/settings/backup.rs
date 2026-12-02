@@ -236,7 +236,7 @@ impl BackupPanel {
     }
 
     /// List the snapshots again, if the connection is filled in.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         self.listed_with = Host::core(cx).lock_config().backup.clone();
         if !self.listed_with.is_configured() {
             self.snapshots = Snapshots::NotLoaded;
