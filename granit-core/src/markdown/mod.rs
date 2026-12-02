@@ -8,6 +8,7 @@ mod passages;
 mod presentation;
 mod render;
 mod stream;
+mod tasks;
 
 pub(crate) use builder::splice_frontmatter_scalar;
 pub(crate) use frontmatter::locate_frontmatter;
@@ -21,6 +22,8 @@ pub use passages::{Passage, PASSAGE_WORDS};
 pub use presentation::{DeckBody, Slide};
 pub use render::{cave_image_path, DocumentStats};
 pub use stream::StreamSpans;
+pub(crate) use tasks::TaskLine;
+pub use tasks::TaskToggle;
 
 use std::cell::OnceCell;
 

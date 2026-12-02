@@ -13,7 +13,10 @@ A todo is an ordinary Markdown task-list item:
 ```markdown
 - [ ] Outstanding task
 - [x] Completed task
+1. [ ] Numbered lists work too
 ```
+
+Any list marker works (`-`, `*`, `+`, `1.`, `1)`), at any nesting level. A checkbox inside a code block (fenced or indented) or in the frontmatter is example text, not a task, and is not listed. Pressing `Cmd/Ctrl+L` in the editor makes a line a task by these same rules, so whatever it turns into a task shows up in the Todos tab.
 
 You can write tasks anywhere — in project notes, in [[daily-notes]], or in scratch notes. Granit parses them from the note body; see [[notes-and-markdown#task-list-checkboxes]] for how they show in the editor.
 

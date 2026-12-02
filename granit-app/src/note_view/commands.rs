@@ -57,28 +57,12 @@ pub fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
     (edit, false)
 }
 
-/// The length of a list marker with its trailing whitespace at the start
-/// of `rest` (`- `, `* `, `+ `, `1. `, `1) `), if there is one.
-fn list_marker_len(rest: &str) -> Option<usize> {
-    let marker = if rest.starts_with(['-', '*', '+']) {
-        1
-    } else {
-        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-        if digits == 0 || !rest[digits..].starts_with(['.', ')']) {
-            return None;
-        }
-        digits + 1
-    };
-    let spaces = rest[marker..]
-        .bytes()
-        .take_while(|b| *b == b' ' || *b == b'\t')
-        .count();
-    (spaces > 0).then_some(marker + spaces)
-}
-
 /// Toggle the task checkbox on every line the selection touches, like the
 /// web editor: `[ ]` and `[x]` flip, a list item gets `[ ] `, any other line
-/// becomes `- [ ] `. The caret stays on its text.
+/// becomes `- [ ] `. What each line becomes is the core's
+/// [`Markdown::toggle_task_line`], so the Todos panel lists exactly the lines
+/// this makes tasks; here only the edits are joined and the caret kept on
+/// its text.
 pub fn toggle_tasks(text: &str, selection: Range<usize>, caret: usize) -> Edit {
     let start = text[..selection.start].rfind('\n').map_or(0, |at| at + 1);
     let end = text[selection.end..]
@@ -91,26 +75,9 @@ pub fn toggle_tasks(text: &str, selection: Range<usize>, caret: usize) -> Edit {
         if ix > 0 {
             out.push('\n');
         }
-        let indent = line.len() - line.trim_start_matches([' ', '\t']).len();
-        let rest = &line[indent..];
-        // (offset in the line, bytes removed, text inserted)
-        let (at, removed, insert) = match list_marker_len(rest) {
-            Some(marker) => {
-                let after = &rest[marker..];
-                let state = after.as_bytes().get(1).copied();
-                let is_box = after.starts_with('[')
-                    && matches!(state, Some(b' ' | b'x' | b'X'))
-                    && after[2..].starts_with(']')
-                    && after[3..].chars().next().is_none_or(char::is_whitespace);
-                if is_box {
-                    let flipped = if state == Some(b' ') { "x" } else { " " };
-                    (indent + marker + 1, 1, flipped)
-                } else {
-                    (indent + marker, 0, "[ ] ")
-                }
-            }
-            None => (indent, 0, "- [ ] "),
-        };
+        // Replace `removed` bytes at offset `at` of the line with `insert`.
+        let toggle = Markdown::toggle_task_line(line);
+        let (at, removed, insert) = (toggle.range.start, toggle.range.len(), toggle.insert);
         out.push_str(&line[..at]);
         out.push_str(insert);
         out.push_str(&line[at + removed..]);
