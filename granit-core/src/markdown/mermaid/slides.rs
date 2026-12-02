@@ -1,6 +1,6 @@
 //! Mermaid diagrams on slides: [`render_slide_mermaid`], the slide variant
-//! of [`super::render_mermaid`], whose SVG is inlined in the presentation
-//! page and coloured by the slide's CSS custom properties.
+//! of [`super::MermaidTheme::render`], whose SVG is inlined in the
+//! presentation page and coloured by the slide's CSS custom properties.
 //!
 //! Mermaid's `themeVariables` take only concrete colours (a `var(--…)` is
 //! refused as an unsupported colour format), since Mermaid derives shades
@@ -39,7 +39,12 @@
 //! [`super::MERMAID_DEADLINE`] being 2 s. Rendered diagrams, and the errors
 //! of those that did not render (a time-out too), are kept in a small cache
 //! by id and source ([`CACHE_CAPACITY`]), since a presented deck is
-//! rendered again on every live update.
+//! rendered again on every live update; a new deck first drops the cached
+//! time-outs ([`forget_slide_time_outs`]).
+//!
+//! The rewrite refuses an SVG it cannot read or that holds markup that
+//! runs ([`SvgError`], joined into [`MermaidError::Svg`]); the slide then
+//! shows the diagram's source.
 
 use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
@@ -174,20 +179,37 @@ const PALETTE: [&str; 12] = [
     SOFT_CAUTION,
 ];
 
-fn marker(slot: Slot) -> &'static str {
-    match slot {
-        Slot::Background => BACKGROUND,
-        Slot::Surface => SURFACE,
-        Slot::SurfaceAlt => SURFACE_ALT,
-        Slot::Line => LINE,
-        Slot::Rule => RULE,
-        Slot::Text => TEXT,
-        Slot::Accent => ACCENT,
+impl Slot {
+    /// The marker colour a slide diagram is rendered with for this slot.
+    fn marker(self) -> &'static str {
+        match self {
+            Slot::Background => BACKGROUND,
+            Slot::Surface => SURFACE,
+            Slot::SurfaceAlt => SURFACE_ALT,
+            Slot::Line => LINE,
+            Slot::Rule => RULE,
+            Slot::Text => TEXT,
+            Slot::Accent => ACCENT,
+        }
     }
 }
 
+/// Why a rendered diagram's SVG is not inlined in a slide. `pub` only to
+/// appear in [`MermaidError::Svg`]; its module is private.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SvgError {
+    /// A tag, comment or CDATA section does not end, or an attribute
+    /// cannot be read.
+    #[error("the diagram's SVG is malformed")]
+    Malformed,
+    /// A script, `foreignObject`, embedded document, event attribute or
+    /// `javascript:` value.
+    #[error("the diagram's SVG holds markup that is not inlined")]
+    Unsafe,
+}
+
 /// How many rendered diagrams the cache keeps.
-pub(crate) const CACHE_CAPACITY: usize = 64;
+const CACHE_CAPACITY: usize = 64;
 
 type CacheEntry = (String, String, Result<String, MermaidError>);
 
@@ -206,10 +228,13 @@ static RENDERER: LazyLock<Renderer> = LazyLock::new(|| {
 /// Render `source` (a fenced block's content) as an SVG to inline in a
 /// slide, its root element and the ids in it derived from `id` (an XML
 /// name unique on the page), its colours the slide's custom properties
-/// (see the module docs). Blocking, bounded like [`super::render_mermaid`];
-/// a diagram rendered before with the same id and source comes from the
-/// cache.
-pub(crate) fn render_slide_mermaid(source: &str, id: &str) -> Result<String, MermaidError> {
+/// (see the module docs). Blocking, bounded like
+/// [`super::MermaidTheme::render`]; a diagram rendered before with the same
+/// id and source comes from the cache.
+pub(in crate::markdown) fn render_slide_mermaid(
+    source: &str,
+    id: &str,
+) -> Result<String, MermaidError> {
     cached(source, id, || {
         let request = SvgRequest {
             options: SvgRenderOptions {
@@ -218,7 +243,8 @@ pub(crate) fn render_slide_mermaid(source: &str, id: &str) -> Result<String, Mer
             },
             ..SvgRequest::default()
         };
-        render_svg(source, &RENDERER, request, SLIDE_DEADLINE).and_then(|svg| for_slide(&svg))
+        let svg = render_svg(source, &RENDERER, request, SLIDE_DEADLINE)?;
+        Ok(rewrite(&svg)?)
     })
 }
 
@@ -226,22 +252,22 @@ pub(crate) fn render_slide_mermaid(source: &str, id: &str) -> Result<String, Mer
 /// ([`super::MERMAID_DEADLINE`]), since the deck renders on the presenting
 /// thread and a live update waits for it. A diagram that needs longer
 /// stays a code block.
-pub(crate) const SLIDE_DEADLINE: Duration = Duration::from_millis(500);
+const SLIDE_DEADLINE: Duration = Duration::from_millis(500);
 
-/// The cached result for `id` and `source`, else `render`'s, which is kept:
-/// errors too, a time-out included, so a diagram that cannot be drawn
-/// costs its deadline once, not on every live update, until its source
-/// changes.
 /// Drop the cached time-outs, so the next render of those diagrams tries
-/// again: a new presentation calls it (a diagram may only have timed out
-/// because the machine was busy), live updates keep the cache as it is.
-pub(crate) fn forget_slide_time_outs() {
+/// again: a new deck calls it (a diagram may only have timed out because
+/// the machine was busy), live updates keep the cache as it is.
+pub(in crate::markdown) fn forget_slide_time_outs() {
     CACHE
         .lock()
         .unwrap_or_else(|err| err.into_inner())
         .retain(|(_, _, result)| *result != Err(MermaidError::TimedOut));
 }
 
+/// The cached result for `id` and `source`, else `render`'s, which is kept:
+/// errors too, a time-out included, so a diagram that cannot be drawn
+/// costs its deadline once, not on every live update, until its source
+/// changes.
 fn cached(
     source: &str,
     id: &str,
@@ -266,10 +292,11 @@ fn cached(
     result
 }
 
-/// The Mermaid config of slide diagrams: [`super::site_config`]'s, in
-/// marker colours, plus the palettes Mermaid would otherwise derive.
+/// The Mermaid config of slide diagrams: a note's
+/// ([`super::MermaidTheme::site_config`]), in marker colours, plus the
+/// palettes Mermaid would otherwise derive.
 fn slide_site_config() -> Value {
-    let mut config = site_config_with(true, MERMAID_FONT, |slot| marker(slot).to_string());
+    let mut config = site_config_with(true, MERMAID_FONT, |slot| slot.marker().to_string());
     if let Some(variables) = config
         .get_mut("themeVariables")
         .and_then(Value::as_object_mut)
@@ -321,12 +348,6 @@ fn slide_site_config() -> Value {
     config
 }
 
-/// The SVG to inline: markers rewritten to CSS and the root sized (see
-/// [`rewrite`]).
-fn for_slide(svg: &str) -> Result<String, MermaidError> {
-    rewrite(svg).map_err(|reason| MermaidError::Invalid(format!("the diagram's SVG {reason}")))
-}
-
 /// The colour attributes a marker is moved out of, into `style`.
 const COLOUR_ATTRIBUTES: [&str; 5] = ["fill", "stroke", "stop-color", "flood-color", "color"];
 
@@ -337,9 +358,7 @@ const REFUSED_ELEMENTS: [&str; 5] = ["script", "foreignobject", "iframe", "objec
 /// no scripts, event attributes or `javascript:` links; finding one (or a
 /// tag that does not end) is an error, a guard against a change of that,
 /// and the slide then shows the diagram's source.
-fn rewrite(svg: &str) -> Result<String, &'static str> {
-    const MALFORMED: &str = "is malformed";
-    const UNSAFE: &str = "holds markup that is not inlined";
+fn rewrite(svg: &str) -> Result<String, SvgError> {
     let mut out = String::with_capacity(svg.len() + svg.len() / 4);
     let mut rest = svg;
     let mut root = true;
@@ -355,7 +374,7 @@ fn rewrite(svg: &str) -> Result<String, &'static str> {
         }
         rest = &rest[open..];
         if let Some(cdata) = rest.strip_prefix("<![CDATA[") {
-            let end = cdata.find("]]>").ok_or(MALFORMED)?;
+            let end = cdata.find("]]>").ok_or(SvgError::Malformed)?;
             out.push_str("<![CDATA[");
             out.push_str(&colours_to_css(&cdata[..end]));
             out.push_str("]]>");
@@ -363,10 +382,10 @@ fn rewrite(svg: &str) -> Result<String, &'static str> {
             continue;
         }
         if let Some(comment) = rest.strip_prefix("<!--") {
-            rest = &comment[comment.find("-->").ok_or(MALFORMED)? + 3..];
+            rest = &comment[comment.find("-->").ok_or(SvgError::Malformed)? + 3..];
             continue;
         }
-        let end = tag_end(rest).ok_or(MALFORMED)?;
+        let end = tag_end(rest).ok_or(SvgError::Malformed)?;
         let tag = &rest[..=end];
         rest = &rest[end + 1..];
         if let Some(name) = tag.strip_prefix("</") {
@@ -388,7 +407,7 @@ fn rewrite(svg: &str) -> Result<String, &'static str> {
             .iter()
             .any(|refused| name.eq_ignore_ascii_case(refused))
         {
-            return Err(UNSAFE);
+            return Err(SvgError::Unsafe);
         }
         if name.eq_ignore_ascii_case("style") && !tag.ends_with("/>") {
             in_style = true;
@@ -431,14 +450,14 @@ fn tag_name(rest: &str) -> &str {
 /// event attribute or a `javascript:` value is refused, as is an attribute
 /// it cannot read. In a `<marker>` (`in_marker`), a white `fill` is the
 /// background: Mermaid draws hollow arrowheads and ER circles filled white.
-fn rewrite_tag(tag: &str, name: &str, root: bool, in_marker: bool) -> Result<String, &'static str> {
+fn rewrite_tag(tag: &str, name: &str, root: bool, in_marker: bool) -> Result<String, SvgError> {
     let close = if tag.ends_with("/>") { "/>" } else { ">" };
     let body = &tag[1 + name.len()..tag.len() - close.len()];
     let mut attributes: Vec<(String, String)> = Vec::new();
     let mut moved = String::new();
     let mut rest = body;
     while !rest.trim().is_empty() {
-        let (attribute, value, after) = next_attribute(rest).ok_or("is malformed")?;
+        let (attribute, value, after) = next_attribute(rest).ok_or(SvgError::Malformed)?;
         rest = after;
         let script = attribute
             .get(..2)
@@ -448,7 +467,7 @@ fn rewrite_tag(tag: &str, name: &str, root: bool, in_marker: bool) -> Result<Str
                 .to_ascii_lowercase()
                 .starts_with("javascript:");
         if script {
-            return Err("holds markup that is not inlined");
+            return Err(SvgError::Unsafe);
         }
         let hollow = in_marker
             && attribute == "fill"
@@ -641,9 +660,7 @@ mod tests {
             Slot::Accent,
         ] {
             assert!(
-                COLOURS
-                    .iter()
-                    .any(|(marker, _)| *marker == super::marker(slot)),
+                COLOURS.iter().any(|(marker, _)| *marker == slot.marker()),
                 "{slot:?}"
             );
         }
@@ -688,8 +705,12 @@ mod tests {
             out,
             r##"<svg id="d" viewBox="0 0 120 80" xmlns="http://www.w3.org/2000/svg" width="120" height="80"><style>#d .node{fill:var(--surface);stroke:var(--accent);}</style><rect stroke="#000" style="fill:var(--surface);opacity:0.5"/><text x="1" style="fill:var(--slide-fg);">a &lt;b&gt; &amp; #131314</text></svg>"##
         );
-        assert!(rewrite("<svg><g").is_err());
-        assert!(rewrite("<svg><g x=1></g></svg>").is_err(), "unquoted");
+        assert_eq!(rewrite("<svg><g"), Err(SvgError::Malformed));
+        assert_eq!(
+            rewrite("<svg><g x=1></g></svg>"),
+            Err(SvgError::Malformed),
+            "unquoted"
+        );
     }
 
     #[test]
@@ -779,9 +800,15 @@ mod tests {
             "<svg><rect onclick=\"alert(1)\"/></svg>",
             "<svg><rect\nonload = 'x'/></svg>",
         ] {
-            assert!(for_slide(svg).is_err(), "{svg}");
+            assert_eq!(rewrite(svg), Err(SvgError::Unsafe), "{svg}");
         }
         // Text that only reads like markup is text.
-        assert!(for_slide("<svg><text>turn on = off, javascript: yes</text></svg>").is_ok());
+        assert!(rewrite("<svg><text>turn on = off, javascript: yes</text></svg>").is_ok());
+        // Joined into the diagram's error, whose message names the reason.
+        let err = MermaidError::from(SvgError::Unsafe);
+        assert_eq!(
+            err.to_string(),
+            "the diagram's SVG holds markup that is not inlined"
+        );
     }
 }

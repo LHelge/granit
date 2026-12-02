@@ -7,7 +7,10 @@
 //! ([`PresentationServer::update`]) and the caret's offset in it
 //! ([`PresentationServer::follow`]), and closes decks
 //! ([`PresentationServer::close`], [`PresentationServer::close_all`] on a
-//! cave switch). Every call returns its outcome; nothing is announced.
+//! cave switch). Every call returns its outcome; nothing is announced. A
+//! deck is rendered without the decks lock and inserted under it only when
+//! no other call presented the note meanwhile, so the pages of a deck keep
+//! the watch they subscribed to.
 //!
 //! # Routes
 //!
@@ -30,7 +33,7 @@
 //! - `presentations/<path>`: the files of `.granit/presentations/`, the
 //!   template CSS and its assets.
 //! - `builtin/<file>`: the built-in stylesheet of a note with no template
-//!   ([`fallback_template`]).
+//!   ([`BUILTIN_CSS`] as [`FALLBACK_TEMPLATE_FILE`]).
 //! - `cave/<path>`: files under the cave root, for images.
 //!
 //! The slug is one percent-encoded path segment, matched case-insensitively.
@@ -83,14 +86,10 @@ pub enum PresentError {
     Cave(#[from] CaveError),
 }
 
-/// File name of the built-in stylesheet under the `builtin/` route.
+/// File name under the `builtin/` route of the built-in stylesheet
+/// ([`BUILTIN_CSS`]), which a note with no template, or whose template is
+/// missing, links.
 const FALLBACK_TEMPLATE_FILE: &str = "default.css";
-
-/// The built-in stylesheet of a note with no template, or whose template is
-/// missing: its file name under the `builtin/` route and its CSS.
-pub fn fallback_template() -> (&'static str, &'static str) {
-    (FALLBACK_TEMPLATE_FILE, BUILTIN_CSS)
-}
 
 /// A local HTTP server presenting notes as slides. Dropping it closes every
 /// deck (open pages show "Presentation ended") and shuts the server down.
@@ -181,21 +180,19 @@ impl PresentationServer {
         if let Some(slug) = self.presented_slug(slug) {
             return Ok(self.shared.deck_url(&slug));
         }
-        // A new deck tries again the diagrams that timed out before, maybe
-        // only because the machine was busy; live updates do not.
-        crate::markdown::forget_slide_time_outs();
         let (slug, view) = self.shared.render(slug, None)?;
-        let revision = self.shared.next_revision();
-        let deck = Deck {
-            slug: slug.clone(),
+        // Rendered without the lock: a deck another call presented
+        // meanwhile is kept, so its pages' watch stays the one they hold.
+        let mut decks = self.shared.decks.lock();
+        let deck = decks.entry(slug.to_lowercase()).or_insert_with(|| Deck {
+            slug,
             state: watch::Sender::new(DeckState {
-                revision,
+                revision: self.shared.next_revision(),
                 view: Some(Arc::new(view)),
                 follow: None,
             }),
-        };
-        self.shared.decks.lock().insert(slug.to_lowercase(), deck);
-        Ok(self.shared.deck_url(&slug))
+        });
+        Ok(self.shared.deck_url(&deck.slug))
     }
 
     /// Render `body` (the note's body without frontmatter, as the editor
@@ -204,6 +201,9 @@ impl PresentationServer {
     /// changed, which the open pages are told: `false` for a note not
     /// presented and for a rendering equal to the last.
     pub fn update(&self, slug: &str, body: &str) -> Result<bool, PresentError> {
+        // Deliberate: a note not presented is not rendered at all (the
+        // editor pushes every edit of every note). The check after
+        // rendering, under the lock, is the one that decides.
         if self.presented_slug(slug).is_none() {
             return Ok(false);
         }
@@ -358,9 +358,11 @@ impl Shared {
         self.deck_state(slug)?.borrow().view.clone()
     }
 
-    /// Render the note `slug`: `body`, or the body on disk, with the
-    /// template and dates of the note on disk. Returns the slug as the cave
-    /// spells it. The cave is locked only to read the note and its paths.
+    /// Render the note `slug`: `body` (a live update), or the body on disk
+    /// (a new deck, which retries the diagrams that timed out before), with
+    /// the template and dates of the note on disk. Returns the slug as the
+    /// cave spells it. The cave is locked only to read the note and its
+    /// paths.
     fn render(&self, slug: &str, body: Option<&str>) -> Result<(String, DeckView), PresentError> {
         let (slug, raw, dir, template) = with_shared_cave(&self.cave, |cave| {
             let slug = cave.resolve_slug(slug)?;
@@ -374,13 +376,16 @@ impl Shared {
             Ok((slug, raw, dir, template))
         })?;
         let disk = Markdown::new(&raw);
-        let body = Markdown::body_only(body.unwrap_or(disk.body()))
+        let markdown = Markdown::body_only(body.unwrap_or(disk.body()))
             .with_image_base(dir)
             .with_image_url_prefix(format!("/{}/cave/", self.token));
-        let deck = body.render_deck(&slug, disk.frontmatter());
+        let deck = match body {
+            Some(_) => markdown.render_deck(&slug, disk.frontmatter()),
+            None => markdown.render_new_deck(&slug, disk.frontmatter()),
+        };
         let template_href = match template {
             Some(file) => format!("/{}/presentations/{}", self.token, encode_path(&file)),
-            None => format!("/{}/builtin/{}", self.token, fallback_template().0),
+            None => format!("/{}/builtin/{FALLBACK_TEMPLATE_FILE}", self.token),
         };
         let fragment = deck.fragment(&template_href);
         Ok((
@@ -393,7 +398,9 @@ impl Shared {
         ))
     }
 
-    /// The cave root, `None` without a cave.
+    /// The cave root, `None` without a cave. Not through `with_shared_cave`:
+    /// the root needs no scan, and this runs on a runtime thread, where a
+    /// first scan of the cave (blocking file I/O) must not.
     fn cave_root(&self) -> Option<PathBuf> {
         self.cave
             .lock()
@@ -609,9 +616,8 @@ async fn presentation_file(
 }
 
 async fn builtin_file(Path(path): Path<String>) -> Response {
-    let (file, css) = fallback_template();
-    if path == file {
-        file_response("text/css; charset=utf-8", Body::from(css))
+    if path == FALLBACK_TEMPLATE_FILE {
+        file_response("text/css; charset=utf-8", Body::from(BUILTIN_CSS))
     } else {
         not_found()
     }

@@ -156,7 +156,7 @@ fn looks_like_frontmatter(yaml: &str) -> bool {
 
 /// If `line` is a top-level YAML mapping entry (`key: value`, `key:`, or a
 /// quoted key), the byte offset of its `:`.
-pub(crate) fn key_end(line: &str) -> Option<usize> {
+pub(super) fn key_end(line: &str) -> Option<usize> {
     let line = line.trim_end_matches(['\n', '\r']);
     let first = line.chars().next()?;
     let colon = match first {

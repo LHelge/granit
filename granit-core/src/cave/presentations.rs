@@ -7,7 +7,7 @@
 //!
 //! Nothing is seeded: a note without a template, or naming one that is
 //! missing, is presented with the built-in template ([`BUILTIN_CSS`], served
-//! by the presentation server, `present::fallback_template`). A new cave
+//! by the presentation server under its `builtin/` route). A new cave
 //! template starts as [`STARTER_CSS`], which imports the built-in one and
 //! lists the properties to override.
 

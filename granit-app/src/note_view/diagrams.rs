@@ -3,7 +3,7 @@
 //! edited, while it renders, or when it does not render (an invalid
 //! diagram, one over the core's size limit or deadline).
 //!
-//! granit-core renders the source to SVG ([`render_mermaid`], coloured by a
+//! granit-core renders the source to SVG ([`MermaidTheme::render`], in a
 //! [`MermaidTheme`] from the app's theme, see [`super::style::mermaid_theme`])
 //! and GPUI's `SvgRenderer` rasterizes it, both on the background executor.
 //! The editor asks its mermaid provider for a diagram while it lays out, so
@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString, SvgRenderer, SMOOTH_SVG_SCALE_FACTOR};
 use granit_core::markdown::MermaidError;
-use granit_core::markdown::{mermaid_svg_size, render_mermaid, MermaidTheme};
+use granit_core::markdown::{mermaid_svg_size, MermaidTheme};
 
 /// Why a diagram is shown as its source. Only logged.
 #[derive(Debug, thiserror::Error)]
@@ -62,7 +62,7 @@ pub fn render_diagram(
     theme: &MermaidTheme,
     svg: &SvgRenderer,
 ) -> Result<Diagram, DiagramError> {
-    let document = render_mermaid(source, theme)?;
+    let document = theme.render(source)?;
     let image = svg
         .render_single_frame(document.as_bytes(), 1.0)
         .map_err(|err| DiagramError::Rasterize(err.into()))?;

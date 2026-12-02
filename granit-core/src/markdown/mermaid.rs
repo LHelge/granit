@@ -1,7 +1,7 @@
 //! Mermaid diagrams to SVG, in pure Rust with `merman` (no mermaid.js).
 //!
-//! [`render_mermaid`] turns the source of a fenced ` ```mermaid ` block into
-//! a standalone SVG document coloured by a [`MermaidTheme`]. The host draws
+//! [`MermaidTheme::render`] turns the source of a fenced ` ```mermaid `
+//! block into a standalone SVG document in that theme's colours. The host draws
 //! it: the app's note view rasterizes it through GPUI's `SvgRenderer`
 //! (resvg), which is why every label is SVG `<text>` (`htmlLabels` off, also
 //! per diagram type): resvg draws no `foreignObject`, which is where Mermaid
@@ -23,9 +23,12 @@
 //! (a 1,500-node flowchart is refused in milliseconds). An invalid diagram
 //! is a [`MermaidError`], never a panic; the host then shows the source.
 //!
+//! merman's failures become [`MermaidError`]s through its `From` impl.
+//!
 //! Slides draw diagrams with the same renderer: `slides` is the variant
 //! whose SVG is inlined in the presentation page and coloured by the
-//! slide's CSS custom properties.
+//! slide's CSS custom properties; an SVG it cannot inline is
+//! [`MermaidError::Svg`].
 //!
 //! The diagram types compiled in are the `diagram-*` features of the
 //! `merman` dependency in this crate's `Cargo.toml`; a type left out is
@@ -42,16 +45,15 @@ use merman::{
 use serde_json::{json, Map, Value};
 
 mod slides;
-pub(crate) use slides::forget_slide_time_outs;
-pub(super) use slides::render_slide_mermaid;
+pub(super) use slides::{forget_slide_time_outs, render_slide_mermaid};
 
 /// A diagram source longer than this many bytes is not rendered: notes hold
 /// diagrams a screen or two high, and a huge paste must not keep a
 /// background thread busy.
-pub const MAX_MERMAID_BYTES: usize = 32 * 1024;
+const MAX_MERMAID_BYTES: usize = 32 * 1024;
 
 /// How long one render may take. Ordinary diagrams take 1–10 ms.
-pub const MERMAID_DEADLINE: Duration = Duration::from_secs(2);
+const MERMAID_DEADLINE: Duration = Duration::from_secs(2);
 
 /// The font of diagram labels: Mermaid's default list. merman sizes each
 /// label's box from its own width tables for this font, so another font
@@ -86,10 +88,10 @@ pub struct MermaidTheme {
 /// Why a diagram was not rendered.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum MermaidError {
-    /// The source is longer than [`MAX_MERMAID_BYTES`].
+    /// The source is longer than the limit (32 KiB).
     #[error("the diagram is longer than {MAX_MERMAID_BYTES} bytes")]
     TooLong,
-    /// Rendering took longer than [`MERMAID_DEADLINE`].
+    /// Rendering took longer than its deadline.
     #[error("the diagram took too long to render")]
     TimedOut,
     /// The diagram exceeds one of merman's resource limits.
@@ -99,21 +101,61 @@ pub enum MermaidError {
     /// parser's message, naming the diagram type when it was detected.
     #[error("{0}")]
     Invalid(String),
+    /// A slide diagram rendered, but its SVG is not inlined in the page.
+    #[error(transparent)]
+    Svg(#[from] slides::SvgError),
 }
 
-/// Render `source` (a fenced block's content) to a standalone SVG document
-/// drawn with `theme`. Blocking (1–10 ms for an ordinary diagram, at most
-/// [`MERMAID_DEADLINE`]); call it off the UI thread.
-pub fn render_mermaid(source: &str, theme: &MermaidTheme) -> Result<String, MermaidError> {
-    render_svg(
-        source,
-        &renderer_for(theme),
-        SvgRequest::default(),
-        MERMAID_DEADLINE,
-    )
+impl From<RenderError> for MermaidError {
+    fn from(err: RenderError) -> Self {
+        match err {
+            RenderError::Cancelled(_) => MermaidError::TimedOut,
+            RenderError::ResourceLimitExceeded(limit) => MermaidError::TooLarge(limit.to_string()),
+            other => MermaidError::Invalid(other.to_string()),
+        }
+    }
 }
 
-/// The layout size in px of a diagram [`render_mermaid`] rendered: the
+impl MermaidTheme {
+    /// Render `source` (a fenced block's content) to a standalone SVG
+    /// document drawn in this theme. Blocking (1–10 ms for an ordinary
+    /// diagram, at most 2 s); call it off the UI thread.
+    pub fn render(&self, source: &str) -> Result<String, MermaidError> {
+        render_svg(
+            source,
+            &self.renderer(),
+            SvgRequest::default(),
+            MERMAID_DEADLINE,
+        )
+    }
+
+    /// The renderer of this theme: the cached one ([`RENDERER`]) when the
+    /// last render was in this theme, else a new one, which is cached.
+    fn renderer(&self) -> Renderer {
+        let mut cached = RENDERER.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some((cached_theme, renderer)) = cached.as_ref() {
+            if cached_theme == self {
+                return renderer.clone();
+            }
+        }
+        let renderer = Renderer::new().with_presentation_engine(
+            MermaidEngine::new()
+                .with_site_config(SourcePresentationConfig::from_value(self.site_config())),
+        );
+        *cached = Some((self.clone(), renderer.clone()));
+        renderer
+    }
+
+    /// The host-owned Mermaid configuration: SVG text labels and the `base`
+    /// theme with this theme's colours.
+    fn site_config(&self) -> Value {
+        site_config_with(self.dark, &self.font_family, |slot| {
+            slot.of(self).to_string()
+        })
+    }
+}
+
+/// The layout size in px of a diagram [`MermaidTheme::render`] rendered: the
 /// root `<svg>`'s `viewBox` (merman writes `width="100%"`), else its
 /// numeric `width` and `height`. `None` when neither gives a positive size.
 /// A host that rasterizes with a size cap (GPUI's is 8192 px a side) draws
@@ -164,18 +206,9 @@ fn render_svg(
         SvgEnvironment::deterministic().with_resource_policy(RenderResourcePolicy::interactive());
     request.pipeline = Some(SvgPipeline::resvg_safe());
     let control = OperationControl::new().with_deadline(deadline);
-    match renderer.render(RenderRequest::svg(source, control, request)) {
-        Ok(RenderOutput::Svg(Some(svg))) => Ok(svg.svg().to_string()),
-        Ok(_) => Err(MermaidError::Invalid(RenderError::NoDiagram.to_string())),
-        Err(err) => Err(classify(err)),
-    }
-}
-
-fn classify(err: RenderError) -> MermaidError {
-    match err {
-        RenderError::Cancelled(_) => MermaidError::TimedOut,
-        RenderError::ResourceLimitExceeded(limit) => MermaidError::TooLarge(limit.to_string()),
-        other => MermaidError::Invalid(other.to_string()),
+    match renderer.render(RenderRequest::svg(source, control, request))? {
+        RenderOutput::Svg(Some(svg)) => Ok(svg.svg().to_string()),
+        _ => Err(MermaidError::Invalid(RenderError::NoDiagram.to_string())),
     }
 }
 
@@ -185,30 +218,7 @@ fn classify(err: RenderError) -> MermaidError {
 static RENDERER: LazyLock<Mutex<Option<(MermaidTheme, Renderer)>>> =
     LazyLock::new(|| Mutex::new(None));
 
-fn renderer_for(theme: &MermaidTheme) -> Renderer {
-    let mut cached = RENDERER.lock().unwrap_or_else(|err| err.into_inner());
-    if let Some((cached_theme, renderer)) = cached.as_ref() {
-        if cached_theme == theme {
-            return renderer.clone();
-        }
-    }
-    let renderer = Renderer::new().with_presentation_engine(
-        MermaidEngine::new()
-            .with_site_config(SourcePresentationConfig::from_value(site_config(theme))),
-    );
-    *cached = Some((theme.clone(), renderer.clone()));
-    renderer
-}
-
-/// The host-owned Mermaid configuration: SVG text labels and the `base`
-/// theme with `theme`'s colours.
-fn site_config(theme: &MermaidTheme) -> Value {
-    site_config_with(theme.dark, &theme.font_family, |slot| {
-        slot.of(theme).to_string()
-    })
-}
-
-/// [`site_config`] with the colour of each [`Slot`] from `colour`; the
+/// [`MermaidTheme::site_config`] with the colour of each [`Slot`] from `colour`; the
 /// slide variant passes marker colours (`slides`). The `themeVariables`
 /// object is the config's `"themeVariables"` member, for a caller to add to.
 fn site_config_with(dark: bool, font_family: &str, colour: impl Fn(Slot) -> String) -> Value {
@@ -380,11 +390,11 @@ mod tests {
 
     #[test]
     fn a_flowchart_renders_to_svg_with_text_labels_in_the_theme() {
-        let svg = render_mermaid(
-            "flowchart TD\n  A[Open a cave] --> B{Config?}\n  B -->|\"a <b> & c\"| C[Done]\n",
-            &mocha(),
-        )
-        .expect("a valid flowchart");
+        let svg = mocha()
+            .render(
+                "flowchart TD\n  A[Open a cave] --> B{Config?}\n  B -->|\"a <b> & c\"| C[Done]\n",
+            )
+            .expect("a valid flowchart");
         assert!(svg.starts_with("<svg"), "{svg}");
         // Labels are SVG text, a `<tspan>` per word.
         assert!(svg.contains("<text"), "{svg}");
@@ -402,7 +412,7 @@ mod tests {
 
     #[test]
     fn the_size_is_the_svgs_layout_size() {
-        let svg = render_mermaid("flowchart TD\n  A --> B\n", &mocha()).unwrap();
+        let svg = mocha().render("flowchart TD\n  A --> B\n").unwrap();
         let (width, height) = mermaid_svg_size(&svg).expect("a size");
         assert!(width > 10. && height > 10., "{width}x{height}");
         assert_eq!(
@@ -422,14 +432,14 @@ mod tests {
         let theme = mocha();
         let broken = "flowchart TD\n    A[unclosed --> B{{\n    --> --> C\n    subgraph\n";
         assert!(matches!(
-            render_mermaid(broken, &theme),
+            theme.render(broken),
             Err(MermaidError::Invalid(_))
         ));
         assert!(matches!(
-            render_mermaid("this is no diagram", &theme),
+            theme.render("this is no diagram"),
             Err(MermaidError::Invalid(_))
         ));
-        assert!(render_mermaid("", &theme).is_err());
+        assert!(theme.render("").is_err());
     }
 
     #[test]
@@ -438,10 +448,7 @@ mod tests {
         while source.len() <= MAX_MERMAID_BYTES {
             source.push_str("  A --> B\n");
         }
-        assert_eq!(
-            render_mermaid(&source, &mocha()),
-            Err(MermaidError::TooLong)
-        );
+        assert_eq!(mocha().render(&source), Err(MermaidError::TooLong));
     }
 
     #[test]
@@ -452,7 +459,7 @@ mod tests {
         }
         assert!(source.len() <= MAX_MERMAID_BYTES);
         let started = std::time::Instant::now();
-        assert!(render_mermaid(&source, &mocha()).is_err());
+        assert!(mocha().render(&source).is_err());
         assert!(started.elapsed() <= MERMAID_DEADLINE + Duration::from_secs(1));
     }
 
@@ -473,8 +480,9 @@ mod tests {
             "journey\n  title T\n  section S\n    Write: 5: Me\n",
         ];
         for source in samples {
-            let svg =
-                render_mermaid(source, &mocha()).unwrap_or_else(|err| panic!("{source}: {err}"));
+            let svg = mocha()
+                .render(source)
+                .unwrap_or_else(|err| panic!("{source}: {err}"));
             assert!(!svg.contains("foreignObject"), "{source}: {svg}");
             assert!(!svg.contains("<script"), "{source}");
         }

@@ -1,14 +1,15 @@
 ---
 id: duj.ub
 title: "Tidy the diagram and slide internals: conversions as traits, one deck type, a narrower API"
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:03.270791948Z"
-updated: "2026-12-02T20:19:03.270791948Z"
+updated: "2026-12-02T22:15:24.072457089Z"
 tags:
   - backend
 depends_on:
   - duj.z5
+attempts: 1
 ---
 
 ## Summary

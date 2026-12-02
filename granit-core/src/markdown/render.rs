@@ -548,7 +548,8 @@ mod tests {
     fn test_relative_image_resolves_against_note_directory() {
         let html = Markdown::new("![logo](img/logo.png)")
             .with_image_base("projects/alpha")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         let expected = crate::urls::cave_file_url("projects/alpha/img/logo.png");
@@ -563,7 +564,8 @@ mod tests {
     fn test_image_at_cave_root_and_leading_slash() {
         let root = Markdown::new("![](logo.png)")
             .with_image_base("")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         assert!(
@@ -573,7 +575,8 @@ mod tests {
 
         let absolute = Markdown::new("![](/assets/logo.png)")
             .with_image_base("deep/folder")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         assert!(
@@ -586,7 +589,8 @@ mod tests {
     fn test_image_parent_segments_fold_and_cannot_escape_root() {
         let html = Markdown::new("![](../shared/a.png)")
             .with_image_base("sub")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         assert!(
@@ -598,7 +602,8 @@ mod tests {
         // than mapped onto some unrelated cave file.
         let escaped = Markdown::new("![](../../etc/passwd)")
             .with_image_base("sub")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         assert!(
@@ -611,7 +616,8 @@ mod tests {
     fn test_image_with_encoded_name_is_encoded_once() {
         let html = Markdown::new("![](my%20img.png) ![](<my img.png>)")
             .with_image_base("")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         let expected = crate::urls::cave_file_url("my img.png");
@@ -624,7 +630,8 @@ mod tests {
         let md = "![](https://example.com/a.png) ![](http://x/b.png) ![](data:image/png;base64,AAAA) ![](//cdn/c.png)";
         let html = Markdown::new(md)
             .with_image_base("sub")
-            .render_slides()
+            .render_deck("t", None)
+            .slides
             .remove(0)
             .html;
         assert!(
@@ -659,7 +666,11 @@ mod tests {
 
     #[test]
     fn test_images_untouched_without_image_base() {
-        let html = Markdown::new("![](img.png)").render_slides().remove(0).html;
+        let html = Markdown::new("![](img.png)")
+            .render_deck("t", None)
+            .slides
+            .remove(0)
+            .html;
         assert!(html.contains(r#"src="img.png""#), "got: {html}");
     }
 

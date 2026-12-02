@@ -23,7 +23,7 @@ use super::Markdown;
 /// (all-MiniLM-L6-v2) reads at most 512 tokens and was trained on far
 /// shorter texts; 200 words of prose are about 260 of its tokens, which
 /// leaves room for the title and heading prefix the index adds.
-pub const PASSAGE_WORDS: usize = 200;
+const PASSAGE_WORDS: usize = 200;
 
 /// One passage of a body.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,7 +74,7 @@ impl Section {
 }
 
 impl Markdown<'_> {
-    /// Split the body into passages of at most [`PASSAGE_WORDS`] words, in
+    /// Split the body into passages of at most 200 words, in
     /// document order (see the module docs); their lines count in the body.
     /// A body without text has none.
     pub fn passages(&self) -> Vec<Passage> {
