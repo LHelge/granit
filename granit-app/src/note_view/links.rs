@@ -106,16 +106,17 @@ impl TagCompletion {
 
 /// What is being completed at `cursor`: the `[[` link being typed, else
 /// the `> [!` alert marker, else the inline `#tag` (the core's
+/// [`LinkSpans::link_query`], [`LinkSpans::alert_query`] and
 /// [`LinkSpans::tag_query`]), with its start offset and the typed query.
 fn completion_query(
     text: &str,
     spans: &LinkSpans,
     cursor: usize,
 ) -> Option<(CompletionKind, usize, String)> {
-    if let Some(query) = wiki_links::link_query(text, spans, cursor) {
-        return Some((CompletionKind::Link, query.start, query.query));
+    if let Some(query) = spans.link_query(text, cursor) {
+        return Some((CompletionKind::Link, query.start, query.typed));
     }
-    if let Some(query) = alerts::alert_query(text, spans, cursor) {
+    if let Some(query) = spans.alert_query(text, cursor) {
         return Some((CompletionKind::Alert, query.start, query.typed));
     }
     spans

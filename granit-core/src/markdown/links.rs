@@ -1,11 +1,16 @@
-//! Where a body's wiki-links, code, heading anchors and inline `#tags` are,
-//! as byte ranges, for an editor that marks, follows and completes links in
-//! the raw text.
+//! Where a body's wiki-links, images, code, heading anchors and inline
+//! `#tags` are, as byte ranges, for an editor that marks, follows and
+//! completes links and shows images in the raw text.
 //!
 //! One pulldown-cmark pass with the renderer's options, so the editor, the
 //! backlink index ([`Markdown::wiki_link_targets`]), the anchor index
 //! ([`Markdown::anchor_ids`]), the tag index ([`Markdown::all_tags`]) and
 //! link renaming see the same links and tags.
+//!
+//! What is being typed at a caret is asked of the spans too
+//! ([`LinkSpans::link_query`], [`LinkSpans::tag_query`] and, in
+//! `alerts.rs`, [`LinkSpans::alert_query`]), so an editor completes nothing
+//! the reader would show as code.
 
 use std::ops::Range;
 
@@ -20,6 +25,8 @@ use super::Markdown;
 pub struct LinkSpans {
     /// `[[target]]` and `[[target|label]]` outside code and raw HTML.
     pub links: Vec<WikiLinkSpan>,
+    /// Inline images, `![alt](src)`, outside code and raw HTML.
+    pub images: Vec<ImageSpan>,
     /// Where wiki-link syntax is literal text: code blocks (fences
     /// included), inline code spans (backticks included) and raw HTML
     /// blocks. Sorted and non-overlapping.
@@ -53,6 +60,29 @@ pub struct TagQuery {
     /// a written tag, the caret for a bare `#`.
     pub name_end: usize,
     /// The name typed between the `#` and the caret (empty for a bare `#`).
+    pub typed: String,
+}
+
+/// One inline image, `![alt](src)`. A reference-style image
+/// (`![alt][ref]`) is none: its source is not written where it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageSpan {
+    /// The whole image, `![` to `)`.
+    pub range: Range<usize>,
+    /// The source as written between the parentheses, trimmed: angle
+    /// brackets and a title included (`<my image.png>`, `a.png "Title"`),
+    /// the form an editor hands its image provider and
+    /// [`super::cave_image_path`] takes.
+    pub source: String,
+}
+
+/// An unclosed `[[` before a caret: the wiki-link being typed
+/// ([`LinkSpans::link_query`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LinkQuery {
+    /// Byte offset of the first `[` of the `[[`.
+    pub start: usize,
+    /// What has been typed between the `[[` and the caret.
     pub typed: String,
 }
 
@@ -185,6 +215,30 @@ impl LinkSpans {
             .map(|anchor| anchor.range.start)
     }
 
+    /// The wiki-link being typed at `cursor` in `text`, the text these spans
+    /// were found in: the last `[[` on the caret's line before the caret,
+    /// with no `]` or `|` between it and the caret, and not in code or raw
+    /// HTML. A caret inside a character counts from that character's start.
+    /// `None` when no link is being typed.
+    pub fn link_query(&self, text: &str, cursor: usize) -> Option<LinkQuery> {
+        let cursor = floor_char_boundary(text, cursor);
+        let line_start = text[..cursor].rfind('\n').map_or(0, |at| at + 1);
+        let before = &text[line_start..cursor];
+        let open = before.rfind("[[")?;
+        let typed = &before[open + 2..];
+        if typed.contains([']', '|']) {
+            return None;
+        }
+        let start = line_start + open;
+        if self.in_code(start) {
+            return None;
+        }
+        Some(LinkQuery {
+            start,
+            typed: typed.to_string(),
+        })
+    }
+
     /// The inline `#tag` being typed at `cursor` in `text`, the text these
     /// spans were found in (it is passed again because the spans do not
     /// keep it): the caret stands right after a `#` and tag characters, and
@@ -241,6 +295,25 @@ impl LinkSpans {
     }
 }
 
+/// `offset` clamped to `text` and moved down to a character boundary.
+fn floor_char_boundary(text: &str, offset: usize) -> usize {
+    let mut offset = offset.min(text.len());
+    while !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    offset
+}
+
+/// The source of the inline image `![alt](src)` ending at `end`, whose alt
+/// text ends at or before `alt_end`: what stands between the `](` and the
+/// closing `)`, trimmed.
+fn image_source(text: &str, alt_end: usize, end: usize) -> Option<String> {
+    let rest = text.get(alt_end..end)?;
+    let open = rest.find("](")?;
+    let inner = rest[open + 2..].strip_suffix(')')?;
+    Some(inner.trim().to_string())
+}
+
 /// The options every wiki-link aware pass parses with: the renderer's.
 pub(super) fn link_options() -> Options {
     let mut options = base_options();
@@ -249,8 +322,8 @@ pub(super) fn link_options() -> Options {
 }
 
 impl Markdown<'_> {
-    /// Find the wiki-links, code, heading anchors and inline `#tags` of the
-    /// body. Offsets are into [`Self::body`].
+    /// Find the wiki-links, inline images, code, heading anchors and inline
+    /// `#tags` of the body. Offsets are into [`Self::body`].
     pub fn link_spans(&self) -> LinkSpans {
         let text = self.body();
         let mut spans = LinkSpans::default();
@@ -259,12 +332,36 @@ impl Markdown<'_> {
         let mut covered_until = 0;
         // Inside a link or image (its text and destination hold no tags).
         let mut link_depth = 0usize;
+        // The images open around the current event: whether each is inline,
+        // and where the last event of its alt text ended so far.
+        let mut images: Vec<(bool, usize)> = Vec::new();
         // The plain text outside links, as runs of adjacent text events
         // whose source is their text (an entity or escape is not).
         let mut runs: Vec<Range<usize>> = Vec::new();
         for (event, range) in Parser::new_ext(text, link_options()).into_offset_iter() {
             if range.start < covered_until {
                 continue;
+            }
+            if let Some((_, alt_end)) = images.last_mut() {
+                if !matches!(event, Event::End(TagEnd::Image)) {
+                    *alt_end = (*alt_end).max(range.end);
+                }
+            }
+            match &event {
+                Event::Start(Tag::Image { link_type, .. }) => {
+                    images.push((*link_type == LinkType::Inline, range.start + 2));
+                }
+                Event::End(TagEnd::Image) => {
+                    if let Some((true, alt_end)) = images.pop() {
+                        if let Some(source) = image_source(text, alt_end, range.end) {
+                            spans.images.push(ImageSpan {
+                                range: range.clone(),
+                                source,
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
             match &event {
                 Event::Start(Tag::Link { .. } | Tag::Image { .. }) => link_depth += 1,
@@ -728,6 +825,89 @@ mod tests {
         ] {
             assert_eq!(tag_query(text, cursor), None, "{text:?} at {cursor}");
         }
+    }
+
+    fn link_query(text: &str, cursor: usize) -> Option<LinkQuery> {
+        link_spans(text).link_query(text, cursor)
+    }
+
+    #[test]
+    fn link_query_finds_the_unclosed_link_before_the_caret() {
+        let text = "See [[Räk";
+        assert_eq!(
+            link_query(text, text.len()),
+            Some(LinkQuery {
+                start: 4,
+                typed: "Räk".into()
+            })
+        );
+        assert_eq!(link_query("x [[", 4).unwrap().typed, "");
+        assert_eq!(
+            link_query("[[Long note f", 13).unwrap().typed,
+            "Long note f"
+        );
+        assert_eq!(link_query("[[ab]]", 4).unwrap().typed, "ab");
+        // A mid-character caret snaps down instead of panicking.
+        assert_eq!(link_query("[[å", 3).unwrap().typed, "");
+    }
+
+    #[test]
+    fn link_query_ends_at_a_bracket_a_pipe_or_a_line_break() {
+        assert_eq!(link_query("[[a]] b", 7), None);
+        assert_eq!(link_query("[[a|b", 5), None);
+        assert_eq!(link_query("[[a\nb", 5), None);
+        assert_eq!(link_query("plain", 5), None);
+    }
+
+    #[test]
+    fn link_query_is_off_inside_code() {
+        assert_eq!(link_query("`[[a` b`", 4), None);
+        assert_eq!(link_query("```\n[[a", 7), None);
+        let fenced = "```\nx\n```\n[[a";
+        assert!(link_query(fenced, fenced.len()).is_some());
+        // An unclosed backtick is not code.
+        assert!(link_query("`[[a", 4).is_some());
+        // Indented code and a code span wrapping onto the caret's line.
+        let indented = "Para\n\n    [[a";
+        assert_eq!(link_query(indented, indented.len()), None);
+        assert_eq!(link_query("`x\n[[a` y", 6), None);
+        // Nor in raw HTML, where the renderer links nothing either.
+        assert_eq!(link_query("<div>\n[[a\n</div>\n", 9), None);
+    }
+
+    fn image_sources(text: &str) -> Vec<String> {
+        link_spans(text)
+            .images
+            .into_iter()
+            .map(|image| image.source)
+            .collect()
+    }
+
+    #[test]
+    fn images_carry_their_source_as_written() {
+        let text = "![a](one.png)\nText ![b](two.png \"t\") and ![](three.svg){width=40}\n\
+                    ![c](<my image.png>) [![d](linked.png)](https://x.se) ![*e* `f`](six.png)\n\
+                    ![no close](x\n[not](image.png)\n";
+        assert_eq!(
+            image_sources(text),
+            [
+                "one.png",
+                "two.png \"t\"",
+                "three.svg",
+                "<my image.png>",
+                "linked.png",
+                "six.png"
+            ]
+        );
+        let spans = link_spans(text);
+        assert_eq!(&text[spans.images[0].range.clone()], "![a](one.png)");
+    }
+
+    #[test]
+    fn no_image_in_code_html_or_by_reference() {
+        let text = "`![code](a.png)`\n\n```\n![fenced](b.png)\n```\n\n    ![indented](c.png)\n\n\
+                    <div>\n![html](d.png)\n</div>\n\n![ref][r]\n\n[r]: e.png\n\nThen ![ok](f.png)\n";
+        assert_eq!(image_sources(text), ["f.png"]);
     }
 
     #[test]

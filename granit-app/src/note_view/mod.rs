@@ -1030,10 +1030,14 @@ impl NoteView {
         let (Note::Loaded(loaded), Some(editor)) = (&self.note, &self.editor) else {
             return;
         };
-        let text = editor.read(cx).text();
-        let paths = self
-            .image_cache
-            .request(&loaded.images, &images::image_sources(text));
+        // The spans the links were found in: no second parse per edit.
+        let spans = self.link_spans.get(editor.read(cx).text());
+        let sources: Vec<&str> = spans
+            .images
+            .iter()
+            .map(|image| image.source.as_str())
+            .collect();
+        let paths = self.image_cache.request(&loaded.images, &sources);
         for path in paths {
             let cave = loaded.cave.clone();
             let svg = cx.svg_renderer();

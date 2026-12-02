@@ -1,10 +1,11 @@
 //! Wiki-link logic of the editor, kept free of GPUI so it can be tested
-//! without a window: the unclosed `[[` before the caret, completion
+//! without a window: the parsed spans of the editor's text, completion
 //! candidates and their ranking, and the edit that accepts a completion.
 //!
-//! Where links, code and heading anchors are comes from granit-core
-//! ([`Markdown::link_spans`]), so the editor agrees with the renderer, the
-//! backlinks and the broken-link list.
+//! Where links, images, code and heading anchors are, and which `[[` is
+//! being typed at the caret ([`LinkSpans::link_query`]), comes from
+//! granit-core ([`Markdown::link_spans`]), so the editor agrees with the
+//! renderer, the backlinks and the broken-link list.
 //!
 //! Every offset is a byte offset into the note body, like the editor's.
 
@@ -16,7 +17,7 @@ use granit_core::cave::Cave;
 use granit_core::markdown::{LinkSpans, Markdown};
 
 /// The [`LinkSpans`] of the last text asked for, so the several lookups of
-/// one edit (broken links, completion) parse the body once.
+/// one edit (broken links, completion, images) parse the body once.
 #[derive(Default)]
 pub struct SpanCache {
     text: String,
@@ -33,37 +34,6 @@ impl SpanCache {
         }
         self.spans.clone()
     }
-}
-
-/// An unclosed `[[` before the caret: the link being typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct LinkQuery {
-    /// Byte offset of the first `[` of the `[[`.
-    pub start: usize,
-    /// What has been typed between the `[[` and the caret.
-    pub query: String,
-}
-
-/// The link being typed at `cursor`: the last `[[` on the caret's line
-/// before the caret, with no `]` or `|` between it and the caret, and not
-/// inside code (`spans` are those of `text`). `None` when there is none.
-pub fn link_query(text: &str, spans: &LinkSpans, cursor: usize) -> Option<LinkQuery> {
-    let cursor = floor_char_boundary(text, cursor);
-    let line_start = text[..cursor].rfind('\n').map_or(0, |i| i + 1);
-    let before = &text[line_start..cursor];
-    let open = before.rfind("[[")?;
-    let typed = &before[open + 2..];
-    if typed.contains([']', '|']) {
-        return None;
-    }
-    let start = line_start + open;
-    if spans.in_code(start) {
-        return None;
-    }
-    Some(LinkQuery {
-        start,
-        query: typed.to_string(),
-    })
 }
 
 /// The edit that accepts `label` for the link opened at `start`: replace
@@ -310,48 +280,6 @@ mod tests {
 
     fn labels(candidates: &[Candidate]) -> Vec<&str> {
         candidates.iter().map(|c| c.label.as_str()).collect()
-    }
-
-    fn query(text: &str, cursor: usize) -> Option<LinkQuery> {
-        link_query(text, &Markdown::body_only(text).link_spans(), cursor)
-    }
-
-    #[test]
-    fn link_query_finds_the_unclosed_link_before_the_caret() {
-        let text = "See [[Räk";
-        assert_eq!(
-            query(text, text.len()),
-            Some(LinkQuery {
-                start: 4,
-                query: "Räk".into()
-            })
-        );
-        assert_eq!(query("x [[", 4).unwrap().query, "");
-        assert_eq!(query("[[Long note f", 13).unwrap().query, "Long note f");
-        assert_eq!(query("[[a]] b", 7), None);
-        assert_eq!(query("[[a|b", 5), None);
-        assert_eq!(query("[[a\nb", 5), None);
-        assert_eq!(query("[[ab]]", 4).unwrap().query, "ab");
-        // A mid-character caret snaps down instead of panicking.
-        assert_eq!(query("[[å", 3).unwrap().query, "");
-    }
-
-    #[test]
-    fn link_query_is_off_inside_code() {
-        assert_eq!(query("`[[a` b`", 4), None);
-        assert_eq!(query("```\n[[a", 7), None);
-        let fenced = "```\nx\n```\n[[a";
-        assert!(query(fenced, fenced.len()).is_some());
-        // An unclosed backtick is not code.
-        assert!(query("`[[a", 4).is_some());
-        // Indented code and a code span wrapping onto the caret's line.
-        let indented = "Para\n\n    [[a";
-        assert_eq!(query(indented, indented.len()), None);
-        let wrapped = "`x\n[[a` y";
-        assert_eq!(query(wrapped, 6), None);
-        // Nor in raw HTML, where the renderer links nothing either.
-        let html = "<div>\n[[a\n</div>\n";
-        assert_eq!(query(html, 9), None);
     }
 
     #[test]

@@ -1,6 +1,12 @@
 //! Images in notes: `![alt](src)` sources resolved against the note's
 //! directory, decoded off the UI thread and cached for the editor.
 //!
+//! Which images a note has comes from the core's parse
+//! ([`granit_core::markdown::LinkSpans::images`], the spans the note view
+//! already keeps for links), so an image written in code is not loaded; a
+//! source resolves through [`cave_image_path`], which reads it as written
+//! (angle brackets, a title).
+//!
 //! The editor asks its image provider for a decoded image while it lays
 //! out, so the provider only reads the cache; [`ImageCache::request`]
 //! starts the decoding of sources it has not seen, and the note view
@@ -29,45 +35,9 @@ impl ImageBase {
     /// The file `src` (as written between the parentheses of `![alt](src)`)
     /// points at, or `None` for a remote or out-of-cave source.
     pub fn resolve(&self, src: &str) -> Option<PathBuf> {
-        let relative = cave_image_path(&self.note_dir, link_destination(src))?;
+        let relative = cave_image_path(&self.note_dir, src)?;
         Some(self.cave.join(relative))
     }
-}
-
-/// The link destination of a raw `(src)`: `<a b.png>` without the angle
-/// brackets, or the part before an optional `"title"`.
-fn link_destination(src: &str) -> &str {
-    let src = src.trim();
-    if let Some(inner) = src.strip_prefix('<') {
-        return inner.split_once('>').map_or(inner, |(dest, _)| dest);
-    }
-    src.split_once([' ', '\t']).map_or(src, |(dest, _)| dest)
-}
-
-/// The raw `src` of every `![alt](src)` in `text`, the way the editor
-/// passes it to the image provider: the text between `](` and the next `)`,
-/// trimmed.
-pub fn image_sources(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let mut rest = line;
-        while let Some(at) = rest.find("![") {
-            rest = &rest[at + 2..];
-            let Some(close_alt) = rest.find("](") else {
-                break;
-            };
-            let after = &rest[close_alt + 2..];
-            let Some(close) = after.find(')') else {
-                break;
-            };
-            let src = after[..close].trim();
-            if !src.is_empty() {
-                out.push(src);
-            }
-            rest = &after[close + 1..];
-        }
-    }
-    out
 }
 
 /// The format of an image file, from its extension.
@@ -240,16 +210,6 @@ mod tests {
         assert_eq!(base("").resolve("../escape.png"), None);
         assert_eq!(sub.resolve("https://example.com/a.png"), None);
         assert_eq!(sub.resolve("data:image/png;base64,AA"), None);
-    }
-
-    #[test]
-    fn sources_are_found_on_every_line() {
-        let text = "![a](one.png)\nText ![b](two.png \"t\") and ![](three.svg){width=40}\n\
-                    ![no close](x\n`![code](four.png)` [not](image.png)\n";
-        assert_eq!(
-            image_sources(text),
-            ["one.png", "two.png \"t\"", "three.svg", "four.png"]
-        );
     }
 
     #[test]
