@@ -1,13 +1,14 @@
 ---
 id: duj.wg
 title: Build the search index only from a scanned cave, off the async runtime
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.115261803Z"
-updated: "2026-12-02T20:16:06.115261803Z"
+updated: "2026-12-02T20:50:01.835588024Z"
 tags:
   - agent
   - backend
+attempts: 1
 ---
 
 ## Summary
