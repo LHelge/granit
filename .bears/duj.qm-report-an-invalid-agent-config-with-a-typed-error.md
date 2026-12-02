@@ -1,15 +1,16 @@
 ---
 id: duj.qm
 title: Report an invalid agent config with a typed error
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:51.876111150Z"
-updated: "2026-12-02T20:17:51.876111150Z"
+updated: "2026-12-02T21:04:27.424450141Z"
 tags:
   - backend
   - agent
 depends_on:
   - duj.9a
+attempts: 1
 ---
 
 ## Summary

@@ -374,7 +374,10 @@ impl ProviderEntry {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    /// Checks that the provider has what it needs to connect: an API key
+    /// that is not blank for every provider but Ollama, and a base URL for
+    /// the OpenAI-compatible one.
+    pub fn validate(&self) -> Result<(), ConfigError> {
         let label = self.provider.label();
         match &self.provider {
             ProviderConfig::Ollama { .. } => Ok(()),
@@ -386,12 +389,40 @@ impl ProviderEntry {
             ProviderConfig::OpenAiCompatible { api_key, base_url } => {
                 validate_api_key(label, api_key)?;
                 if base_url.trim().is_empty() {
-                    return Err(format!("{label} provider requires a base URL"));
+                    return Err(ConfigError::MissingBaseUrl { provider: label });
                 }
                 Ok(())
             }
         }
     }
+}
+
+/// Why an agent config cannot start the agent. The messages are shown in
+/// the settings and never hold a key's value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+pub enum ConfigError {
+    #[error("At least one provider must be configured")]
+    NoProviders,
+    #[error(
+        "Selected provider index {selected} is out of range for {count} configured provider(s)"
+    )]
+    SelectedOutOfRange { selected: usize, count: usize },
+    /// A provider in the list failed its own check; `number` counts from 1,
+    /// as the settings list them.
+    #[error("Provider {number}: {error}")]
+    Provider {
+        number: usize,
+        error: Box<ConfigError>,
+    },
+    /// `provider` is the provider type's label, e.g. "Anthropic".
+    #[error("{provider} provider requires an API key")]
+    MissingApiKey { provider: &'static str },
+    #[error("{provider} provider requires a base URL")]
+    MissingBaseUrl { provider: &'static str },
+    #[error("Max history must be greater than 0")]
+    ZeroMaxHistory,
+    #[error("Max turns must be greater than 0")]
+    ZeroMaxTurns,
 }
 
 /// Configuration for the `web_search` tool: Brave Search with `api_key`,
@@ -698,31 +729,35 @@ impl AgentConfig {
         }
     }
 
-    pub fn validate(&self) -> Result<(), String> {
+    /// Checks that the agent can start from this config: at least one
+    /// provider, the selected one among them, every provider valid
+    /// ([`ProviderEntry::validate`]), and a history and turn limit above 0.
+    /// Reports the first problem found.
+    pub fn validate(&self) -> Result<(), ConfigError> {
         if self.providers.is_empty() {
-            return Err("At least one provider must be configured".to_string());
+            return Err(ConfigError::NoProviders);
         }
 
         if self.selected_provider >= self.providers.len() {
-            return Err(format!(
-                "Selected provider index {} is out of range for {} configured provider(s)",
-                self.selected_provider,
-                self.providers.len()
-            ));
+            return Err(ConfigError::SelectedOutOfRange {
+                selected: self.selected_provider,
+                count: self.providers.len(),
+            });
         }
 
         for (index, entry) in self.providers.iter().enumerate() {
-            entry
-                .validate()
-                .map_err(|err| format!("Provider {}: {err}", index + 1))?;
+            entry.validate().map_err(|error| ConfigError::Provider {
+                number: index + 1,
+                error: Box::new(error),
+            })?;
         }
 
         if self.max_history == 0 {
-            return Err("Max history must be greater than 0".to_string());
+            return Err(ConfigError::ZeroMaxHistory);
         }
 
         if self.max_turns == 0 {
-            return Err("Max turns must be greater than 0".to_string());
+            return Err(ConfigError::ZeroMaxTurns);
         }
 
         Ok(())
@@ -750,9 +785,12 @@ impl Default for AgentConfig {
     }
 }
 
-fn validate_api_key(provider: &str, api_key: &Secret) -> Result<(), String> {
+/// Checks that `api_key` is not blank; `provider` is the type's label the
+/// error names. Free because it serves several `ProviderConfig` variants'
+/// fields, not one type.
+fn validate_api_key(provider: &'static str, api_key: &Secret) -> Result<(), ConfigError> {
     if api_key.is_empty() {
-        return Err(format!("{provider} provider requires an API key"));
+        return Err(ConfigError::MissingApiKey { provider });
     }
 
     Ok(())
@@ -1078,7 +1116,11 @@ mod tests {
                 provider,
             };
             let err = entry.validate().expect_err("an empty key fails");
-            assert_eq!(err, format!("{label} provider requires an API key"));
+            assert_eq!(err, ConfigError::MissingApiKey { provider: label });
+            assert_eq!(
+                err.to_string(),
+                format!("{label} provider requires an API key")
+            );
             entry.provider.set_api_key(key("  "));
             assert!(entry.validate().is_err(), "{kind}: a blank key fails");
             entry.provider.set_api_key(key("sk-test"));
@@ -1347,7 +1389,13 @@ mod tests {
         };
 
         let err = entry.validate().expect_err("validation should fail");
-        assert!(err.contains("requires an API key"));
+        assert_eq!(
+            err,
+            ConfigError::MissingApiKey {
+                provider: "Anthropic"
+            }
+        );
+        assert!(!format!("{err} {err:?}").contains("   "));
     }
 
     #[test]
@@ -1358,7 +1406,8 @@ mod tests {
         };
 
         let err = config.validate().expect_err("validation should fail");
-        assert!(err.contains("At least one provider"));
+        assert_eq!(err, ConfigError::NoProviders);
+        assert_eq!(err.to_string(), "At least one provider must be configured");
     }
 
     #[test]
@@ -1369,7 +1418,64 @@ mod tests {
         };
 
         let err = config.validate().expect_err("validation should fail");
-        assert!(err.contains("out of range"));
+        assert_eq!(
+            err,
+            ConfigError::SelectedOutOfRange {
+                selected: 5,
+                count: config.providers.len()
+            }
+        );
+    }
+
+    #[test]
+    fn an_invalid_provider_is_named_by_its_number_without_its_key() {
+        let config = AgentConfig {
+            providers: vec![
+                ProviderEntry {
+                    name: None,
+                    provider: ProviderConfig::Ollama { base_url: None },
+                },
+                ProviderEntry {
+                    name: None,
+                    provider: ProviderConfig::OpenAiCompatible {
+                        api_key: key("sk-secret-value"),
+                        base_url: " ".to_string(),
+                    },
+                },
+            ],
+            ..AgentConfig::default()
+        };
+
+        let err = config.validate().expect_err("validation should fail");
+        assert_eq!(
+            err,
+            ConfigError::Provider {
+                number: 2,
+                error: Box::new(ConfigError::MissingBaseUrl {
+                    provider: "OpenAI-compatible"
+                }),
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "Provider 2: OpenAI-compatible provider requires a base URL"
+        );
+        assert!(!format!("{err} {err:?}").contains("sk-secret-value"));
+    }
+
+    #[test]
+    fn agent_config_validation_rejects_zero_limits() {
+        let no_history = AgentConfig {
+            max_history: 0,
+            ..AgentConfig::default()
+        };
+        assert_eq!(no_history.validate(), Err(ConfigError::ZeroMaxHistory));
+
+        let no_turns = AgentConfig {
+            max_turns: 0,
+            ..AgentConfig::default()
+        };
+        assert_eq!(no_turns.validate(), Err(ConfigError::ZeroMaxTurns));
     }
 
     #[test]

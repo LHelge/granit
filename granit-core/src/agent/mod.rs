@@ -23,7 +23,9 @@ use granit_types::AttachedNote;
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use granit_types::{AgentConfig, AgentMode, ProviderConfig, ReasoningEffort, ToolCallInfo};
+use granit_types::{
+    AgentConfig, AgentMode, ConfigError, ProviderConfig, ReasoningEffort, ToolCallInfo,
+};
 use rig_agent::tool::server::ToolServer;
 /// A conversation message, as the history and [`FinishedTurn`] hold it.
 pub use rig_core::completion::message::Message;
@@ -111,19 +113,15 @@ impl Agent {
         )?;
 
         if config.max_history == 0 {
-            return Err(AgentError::Build(
-                "Max history must be greater than 0".to_string(),
-            ));
+            return Err(ConfigError::ZeroMaxHistory.into());
         }
 
         if config.max_turns == 0 {
-            return Err(AgentError::Build(
-                "Max turns must be greater than 0".to_string(),
-            ));
+            return Err(ConfigError::ZeroMaxTurns.into());
         }
 
         for provider in &config.providers {
-            provider.validate().map_err(AgentError::Build)?;
+            provider.validate()?;
         }
 
         let model = config
@@ -1381,6 +1379,32 @@ mod tests {
         assert!(
             matches!(err, AgentError::ProviderIndexOutOfRange(5)),
             "Expected ProviderIndexOutOfRange(5), got: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_provider_without_a_key_fails_with_its_config_error() {
+        let config = provider_config(ProviderEntry {
+            name: None,
+            provider: ProviderConfig::Anthropic {
+                api_key: " ".to_string().into(),
+            },
+        });
+        let Err(err) = Agent::from_config(&config, empty_cave(), None) else {
+            panic!("an empty key must not build");
+        };
+        assert!(
+            matches!(
+                err,
+                AgentError::Config(granit_types::ConfigError::MissingApiKey {
+                    provider: "Anthropic"
+                })
+            ),
+            "got: {err}"
+        );
+        assert_eq!(
+            err.to_string(),
+            "Failed to build agent: Anthropic provider requires an API key"
         );
     }
 

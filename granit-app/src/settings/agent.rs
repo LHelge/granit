@@ -464,7 +464,7 @@ pub(super) fn provider_search_hint(config: &AppConfig) -> &'static str {
 
 /// The provider list's header: what is wrong with it, and adding one.
 fn providers_group(ctx: &SettingsCtx, config: &AppConfig) -> SettingGroup {
-    let problem = config.agent.validate().err();
+    let problem = config.agent.validate().err().map(|error| error.to_string());
     let ctx = ctx.clone();
     SettingGroup::new()
         .title("Providers")

@@ -1,7 +1,5 @@
 #[derive(Debug, thiserror::Error, serde::Serialize)]
 pub enum AgentError {
-    #[error("Failed to build agent: {0}")]
-    Build(String),
     #[error("Streaming error: {0}")]
     Stream(String),
     #[error("Streaming timed out: no response for {0} seconds")]
@@ -25,6 +23,9 @@ pub enum AgentError {
     Embedding(String),
     #[error("Task error: {0}")]
     Task(String),
+    /// The agent config does not validate.
+    #[error("Failed to build agent: {0}")]
+    Config(#[from] granit_types::ConfigError),
 }
 
 /// Building a provider client cannot fail since rig 0.43, so the only
