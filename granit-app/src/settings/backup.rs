@@ -215,7 +215,7 @@ impl BackupPanel {
                 self.refresh(cx);
             }
             BackupEvent::BackedUp(Err(err)) => {
-                self.backup_message = Some(Err(err.clone().into()));
+                self.backup_message = Some(Err(err.to_string().into()));
             }
             BackupEvent::RestoreFailed(failed) => {
                 let Some(flow) = &mut self.restore else {
@@ -330,7 +330,7 @@ impl BackupPanel {
                         }
                         Ok("Passphrase set".into())
                     }
-                    Err(err) => Err(err.into()),
+                    Err(err) => Err(err.to_string().into()),
                 });
                 cx.notify();
             })

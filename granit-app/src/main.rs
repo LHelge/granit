@@ -25,7 +25,8 @@
 //! - [`theme`], [`assets`]: Catppuccin themes; icons.
 //! - [`clipboard`]: HTML on the clipboard, which GPUI's cannot hold.
 //! - [`external_links`]: which links found in text may be opened.
-//! - [`last_cave`]: the remembered last-open cave path.
+//! - [`last_cave`]: the remembered last-open cave path, kept in a
+//!   [`json_file::JsonFile`] like the pending update's notes.
 //! - [`updates`]: the self-update and the release notes after one.
 
 // A release build opens no console window on Windows.
@@ -45,6 +46,7 @@ mod events;
 mod explorer;
 mod external_links;
 mod host;
+mod json_file;
 mod last_cave;
 mod note_view;
 mod panels;

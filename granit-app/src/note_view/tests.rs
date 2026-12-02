@@ -1964,7 +1964,8 @@ fn a_task_is_edited_and_renamed_in_the_editor(cx: &mut TestAppContext) {
     // The rendered prompt is the saved one.
     let prompt = cx
         .update(|cx| crate::agent_ops::render_task("brief", "the notes", cx))
-        .unwrap_err();
+        .unwrap_err()
+        .to_string();
     assert!(prompt.contains("active_note"), "no note is open: {prompt}");
     open(&app, "a", cx);
     let prompt = cx

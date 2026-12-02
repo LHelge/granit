@@ -35,6 +35,7 @@ mod notes;
 #[cfg(test)]
 mod tests;
 
+use std::fmt::Display;
 use std::path::PathBuf;
 
 use gpui::{
@@ -120,7 +121,7 @@ impl SettingsView {
             Some(pending) => (pending.text, Some(pending.error.into())),
             None => match config_ops::read_system_prompt(cx) {
                 Ok(text) => (text, None),
-                Err(err) => (String::new(), Some(err.into())),
+                Err(err) => (String::new(), Some(err.to_string().into())),
             },
         };
         let prompt = cx.new(|cx| {
@@ -152,11 +153,11 @@ impl SettingsView {
             // succeeded (a deferred commit, too), so a stale error goes once
             // nothing else waits to be saved.
             cx.subscribe(&ConfigEvents::entity(cx), |this, _, _: &ConfigEvent, cx| {
-                this.report(Ok(()), cx)
+                this.saved(cx)
             }),
             cx.subscribe(
                 &ConfigEvents::entity(cx),
-                |this, _, failed: &ConfigSaveFailed, cx| this.report(Err(failed.0.clone()), cx),
+                |this, _, failed: &ConfigSaveFailed, cx| this.report(Err(&failed.0), cx),
             ),
             // A folder or template made, renamed or removed shows in the
             // pickers.
@@ -257,18 +258,18 @@ impl SettingsView {
     /// and the system prompt. Nothing is written once another cave is open.
     /// A failure is shown and returned (the first, when both fail); what
     /// could not be written stays pending for the next flush.
-    pub fn flush(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    pub fn flush(&mut self, cx: &mut Context<Self>) -> Result<(), CaveError> {
         let config = config_ops::flush_config(cx).map(|_| ());
         let prompt = if self.prompt_commit.is_some() {
             self.flush_prompt(cx)
         } else {
             // A prompt typed earlier that could not be written.
             let result = config_ops::flush_system_prompt(cx);
-            self.report(result.clone(), cx);
+            self.report(result.as_ref().map(|_| ()), cx);
             result
         };
-        if config.is_err() {
-            self.report(config.clone(), cx);
+        if let Err(err) = &config {
+            self.report(Err(err), cx);
         }
         config.and(prompt)
     }
@@ -276,13 +277,13 @@ impl SettingsView {
     /// Write the system prompt if an edit is pending. A failure is shown
     /// and returned; the text stays pending in [`config_ops`], so it is
     /// written (or a cave switch refused) after the view is gone.
-    fn flush_prompt(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    fn flush_prompt(&mut self, cx: &mut Context<Self>) -> Result<(), CaveError> {
         if self.prompt_commit.take().is_none() || Host::cave_path(cx) != self.cave {
             return Ok(());
         }
         let text = self.prompt.read(cx).value().to_string();
         let result = config_ops::write_system_prompt(&text, cx);
-        self.report(result.clone(), cx);
+        self.report(result.as_ref().map(|_| ()), cx);
         result
     }
 
@@ -304,11 +305,20 @@ impl SettingsView {
     /// Show a failed write; a successful one clears the error only once
     /// nothing waits to be saved (an earlier failure still pending stays
     /// shown).
-    fn report(&mut self, result: Result<(), String>, cx: &mut Context<Self>) {
+    fn report(&mut self, result: Result<(), impl Display>, cx: &mut Context<Self>) {
         match result {
-            Err(err) => self.error = Some(err.into()),
-            Ok(()) if !config_ops::has_unsaved(cx) => self.error = None,
-            Ok(()) => {}
+            Err(err) => {
+                self.error = Some(err.to_string().into());
+                cx.notify();
+            }
+            Ok(()) => self.saved(cx),
+        }
+    }
+
+    /// A write succeeded: clear the error once nothing waits to be saved.
+    fn saved(&mut self, cx: &mut Context<Self>) {
+        if !config_ops::has_unsaved(cx) {
+            self.error = None;
         }
         cx.notify();
     }
@@ -419,7 +429,7 @@ impl SettingsCtx {
     }
 
     /// Show the outcome of a write.
-    pub fn report(&self, result: Result<(), String>, cx: &mut App) {
+    pub fn report(&self, result: Result<(), impl Display>, cx: &mut App) {
         self.view
             .update(cx, |view, cx| view.report(result, cx))
             .ok();

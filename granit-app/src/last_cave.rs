@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::json_file::{JsonFile, JsonFileError};
+
 /// The file's name inside the app's config directory.
 const FILE_NAME: &str = "last-cave.json";
 
@@ -16,15 +18,6 @@ const FILE_NAME: &str = "last-cave.json";
 /// for the open cave.
 const TAURI_FILE_NAME: &str = "app-state.json";
 const TAURI_KEY: &str = "active_cave";
-
-#[derive(Debug, thiserror::Error)]
-pub enum LastCaveError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-}
 
 #[derive(Serialize, Deserialize)]
 struct Stored {
@@ -34,7 +27,7 @@ struct Stored {
 /// Where the last-open cave path is kept.
 #[derive(Clone, Debug)]
 pub struct LastCaveStore {
-    file: PathBuf,
+    file: JsonFile,
     /// The Tauri app's store, read once while `file` does not exist.
     tauri_file: Option<PathBuf>,
 }
@@ -54,22 +47,17 @@ impl LastCaveStore {
     /// A store backed by `file`.
     pub fn at(file: PathBuf) -> Self {
         Self {
-            file,
+            file: JsonFile::new(file),
             tauri_file: None,
         }
     }
 
     /// The remembered path, or `None` when nothing is stored yet.
-    pub fn load(&self) -> Result<Option<PathBuf>, LastCaveError> {
-        let json = match std::fs::read(&self.file) {
-            Ok(json) => json,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(self.take_over_from_tauri());
-            }
-            Err(err) => return Err(err.into()),
-        };
-        let stored: Stored = serde_json::from_slice(&json)?;
-        Ok(Some(stored.path))
+    pub fn load(&self) -> Result<Option<PathBuf>, JsonFileError> {
+        Ok(match self.file.load::<Stored>()? {
+            Some(stored) => Some(stored.path),
+            None => self.take_over_from_tauri(),
+        })
     }
 
     /// The cave the Tauri app remembered, saved as this store's own so the
@@ -86,23 +74,15 @@ impl LastCaveStore {
     }
 
     /// Remember `path` as the last-open cave.
-    pub fn save(&self, path: &Path) -> Result<(), LastCaveError> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let json = serde_json::to_vec_pretty(&Stored {
+    pub fn save(&self, path: &Path) -> Result<(), JsonFileError> {
+        self.file.save(&Stored {
             path: path.to_path_buf(),
-        })?;
-        std::fs::write(&self.file, json)?;
-        Ok(())
+        })
     }
 
     /// Forget the remembered path.
-    pub fn clear(&self) -> Result<(), LastCaveError> {
-        match std::fs::remove_file(&self.file) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
-            _ => Ok(()),
-        }
+    pub fn clear(&self) -> Result<(), JsonFileError> {
+        self.file.clear()
     }
 }
 
@@ -180,6 +160,6 @@ mod tests {
         let store = store(&dir);
         store.save(Path::new("/caves/mine")).unwrap();
         std::fs::write(dir.path().join("nested/last-cave.json"), "not json").unwrap();
-        assert!(matches!(store.load(), Err(LastCaveError::Json(_))));
+        assert!(matches!(store.load(), Err(JsonFileError::Parse { .. })));
     }
 }

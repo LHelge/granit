@@ -32,6 +32,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
+use granit_core::cave::CaveError;
 use granit_core::config::{ConfigChange, RagIndexAction};
 use granit_core::open::build_vector_index;
 use granit_types::{AppConfig, DEFAULT_SYSTEM_PROMPT_TEMPLATE};
@@ -79,9 +80,9 @@ impl ConfigEvents {
     }
 }
 
-/// A deferred save ([`edit_config`]) failed; the message says why.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ConfigSaveFailed(pub String);
+/// A deferred save ([`edit_config`]) failed, and why.
+#[derive(Debug)]
+pub struct ConfigSaveFailed(pub CaveError);
 
 impl EventEmitter<ConfigSaveFailed> for ConfigEvents {}
 
@@ -109,11 +110,45 @@ impl Global for GlobalPendingEdits {}
 /// anything changed. On an error (the config file could not be written)
 /// `f` is not applied; edits pending from [`edit_config`] stay in memory,
 /// shown by the settings, and are saved by the next flush that succeeds.
-pub fn update_config(cx: &mut App, f: impl FnOnce(&mut AppConfig)) -> Result<bool, String> {
+pub fn update_config(cx: &mut App, f: impl FnOnce(&mut AppConfig)) -> Result<bool, CaveError> {
+    save_change(f, Announce::Yes, cx)
+}
+
+/// [`update_config`] without the [`ConfigEvent`], for a view that applies
+/// the change itself (the chat's provider, model and mode pickers, and its
+/// visibility). Edits pending from [`edit_config`] are still committed
+/// first, and announced.
+pub fn update_config_quietly(
+    cx: &mut App,
+    f: impl FnOnce(&mut AppConfig),
+) -> Result<bool, CaveError> {
+    save_change(f, Announce::No, cx)
+}
+
+/// Whether [`save_change`] sends a [`ConfigEvent`] for its own change.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Announce {
+    Yes,
+    No,
+}
+
+/// The body of [`update_config`] and [`update_config_quietly`]: commit
+/// pending edits, save the change, keep the RAG index current, and announce
+/// the change when `announce` says so.
+fn save_change(
+    f: impl FnOnce(&mut AppConfig),
+    announce: Announce,
+    cx: &mut App,
+) -> Result<bool, CaveError> {
     flush_config(cx)?;
-    let core = Host::core(cx);
-    let change = core.update_config(f).map_err(|err| err.to_string())?;
-    Ok(apply(change, cx))
+    let Some(change) = Host::core(cx).update_config(f)? else {
+        return Ok(false);
+    };
+    match announce {
+        Announce::Yes => apply(change, cx),
+        Announce::No => apply_to_index(&change, cx),
+    }
+    Ok(true)
 }
 
 /// Change the config with `f` in memory now, so the settings show it, and
@@ -150,7 +185,7 @@ pub fn edit_config(cx: &mut App, f: impl FnOnce(&mut AppConfig)) {
 /// edits stay pending against the config before them, so the next flush
 /// (a later edit, [`update_config`], a cave switch) saves them and still
 /// resets the agent when its config changed.
-pub fn flush_config(cx: &mut App) -> Result<bool, String> {
+pub fn flush_config(cx: &mut App) -> Result<bool, CaveError> {
     let Some(pending) = cx.default_global::<GlobalPendingEdits>().0.take() else {
         return Ok(false);
     };
@@ -160,13 +195,17 @@ pub fn flush_config(cx: &mut App) -> Result<bool, String> {
     }
     let current = core.lock_config().clone();
     match core.commit_config(&pending.baseline, current) {
-        Ok(change) => Ok(apply(change, cx)),
+        Ok(Some(change)) => {
+            apply(change, cx);
+            Ok(true)
+        }
+        Ok(None) => Ok(false),
         Err(err) => {
             cx.default_global::<GlobalPendingEdits>().0 = Some(PendingEdits {
                 _commit: None,
                 ..pending
             });
-            Err(err.to_string())
+            Err(err)
         }
     }
 }
@@ -182,11 +221,8 @@ pub fn commit_edits(cx: &mut App) {
 }
 
 /// Apply a saved change: the RAG index, and the views through
-/// [`ConfigEvents`]. Returns whether there was one.
-fn apply(change: Option<ConfigChange>, cx: &mut App) -> bool {
-    let Some(change) = change else {
-        return false;
-    };
+/// [`ConfigEvents`].
+fn apply(change: ConfigChange, cx: &mut App) {
     apply_to_index(&change, cx);
     ConfigEvents::emit(
         ConfigEvent {
@@ -196,23 +232,6 @@ fn apply(change: Option<ConfigChange>, cx: &mut App) -> bool {
         },
         cx,
     );
-    true
-}
-
-/// [`update_config`] without the [`ConfigEvent`], for a view that applies
-/// the change itself (the chat's provider, model and mode pickers, and its
-/// visibility). Edits pending from [`edit_config`] are still committed
-/// first, and announced.
-pub fn update_config_quietly(cx: &mut App, f: impl FnOnce(&mut AppConfig)) -> Result<bool, String> {
-    flush_config(cx)?;
-    let change = Host::core(cx)
-        .update_config(f)
-        .map_err(|err| err.to_string())?;
-    let Some(change) = change else {
-        return Ok(false);
-    };
-    apply_to_index(&change, cx);
-    Ok(true)
 }
 
 /// Rebuild or drop the RAG index as a saved change asks.
@@ -231,16 +250,14 @@ fn apply_to_index(change: &ConfigChange, cx: &mut App) {
 
 /// The open cave's system prompt (`.granit/agent/system.md`), seeded with
 /// the default template when it is missing, as the Tauri app does.
-pub fn read_system_prompt(cx: &App) -> Result<String, String> {
-    Host::core(cx)
-        .with_cave(|cave| match cave.read_system_prompt_raw()? {
-            Some(content) => Ok(content),
-            None => {
-                cave.write_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE)?;
-                Ok(DEFAULT_SYSTEM_PROMPT_TEMPLATE.to_string())
-            }
-        })
-        .map_err(|err| err.to_string())
+pub fn read_system_prompt(cx: &App) -> Result<String, CaveError> {
+    Host::core(cx).with_cave(|cave| match cave.read_system_prompt_raw()? {
+        Some(content) => Ok(content),
+        None => {
+            cave.write_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE)?;
+            Ok(DEFAULT_SYSTEM_PROMPT_TEMPLATE.to_string())
+        }
+    })
 }
 
 /// A system prompt [`write_system_prompt`] could not write, kept to be
@@ -249,7 +266,9 @@ pub fn read_system_prompt(cx: &App) -> Result<String, String> {
 pub struct PendingPrompt {
     /// The prompt as typed.
     pub text: String,
-    /// Why it could not be written.
+    /// Why it could not be written, as reopened settings show it (text,
+    /// since the pending prompt is handed out as a copy and `CaveError` is
+    /// not `Clone`).
     pub error: String,
     /// The cave it was typed in.
     cave: Option<PathBuf>,
@@ -264,21 +283,19 @@ impl Global for GlobalPendingPrompt {}
 /// message uses it. An unchanged prompt writes nothing and keeps the agent.
 /// A prompt that cannot be written stays pending for [`flush_system_prompt`]
 /// (a later write replaces it).
-pub fn write_system_prompt(content: &str, cx: &mut App) -> Result<(), String> {
+pub fn write_system_prompt(content: &str, cx: &mut App) -> Result<(), CaveError> {
     let core = Host::core(cx);
-    let result = core
-        .with_cave(|cave| {
-            if cave.read_system_prompt_raw()?.as_deref() == Some(content) {
-                return Ok(false);
-            }
-            cave.write_system_prompt(content)?;
-            Ok(true)
-        })
-        .map_err(|err| err.to_string());
+    let result = core.with_cave(|cave| {
+        if cave.read_system_prompt_raw()?.as_deref() == Some(content) {
+            return Ok(false);
+        }
+        cave.write_system_prompt(content)?;
+        Ok(true)
+    });
     cx.default_global::<GlobalPendingPrompt>().0 =
         result.as_ref().err().map(|error| PendingPrompt {
             text: content.to_string(),
-            error: error.clone(),
+            error: error.to_string(),
             cave: core.active_cave_path(),
         });
     if !result? {
@@ -307,7 +324,7 @@ pub fn pending_system_prompt(cx: &App) -> Option<PendingPrompt> {
 /// Write the system prompt a failed [`write_system_prompt`] left pending,
 /// if it was typed in the open cave (one typed in a cave no longer open is
 /// dropped). On a failure it stays pending.
-pub fn flush_system_prompt(cx: &mut App) -> Result<(), String> {
+pub fn flush_system_prompt(cx: &mut App) -> Result<(), CaveError> {
     let Some(pending) = cx.default_global::<GlobalPendingPrompt>().0.take() else {
         return Ok(());
     };
@@ -321,7 +338,7 @@ pub fn flush_system_prompt(cx: &mut App) -> Result<(), String> {
 /// ([`flush_config`]) and a system prompt that could not be written
 /// ([`flush_system_prompt`]). Both are tried; the first failure is
 /// returned. Called before another cave opens.
-pub fn flush_all(cx: &mut App) -> Result<(), String> {
+pub fn flush_all(cx: &mut App) -> Result<(), CaveError> {
     let config = flush_config(cx).map(|_| ());
     let prompt = flush_system_prompt(cx);
     config.and(prompt)

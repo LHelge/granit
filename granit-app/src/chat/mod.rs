@@ -1236,21 +1236,21 @@ impl ChatPanel {
     }
 
     fn select_provider(&mut self, index: usize, cx: &mut Context<Self>) {
-        let result = agent_ops::select_provider(index, cx);
+        let result = agent_ops::select_provider(index, cx).map_err(|err| err.to_string());
         if self.agent_changed(result, cx) {
             self.load_models(cx);
         }
     }
 
     fn select_model(&mut self, id: String, cx: &mut Context<Self>) {
-        let result = agent_ops::select_model(id, cx);
+        let result = agent_ops::select_model(id, cx).map_err(|err| err.to_string());
         if self.agent_changed(result, cx) {
             self.refresh_reasoning(cx);
         }
     }
 
     fn select_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
-        let result = agent_ops::select_mode(mode, cx);
+        let result = agent_ops::select_mode(mode, cx).map_err(|err| err.to_string());
         self.agent_changed(result, cx);
     }
 
@@ -1260,7 +1260,7 @@ impl ChatPanel {
     fn select_reasoning(&mut self, effort: ReasoningEffort, cx: &mut Context<Self>) {
         match agent_ops::select_reasoning(effort, cx) {
             Ok(_) => cx.notify(),
-            Err(err) => self.show_error(&err, cx),
+            Err(err) => self.show_error(&err.to_string(), cx),
         }
     }
 

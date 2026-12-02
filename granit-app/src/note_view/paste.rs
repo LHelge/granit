@@ -65,7 +65,7 @@ pub(super) enum Pasted {
     /// An image, but the open document is not a note.
     NotANote,
     /// The image as the bytes and extension to save, or why not.
-    Encoded(Result<(Vec<u8>, &'static str), String>),
+    Encoded(Result<(Vec<u8>, &'static str), clipboard::ClipboardError>),
 }
 
 /// The edit that puts `lines` (each a whole line, such as `![](a.png)`) in
@@ -201,15 +201,17 @@ impl NoteView {
         // The open note, under its name now (it may have been renamed).
         let slug = loaded.session.slug().to_string();
         let cave = loaded.cave.clone();
-        let saving = encoded.and_then(|(bytes, extension)| {
-            if self.review.is_some() {
-                return Err("the agent's changes to the note are being reviewed".to_string());
-            }
-            if Host::cave_path(cx).as_ref() != Some(&cave) {
-                return Err("the note's cave is no longer open".to_string());
-            }
-            Ok(cave_ops::save_image(&slug, cave, bytes, extension, cx))
-        });
+        let saving = encoded
+            .map_err(|err| err.to_string())
+            .and_then(|(bytes, extension)| {
+                if self.review.is_some() {
+                    return Err("the agent's changes to the note are being reviewed".to_string());
+                }
+                if Host::cave_path(cx).as_ref() != Some(&cave) {
+                    return Err("the note's cave is no longer open".to_string());
+                }
+                Ok(cave_ops::save_image(&slug, cave, bytes, extension, cx))
+            });
         let saving = match saving {
             Ok(saving) => saving,
             Err(err) => {
