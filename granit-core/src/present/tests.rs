@@ -248,7 +248,7 @@ async fn the_template_falls_back_to_the_built_in_one() {
 
     let builtin = get(&f.server, &format!("{token}/builtin/default.css")).await;
     assert_eq!(builtin.status, 200);
-    assert_eq!(builtin.body, fallback_template().1);
+    assert_eq!(builtin.body, BUILTIN_CSS);
     assert_eq!(builtin.header("cache-control"), Some("no-store"));
 }
 

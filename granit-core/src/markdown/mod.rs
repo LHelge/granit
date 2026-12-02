@@ -3,7 +3,6 @@ mod frontmatter;
 mod highlight;
 mod links;
 mod mermaid;
-pub(crate) use mermaid::forget_slide_time_outs;
 mod passages;
 mod presentation;
 mod render;
@@ -13,12 +12,9 @@ mod tasks;
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
 pub use links::{AnchorHeading, Heading, LinkSpans, TagQuery, TagSpan, WikiLinkSpan};
-pub use mermaid::{
-    mermaid_svg_size, render_mermaid, MermaidError, MermaidTheme, MAX_MERMAID_BYTES,
-    MERMAID_DEADLINE, MERMAID_FONT,
-};
-pub use passages::{Passage, PASSAGE_WORDS};
-pub use presentation::{DeckBody, Slide};
+pub use mermaid::{mermaid_svg_size, MermaidError, MermaidTheme, MERMAID_FONT};
+pub use passages::Passage;
+pub(crate) use presentation::DeckBody;
 pub use render::{cave_image_path, DocumentStats};
 pub use stream::StreamSpans;
 pub(crate) use tasks::TaskLine;

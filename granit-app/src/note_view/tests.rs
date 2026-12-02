@@ -1608,7 +1608,7 @@ fn a_tall_diagram_keeps_its_size(cx: &mut TestAppContext) {
         source.push_str(&format!("    A->>B: message {n}\n"));
     }
     let diagram = super::diagrams::render_diagram(&source, &theme, &svg).expect("rendered");
-    let document = granit_core::markdown::render_mermaid(&source, &theme).unwrap();
+    let document = theme.render(&source).unwrap();
     let (width, height) = granit_core::markdown::mermaid_svg_size(&document).unwrap();
     assert!(height > 4096., "taller than the cap: {height}");
     assert!(

@@ -1,6 +1,9 @@
 //! Presentation rendering: a note's markdown split into slides and
 //! assembled into a standalone HTML page, which the presentation server
-//! ([`crate::present`]) serves to the browser.
+//! ([`crate::present`]) serves to the browser. The crate sees only
+//! [`Markdown::render_deck`] (and [`Markdown::render_new_deck`]) and the
+//! [`DeckBody`] they return; the split and the slides' rendering
+//! ([`Deck`], one slide pushed per separator) stay inside.
 //!
 //! # DOM contract
 //!
@@ -27,7 +30,7 @@
 //! `--slide-heading` (the slide's first heading) and `--slide-chapter` (the
 //! latest level-1 heading up to and including the slide; strings, empty when
 //! there is none). Slides are laid out on a
-//! fixed logical canvas of [`SLIDE_WIDTH`] × [`SLIDE_HEIGHT`] CSS pixels,
+//! fixed logical canvas of 1280 × 720 CSS pixels (the base stylesheet's),
 //! exposed to templates as the `--slide-width` / `--slide-height` custom
 //! properties, and scaled to fit the viewport. Content that does not fit a
 //! slide is clipped.
@@ -67,7 +70,10 @@
 //! variant) as `<div class="mermaid">` holding an inline SVG whose colours
 //! are the slide's custom properties and whose ids are scoped by a
 //! per-deck diagram id (`mermaid-<hash of the source>`, `-2` … for a
-//! repeat); one that does not render stays the plain code block. The page
+//! repeat); one that does not render stays the plain code block. Rendered
+//! diagrams and failures are cached across renders of a deck; a new
+//! presentation ([`Markdown::render_new_deck`]) retries the ones that timed
+//! out, a live update ([`Markdown::render_deck`]) does not. The page
 //! loads no script but its own. GitHub alerts (`> [!NOTE]` …) render as
 //! `<div class="markdown-alert markdown-alert-<type>">`
 //! starting with `<p class="markdown-alert-title">` (an inline SVG icon and
@@ -172,19 +178,12 @@ use sha2::{Digest, Sha256};
 
 use super::highlight;
 use super::links::link_options;
-use super::mermaid::render_slide_mermaid;
+use super::mermaid::{forget_slide_time_outs, render_slide_mermaid};
 use super::render::{
     alert_open_html, disabled_checkbox_html, escape_html, info_language, rewrite_image_tag,
     sanitize_html_event_vec, ImageBase,
 };
 use super::Markdown;
-
-/// Logical slide width in CSS pixels.
-#[cfg(test)]
-pub const SLIDE_WIDTH: u32 = 1280;
-/// Logical slide height in CSS pixels.
-#[cfg(test)]
-pub const SLIDE_HEIGHT: u32 = 720;
 
 /// Built-in mechanics stylesheet, placed before the template CSS.
 const BASE_CSS: &str = include_str!("presentation.css");
@@ -196,66 +195,61 @@ const FRAGMENT_ID: &str = "granit-deck";
 
 /// One rendered slide plus the metadata exposed to templates.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Slide {
+pub(crate) struct Slide {
     /// Reader-compatible HTML of the slide's content.
-    pub html: String,
+    pub(crate) html: String,
     /// Plain text of the slide's first heading, if it has one.
-    pub heading: Option<String>,
+    pub(crate) heading: Option<String>,
     /// Plain text of the latest level-1 heading up to and including this
     /// slide: the "chapter" a slide belongs to.
-    pub chapter: Option<String>,
+    pub(crate) chapter: Option<String>,
     /// Layout classes from the first heading's `{.class}` attributes.
-    pub classes: Vec<String>,
+    pub(crate) classes: Vec<String>,
     /// Byte offset in the body where the slide's source ends: just past the
     /// separator that closes it, or the body's end for the last slide. The
     /// slide holds the body bytes from the previous slide's `end` up to this
     /// one, dropped empty slides before it included (see
     /// [`DeckBody::slide_at`]). Not part of [`Slide::hash`].
-    pub end: usize,
+    pub(crate) end: usize,
 }
 
 impl Markdown<'_> {
     /// Split the body into slides and render each to HTML.
     ///
     /// Returns one entry per non-empty slide, in document order.
-    pub fn render_slides(&self) -> Vec<Slide> {
-        let image_base = self.image_base();
+    fn render_slides(&self) -> Vec<Slide> {
         let body = self.body();
-
-        let mut slides = Vec::new();
-        let mut chapter: Option<String> = None;
-        let mut diagrams = DiagramIds::default();
+        let mut deck = Deck::new(self.image_base());
         let mut current: Vec<Event> = Vec::new();
         for (event, range) in Parser::new_ext(body, link_options()).into_offset_iter() {
             if matches!(event, Event::Rule) {
-                let events = std::mem::take(&mut current);
-                let deck = Deck {
-                    image_base,
-                    chapter: &mut chapter,
-                    diagrams: &mut diagrams,
-                };
-                push_slide(&mut slides, events, range.end, deck);
+                deck.push(std::mem::take(&mut current), range.end);
             } else {
                 current.push(event);
             }
         }
-        let deck = Deck {
-            image_base,
-            chapter: &mut chapter,
-            diagrams: &mut diagrams,
-        };
-        push_slide(&mut slides, current, body.len(), deck);
-        // Empty slides after the last kept one belong to it.
-        if let Some(last) = slides.last_mut() {
-            last.end = body.len();
-        }
-        slides
+        deck.push(current, body.len());
+        deck.finish(body.len())
+    }
+
+    /// Render the deck of a newly presented note: [`Self::render_deck`],
+    /// after dropping the cached slide diagrams that timed out, so a new
+    /// presentation tries them again (one may only have timed out because
+    /// the machine was busy). Live updates use [`Self::render_deck`], which
+    /// keeps them.
+    pub(crate) fn render_new_deck(
+        &self,
+        title: &str,
+        frontmatter: Option<&Frontmatter>,
+    ) -> DeckBody {
+        forget_slide_time_outs();
+        self.render_deck(title, frontmatter)
     }
 
     /// Render the deck the page's `<body>` holds: the slides of this
     /// document's body, titled `title`, with the dates of `frontmatter` (the
     /// note's on disk, when the body is the editor's).
-    pub fn render_deck(&self, title: &str, frontmatter: Option<&Frontmatter>) -> DeckBody {
+    pub(crate) fn render_deck(&self, title: &str, frontmatter: Option<&Frontmatter>) -> DeckBody {
         let date = |d: Option<chrono::DateTime<chrono::Utc>>| {
             d.map(|d| {
                 d.with_timezone(&chrono::Local)
@@ -283,14 +277,14 @@ impl Markdown<'_> {
 /// A rendered deck: what the page's `<body>` holds, and what the live
 /// fragment ([`DeckBody::fragment`]) carries to an open page.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DeckBody {
+pub(crate) struct DeckBody {
     /// The deck's title (the note's slug).
-    pub title: String,
+    pub(crate) title: String,
     /// The `<body>`'s custom properties (`--slide-count`, `--deck-title`,
     /// `--deck-created`, `--deck-modified`), not yet HTML-escaped.
-    pub style: String,
+    pub(crate) style: String,
     /// The slides, in order.
-    pub slides: Vec<Slide>,
+    pub(crate) slides: Vec<Slide>,
 }
 
 impl DeckBody {
@@ -298,7 +292,7 @@ impl DeckBody {
     /// caret): an offset in a dropped empty slide belongs to the next kept
     /// one, an offset on a separator to the slide it closes, one past the
     /// end to the last. `None` for a deck without slides.
-    pub fn slide_at(&self, offset: usize) -> Option<usize> {
+    pub(crate) fn slide_at(&self, offset: usize) -> Option<usize> {
         if self.slides.is_empty() {
             return None;
         }
@@ -340,7 +334,7 @@ impl DeckBody {
 
     /// The standalone page, linking `template_css_href` after the base
     /// stylesheet; the first slide is active.
-    pub fn page(&self, template_css_href: &str) -> String {
+    pub(crate) fn page(&self, template_css_href: &str) -> String {
         let mut page = String::new();
         page.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n");
         page.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
@@ -365,7 +359,7 @@ impl DeckBody {
     /// `<div id="granit-deck">` whose `style` is the `<body>`'s custom
     /// properties and whose `data-template` is `template_css_href`. The page
     /// script fetches it on a change and applies it.
-    pub fn fragment(&self, template_css_href: &str) -> String {
+    pub(crate) fn fragment(&self, template_css_href: &str) -> String {
         format!(
             "<div id=\"{FRAGMENT_ID}\" style=\"{}\" data-template=\"{}\">\n{}</div>\n",
             escape_html(&self.style),
@@ -380,7 +374,7 @@ impl Slide {
     /// `data-hash` of its section: equal for an unchanged slide wherever it
     /// moved, so the page script keeps its element. Its index, heading and
     /// chapter are not part of it (the script copies those attributes over).
-    pub fn hash(&self) -> String {
+    fn hash(&self) -> String {
         let mut hasher = Sha256::new();
         hasher.update(self.classes.join(" ").as_bytes());
         hasher.update([0]);
@@ -389,12 +383,59 @@ impl Slide {
     }
 }
 
-/// What rendering a slide needs from the deck around it.
+/// A deck being rendered, slide by slide: the slides so far and what
+/// rendering the next one needs from them.
 struct Deck<'a> {
     image_base: Option<ImageBase<'a>>,
+    slides: Vec<Slide>,
     /// The running chapter (latest level-1 heading) across slides.
-    chapter: &'a mut Option<String>,
-    diagrams: &'a mut DiagramIds,
+    chapter: Option<String>,
+    diagrams: DiagramIds,
+}
+
+impl<'a> Deck<'a> {
+    fn new(image_base: Option<ImageBase<'a>>) -> Self {
+        Self {
+            image_base,
+            slides: Vec::new(),
+            chapter: None,
+            diagrams: DiagramIds::default(),
+        }
+    }
+
+    /// Render one slide's events, whose source ends at the body byte `end`,
+    /// and append it unless it is empty, tracking the running chapter.
+    fn push(&mut self, events: Vec<Event>, end: usize) {
+        let headings = heading_texts(&events);
+        let classes = slide_classes(&events);
+        let html = render_slide(events, self.image_base, &mut self.diagrams);
+        if html.trim().is_empty() {
+            return;
+        }
+        if let Some((_, text)) = headings
+            .iter()
+            .rev()
+            .find(|(level, _)| *level == HeadingLevel::H1)
+        {
+            self.chapter = Some(text.clone());
+        }
+        self.slides.push(Slide {
+            html,
+            heading: headings.into_iter().next().map(|(_, text)| text),
+            chapter: self.chapter.clone(),
+            classes,
+            end,
+        });
+    }
+
+    /// The slides, the last one's source running to `body_len`: empty
+    /// slides after the last kept one belong to it.
+    fn finish(mut self, body_len: usize) -> Vec<Slide> {
+        if let Some(last) = self.slides.last_mut() {
+            last.end = body_len;
+        }
+        self.slides
+    }
 }
 
 /// The ids of the deck's diagrams so far. A diagram's id is
@@ -417,31 +458,6 @@ impl DiagramIds {
             n => format!("{id}-{n}"),
         }
     }
-}
-
-/// Render one slide's events and append it unless it is empty, tracking the
-/// running chapter (latest level-1 heading) across slides.
-fn push_slide(slides: &mut Vec<Slide>, events: Vec<Event>, end: usize, deck: Deck) {
-    let headings = heading_texts(&events);
-    let classes = slide_classes(&events);
-    let html = render_slide(events, deck.image_base, deck.diagrams);
-    if html.trim().is_empty() {
-        return;
-    }
-    if let Some((_, text)) = headings
-        .iter()
-        .rev()
-        .find(|(level, _)| *level == HeadingLevel::H1)
-    {
-        *deck.chapter = Some(text.clone());
-    }
-    slides.push(Slide {
-        html,
-        heading: headings.into_iter().next().map(|(_, text)| text),
-        chapter: deck.chapter.clone(),
-        classes,
-        end,
-    });
 }
 
 /// Class names reserved by the base stylesheet and the page script.
@@ -1112,16 +1128,8 @@ mod tests {
             );
         }
         assert!(layer.contains(".slide .markdown-alert-title {"));
-        // Each token class is coloured by its property.
-        for token in super::highlight::Token::ALL {
-            let name = token.class().trim_start_matches("tok-");
-            assert!(
-                layer.contains(&format!(
-                    ".slide .tok-{name} {{\n    color: var(--code-{name});"
-                )),
-                "{name}"
-            );
-        }
+        // The token classes' colours are checked in `super::highlight`'s
+        // tests, where the tokens are.
         for class in ["title", "section", "center", "split", "quote", "image"] {
             assert!(layer.contains(&format!(".slide.{class} {{")), "{class}");
         }
@@ -1733,8 +1741,8 @@ mod tests {
     }
 
     #[test]
-    fn test_canvas_constants_match_base_css() {
-        assert!(BASE_CSS.contains(&format!("--slide-width: {SLIDE_WIDTH}px")));
-        assert!(BASE_CSS.contains(&format!("--slide-height: {SLIDE_HEIGHT}px")));
+    fn test_canvas_size_matches_the_module_docs() {
+        assert!(BASE_CSS.contains("--slide-width: 1280px"));
+        assert!(BASE_CSS.contains("--slide-height: 720px"));
     }
 }

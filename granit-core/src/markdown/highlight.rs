@@ -27,7 +27,7 @@ const MAX_HIGHLIGHT_BYTES: usize = 32 * 1024;
 
 /// The token classes of highlighted code, the `class` of its `<span>`s.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Token {
+enum Token {
     /// Comments, their markers included.
     Comment,
     /// Keywords and storage words (`fn`, `let`, `pub`, `def`, `i32`, …).
@@ -49,7 +49,7 @@ pub enum Token {
 impl Token {
     /// Every token, in the order the docs list them.
     #[cfg(test)]
-    pub const ALL: [Token; 8] = [
+    const ALL: [Token; 8] = [
         Token::Comment,
         Token::Keyword,
         Token::String,
@@ -61,7 +61,7 @@ impl Token {
     ];
 
     /// The CSS class of the token's spans.
-    pub fn class(self) -> &'static str {
+    fn class(self) -> &'static str {
         match self {
             Token::Comment => "tok-comment",
             Token::Keyword => "tok-keyword",
@@ -273,6 +273,28 @@ mod tests {
             .map(|part| part.split_once('>').map_or(part, |(_, t)| t))
             .collect();
         assert!(text.starts_with("// say hi\nfn main() {"), "{text}");
+    }
+
+    #[test]
+    fn every_token_is_coloured_by_its_property_in_the_components_layer() {
+        let css = include_str!("presentation.css");
+        let start = css
+            .find("@layer granit-components {")
+            .expect("components layer");
+        let layer = &css[start..start + css[start..].find("\n}\n").expect("layer end")];
+        for token in Token::ALL {
+            let name = token.class().trim_start_matches("tok-");
+            assert!(
+                layer.contains(&format!(
+                    ".slide .tok-{name} {{\n    color: var(--code-{name});"
+                )),
+                "{name}"
+            );
+            assert!(
+                layer.contains(&format!("--code-{name}: ")),
+                "{name} has a default"
+            );
+        }
     }
 
     #[test]
