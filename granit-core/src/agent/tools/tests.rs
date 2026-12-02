@@ -414,14 +414,103 @@ fn web_search_is_brave_with_a_key_else_the_providers_own_else_none() {
 /// The names of the tools [`build_toolset`] registers for `config`.
 async fn registered_names(config: &AgentConfig) -> Vec<String> {
     let (_dir, cave) = cave_with(&[]);
-    build_toolset(cave, config, None)
+    registered_with(cave, config, None).await
+}
+
+/// The names of the tools [`build_toolset`] registers for `config` and
+/// `index`, sorted.
+async fn registered_with(
+    cave: SharedCave,
+    config: &AgentConfig,
+    index: Option<&CaveVectorIndex>,
+) -> Vec<String> {
+    let mut names: Vec<String> = build_toolset(cave, config, index)
         .run()
         .tool_defs(None)
         .await
         .unwrap()
         .into_iter()
         .map(|def| def.name.to_string())
-        .collect()
+        .collect();
+    names.sort();
+    names
+}
+
+/// The tools the system prompt lists for `config`, sorted, less a
+/// `web_search` the provider runs itself (no tool of Granit's).
+fn listed_and_run_here(config: &AgentConfig, has_index: bool) -> Vec<String> {
+    let provider_searches = web_search_source(config) == Some(WebSearchSource::Provider);
+    let mut names: Vec<String> = enabled_tool_names(config, has_index)
+        .into_iter()
+        .filter(|name| !(provider_searches && name == "web_search"))
+        .collect();
+    names.sort();
+    names
+}
+
+#[tokio::test]
+async fn the_toolset_registers_exactly_the_tools_the_prompt_lists() {
+    use granit_types::{ProviderConfig, ProviderEntry};
+
+    let brave = |mut config: AgentConfig| {
+        config.tool_config.web_search.api_key = Some("BSA-key".to_string().into());
+        config
+    };
+    let ask = AgentConfig {
+        mode: AgentMode::Ask,
+        ..AgentConfig::default()
+    };
+    let disabled = AgentConfig {
+        disabled_tools: ["read_note", "edit_note", "web_fetch", "list_tags"]
+            .map(String::from)
+            .to_vec(),
+        ..AgentConfig::default()
+    };
+    let mut provider_search = AgentConfig {
+        providers: vec![ProviderEntry {
+            name: None,
+            provider: ProviderConfig::Anthropic {
+                api_key: "k".to_string().into(),
+            },
+        }],
+        selected_provider: 0,
+        ..AgentConfig::default()
+    };
+    provider_search.tool_config.web_search.provider_search = true;
+    let configs = [
+        ("default", AgentConfig::default()),
+        ("brave", brave(AgentConfig::default())),
+        ("ask", ask.clone()),
+        ("ask with brave", brave(ask)),
+        ("disabled tools", disabled.clone()),
+        ("disabled tools with brave", brave(disabled)),
+        ("provider search", provider_search),
+    ];
+    for (case, config) in configs {
+        let (_dir, cave) = cave_with(&[]);
+        let registered = registered_with(cave, &config, None).await;
+        assert_eq!(registered, listed_and_run_here(&config, false), "{case}");
+        assert!(!registered.iter().any(|n| n == "semantic_search"), "{case}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn with_an_index_the_toolset_registers_every_listed_tool_semantic_search_too() {
+    let (_dir, cave) = cave_with(&[("a.md", "Text.\n")]);
+    let index = built_index(cave.clone(), std::time::Duration::from_secs(30)).await;
+    let mut config = AgentConfig::default();
+    config.tool_config.web_search.api_key = Some("BSA-key".to_string().into());
+
+    let registered = registered_with(cave.clone(), &config, Some(&index)).await;
+    assert_eq!(registered, listed_and_run_here(&config, true));
+    let mut catalogue: Vec<String> = tool_info_list().into_iter().map(|t| t.name).collect();
+    catalogue.sort();
+    assert_eq!(registered, catalogue, "every catalogued tool has a tool");
+
+    config.disabled_tools.push("semantic_search".into());
+    let registered = registered_with(cave, &config, Some(&index)).await;
+    assert_eq!(registered, listed_and_run_here(&config, true));
+    assert!(!registered.iter().any(|n| n == "semantic_search"));
 }
 
 #[tokio::test]

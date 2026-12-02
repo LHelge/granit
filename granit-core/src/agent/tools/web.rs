@@ -1,3 +1,10 @@
+//! The web tools: `web_fetch` (a page as markdown, at most
+//! `MAX_BODY_SIZE` of HTML, cut to `max_output_chars`) and `web_search`
+//! through Brave Search, registered only when Brave is the search
+//! (`super::web_search_source`). Both are read-only, so Ask mode has them.
+//! They share one error, [`WebError`], whose message is what the model
+//! reads, so it never holds the Brave key.
+
 use granit_types::{Secret, WebFetchConfig, WebSearchConfig};
 use html_to_markdown_rs::{convert, ConversionOptions, PreprocessingPreset};
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
@@ -25,18 +32,22 @@ pub enum WebError {
     TooLarge { bytes: usize },
     #[error("HTML to markdown conversion failed: {0}")]
     Conversion(#[from] html_to_markdown_rs::error::ConversionError),
+    /// The conversion, run off the async runtime, panicked or was
+    /// cancelled.
+    #[error("HTML to markdown conversion stopped before it finished: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 // ── web_fetch ──────────────────────────────────────────────────────
 
 #[derive(Clone)]
-pub struct WebFetchTool {
+pub(super) struct WebFetchTool {
     client: reqwest::Client,
     max_output_chars: usize,
 }
 
 impl WebFetchTool {
-    pub fn new(config: &WebFetchConfig) -> Result<Self, reqwest::Error> {
+    pub(super) fn new(config: &WebFetchConfig) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .user_agent("Granit/1.0")
             .timeout(TIMEOUT)
@@ -112,28 +123,35 @@ impl Tool for WebFetchTool {
             return Err(WebError::TooLarge { bytes: bytes.len() });
         }
 
-        let html = String::from_utf8_lossy(&bytes);
-
-        let mut options = ConversionOptions::default();
-        options.preprocessing.preset = PreprocessingPreset::Aggressive;
-        options.preprocessing.remove_navigation = true;
-        options.preprocessing.remove_forms = true;
-        options.skip_images = true;
-        options.strip_tags = vec![
-            "svg".to_string(),
-            "iframe".to_string(),
-            "video".to_string(),
-            "audio".to_string(),
-            "canvas".to_string(),
-            "noscript".to_string(),
-        ];
-
-        let result = convert(&html, Some(options))?;
-
-        let markdown = result.content.unwrap_or_default();
+        // Converting up to `MAX_BODY_SIZE` of HTML is CPU work: off the
+        // async runtime.
+        let markdown = tokio::task::spawn_blocking(move || html_to_markdown(&bytes)).await??;
 
         Ok(truncate_page(markdown, self.max_output_chars))
     }
+}
+
+/// The page `html` (UTF-8, invalid bytes replaced) as markdown, without
+/// navigation, forms, images and embedded media.
+fn html_to_markdown(html: &[u8]) -> Result<String, WebError> {
+    let html = String::from_utf8_lossy(html);
+
+    let mut options = ConversionOptions::default();
+    options.preprocessing.preset = PreprocessingPreset::Aggressive;
+    options.preprocessing.remove_navigation = true;
+    options.preprocessing.remove_forms = true;
+    options.skip_images = true;
+    options.strip_tags = vec![
+        "svg".to_string(),
+        "iframe".to_string(),
+        "video".to_string(),
+        "audio".to_string(),
+        "canvas".to_string(),
+        "noscript".to_string(),
+    ];
+
+    let result = convert(&html, Some(options))?;
+    Ok(result.content.unwrap_or_default())
 }
 
 /// Appended to a page [`truncate_page`] had to cut, so the model knows it
@@ -160,7 +178,7 @@ fn truncate_page(mut text: String, limit: usize) -> String {
 // ── web_search ─────────────────────────────────────────────────────
 
 #[derive(Clone)]
-pub struct WebSearchTool {
+pub(super) struct WebSearchTool {
     client: reqwest::Client,
     api_key: Secret,
     max_results: usize,
@@ -184,7 +202,7 @@ struct BraveWebResult {
 }
 
 impl WebSearchTool {
-    pub fn new(config: &WebSearchConfig) -> Result<Self, reqwest::Error> {
+    pub(super) fn new(config: &WebSearchConfig) -> Result<Self, reqwest::Error> {
         let client = reqwest::Client::builder()
             .user_agent("Granit/1.0")
             .build()?;

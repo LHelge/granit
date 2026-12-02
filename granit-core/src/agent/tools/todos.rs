@@ -1,8 +1,13 @@
+//! The todo tools: `list_todos` (the cave's checkboxes, split into
+//! incomplete and completed, optionally of one note) and `toggle_todo`
+//! (check or uncheck one by its line in the file). `toggle_todo` writes at
+//! once and refuses a note with staged edits, whose lines it cannot see.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
+use super::{model_error, on_cave, IndexUpdates, SharedCave};
 use crate::cave::CaveError;
 
 // ── list_todos ─────────────────────────────────────────────────────
@@ -28,8 +33,8 @@ struct TodoEntry {
     text: String,
 }
 
-pub struct ListTodosTool {
-    pub cave: SharedCave,
+pub(super) struct ListTodosTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListTodosTool {
@@ -64,7 +69,7 @@ impl Tool for ListTodosTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             let list = cave.list_todos()?;
             let to_entry = |t: granit_types::TodoItem| TodoEntry {
                 slug: t.slug,
@@ -89,6 +94,7 @@ impl Tool for ListTodosTool {
                     .collect(),
             })
         })
+        .await
     }
 }
 
@@ -107,10 +113,10 @@ pub struct ToggleTodoOutput {
     message: String,
 }
 
-pub struct ToggleTodoTool {
-    pub cave: SharedCave,
+pub(super) struct ToggleTodoTool {
+    pub(super) cave: SharedCave,
     /// Told about the note this tool wrote.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for ToggleTodoTool {
@@ -149,7 +155,7 @@ impl Tool for ToggleTodoTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let result = with_shared_cave(&self.cave, |cave| {
+        let (slug, output) = on_cave(&self.cave, move |cave| {
             // Writing the note would move it off the base of its staged
             // edits (which could then not be kept), and the line comes from
             // the disk while the agent reads the staged text.
@@ -164,8 +170,8 @@ impl Tool for ToggleTodoTool {
                     message: format!("Toggled todo on line {} in '{}'", args.line, args.slug),
                 },
             ))
-        });
-        let (slug, output) = result?;
+        })
+        .await?;
         self.index.changed([slug]);
         Ok(output)
     }

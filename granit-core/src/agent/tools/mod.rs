@@ -1,3 +1,24 @@
+//! The agent's tools: the catalogue ([`tool_info_list`]), which of them a
+//! config enables (`enabled_tool_names`) and the `ToolServer` that
+//! registers exactly those (`build_toolset`).
+//!
+//! Each tool is a struct implementing rig's `Tool` in the module of its
+//! area: notes read (`reading`), listed and searched (`navigation`),
+//! written (`writing`), moved and deleted (`organization`), todos
+//! (`todos`), skills and agent docs (`skills`), the RAG index (`semantic`)
+//! and the web (`web`). A cave tool holds the `SharedCave` and does its
+//! work in one closure through `on_cave`, off the async runtime; one that
+//! writes notes at once also holds an `IndexUpdates` and tells the RAG
+//! index after the cave lock is released. Every tool hands its errors to
+//! the model through `model_error`.
+//!
+//! The list of tools exists once: `enabled_tool_names` is both the system
+//! prompt's list and what `build_toolset` registers, so the two cannot
+//! disagree. The exceptions: `web_search` backed by the provider's own
+//! search, which the provider runs (`Agent::from_config_probed` adds it), so
+//! no tool of that name is registered here; and `web_fetch` or the Brave
+//! `web_search` when their HTTP client cannot be built (logged).
+
 mod navigation;
 mod organization;
 mod reading;
@@ -10,26 +31,45 @@ mod web;
 mod writing;
 
 use crate::agent::vectordb::CaveVectorIndex;
+use crate::cave::{Cave, CaveError, ReviewPolicy};
 use crate::state::{with_shared_cave, SharedCave};
 use granit_types::{AgentConfig, AgentMode};
-pub use navigation::{
+use navigation::{
     ListBrokenLinksTool, ListFoldersTool, ListNotesTool, ListTagsTool, ListTemplatesTool,
     SearchContentTool,
 };
-pub use organization::{
+use organization::{
     CreateFolderTool, DeleteFolderTool, DeleteNoteTool, MoveFolderTool, MoveNoteTool,
 };
-pub use reading::ReadNoteTool;
+use reading::ReadNoteTool;
 use rig_agent::tool::server::ToolServer;
-pub use semantic::SemanticSearchTool;
-pub use skills::{ReadAgentDocTool, UseSkillTool, WriteAgentDocTool};
-pub use todos::{ListTodosTool, ToggleTodoTool};
-pub use web::{WebFetchTool, WebSearchTool};
-pub use writing::{
-    AppendNoteTool, CreateNoteTool, EditNoteTool, OpenDailyNoteTool, UpdateNoteTool,
-};
+use semantic::SemanticSearchTool;
+use skills::{ReadAgentDocTool, UseSkillTool, WriteAgentDocTool};
+use todos::{ListTodosTool, ToggleTodoTool};
+use web::{WebFetchTool, WebSearchTool};
+use writing::{AppendNoteTool, CreateNoteTool, EditNoteTool, OpenDailyNoteTool, UpdateNoteTool};
 
 use rig_core::tool::ToolExecutionError;
+
+/// Runs `f` on the open cave ([`with_shared_cave`]: lock, scan if not yet
+/// scanned, run) on tokio's blocking pool, so that neither the file work
+/// nor the wait for the cave lock holds a runtime thread.
+///
+/// Every cave tool goes through it, the index lookups too (`list_tags`,
+/// `list_broken_links`, `use_skill`, …): none stays inline, since even a
+/// lookup takes the cave lock, which a scan or a folder walk elsewhere can
+/// hold for long, and the first call on a cave scans it. Lock order inside
+/// `f` is the usual one, cave then pending edits; no lock is held across an
+/// `.await`. When the run is cancelled while `f` runs, `f` finishes and its
+/// result is dropped.
+pub(super) async fn on_cave<F, T>(cave: &SharedCave, f: F) -> Result<T, CaveError>
+where
+    F: FnOnce(&mut Cave) -> Result<T, CaveError> + Send + 'static,
+    T: Send + 'static,
+{
+    let cave = cave.clone();
+    tokio::task::spawn_blocking(move || with_shared_cave(&cave, f)).await?
+}
 
 /// The error of a failed tool call as the model sees it: the `Display` of
 /// the tool's own error, so the model learns why the call failed ("Note not
@@ -67,10 +107,10 @@ where
 /// call does nothing; the mtime-based rebuild on the next cave open catches
 /// up on what was missed.
 #[derive(Clone, Default)]
-pub struct IndexUpdates(Option<CaveVectorIndex>);
+pub(crate) struct IndexUpdates(Option<CaveVectorIndex>);
 
 impl IndexUpdates {
-    pub fn new(index: Option<CaveVectorIndex>) -> Self {
+    fn new(index: Option<CaveVectorIndex>) -> Self {
         Self(index)
     }
 
@@ -245,7 +285,7 @@ pub fn web_search_backend(config: &AgentConfig) -> Option<WebSearchSource> {
 
 /// Whether the selected provider has a web search of its own
 /// ([`super::hosted_web_search`]), whether or not it is switched on.
-pub fn selected_provider_searches(config: &AgentConfig) -> bool {
+pub(crate) fn selected_provider_searches(config: &AgentConfig) -> bool {
     config
         .providers
         .get(config.selected_provider)
@@ -255,7 +295,7 @@ pub fn selected_provider_searches(config: &AgentConfig) -> bool {
 /// The search the agent gets: [`web_search_backend`], unless `web_search`
 /// is in `disabled_tools`, which switches either off. Both are read-only, so
 /// Ask mode has it too.
-pub fn web_search_source(config: &AgentConfig) -> Option<WebSearchSource> {
+pub(crate) fn web_search_source(config: &AgentConfig) -> Option<WebSearchSource> {
     if config.disabled_tools.iter().any(|d| d == "web_search") {
         return None;
     }
@@ -289,15 +329,14 @@ const MUTATING_TOOLS: &[&str] = &[
     "write_agent_doc",
 ];
 
-/// Names of the tools that will actually be registered for `config`: the
-/// catalogue minus disabled tools, minus mutating tools in Ask mode, minus
-/// tools whose availability requirement is unmet (`semantic_search` needs
-/// the vector index, `web_search` a Brave API key or a provider that
-/// searches itself, [`web_search_backend`]). Mirrors the logic of
-/// [`build_toolset`] and the provider's hosted search; used for the system
-/// prompt's `tools` variable, which lists `web_search` whichever search
-/// backs it.
-pub fn enabled_tool_names(config: &AgentConfig, has_vector_index: bool) -> Vec<String> {
+/// Names of the tools the agent has for `config`: the catalogue minus
+/// disabled tools, minus mutating tools in Ask mode, minus tools whose
+/// availability requirement is unmet (`semantic_search` needs the vector
+/// index, `web_search` a Brave API key or a provider that searches itself,
+/// [`web_search_backend`]). [`build_toolset`] registers exactly these, and
+/// the system prompt's `tools` variable lists them, `web_search` whichever
+/// search backs it.
+pub(crate) fn enabled_tool_names(config: &AgentConfig, has_vector_index: bool) -> Vec<String> {
     let ask_mode = config.mode == AgentMode::Ask;
     let has_web_search = web_search_backend(config).is_some();
     TOOL_CATALOGUE
@@ -317,139 +356,96 @@ pub fn enabled_tool_names(config: &AgentConfig, has_vector_index: bool) -> Vec<S
         .collect()
 }
 
-/// Build the full toolset from config, excluding disabled tools
-/// and mutating tools when in Ask mode.
+/// The tools of [`enabled_tool_names`] for `config`, registered on one
+/// `ToolServer`: the agent's toolset.
 ///
-/// `vector_index` powers the `semantic_search` tool; when it is `None`
-/// (RAG disabled, or the embedding model failed to load) the tool is simply
-/// not registered.
-pub fn build_toolset(
+/// `vector_index` powers `semantic_search` (enabled only with one) and
+/// keeps the note-context index current for the tools that write notes at
+/// once (`IndexUpdates`). The body-editing tools stage their change for
+/// the user's review per `config` (`ReviewPolicy`). A web tool whose HTTP
+/// client cannot be built (TLS or proxy misconfiguration) is left out with
+/// a warning instead of failing the whole agent.
+pub(crate) fn build_toolset(
     cave: SharedCave,
     config: &AgentConfig,
     vector_index: Option<&CaveVectorIndex>,
 ) -> ToolServer {
-    let disabled = &config.disabled_tools;
-    let ask_mode = config.mode == AgentMode::Ask;
-    let mut server = ToolServer::new();
-
-    let is_excluded = |name: &str| -> bool {
-        disabled.iter().any(|d| d == name) || (ask_mode && MUTATING_TOOLS.contains(&name))
-    };
-
-    // Cave tools. The ones that write notes at once keep the note-context
-    // index current (`IndexUpdates`).
     let index = IndexUpdates::new(vector_index.cloned());
-    type CaveToolBuilder = fn(ToolServer, SharedCave, IndexUpdates) -> ToolServer;
-    let cave_entries: &[(&str, CaveToolBuilder)] = &[
-        ("read_note", |s, c, _| s.tool(ReadNoteTool { cave: c })),
-        ("list_notes", |s, c, _| s.tool(ListNotesTool { cave: c })),
-        ("create_note", |s, c, i| {
-            s.tool(CreateNoteTool { cave: c, index: i })
-        }),
-        ("delete_note", |s, c, i| {
-            s.tool(DeleteNoteTool { cave: c, index: i })
-        }),
-        ("move_note", |s, c, i| {
-            s.tool(MoveNoteTool { cave: c, index: i })
-        }),
-        ("create_folder", |s, c, _| {
-            s.tool(CreateFolderTool { cave: c })
-        }),
-        ("move_folder", |s, c, _| s.tool(MoveFolderTool { cave: c })),
-        ("delete_folder", |s, c, i| {
-            s.tool(DeleteFolderTool { cave: c, index: i })
-        }),
-        ("open_daily_note", |s, c, i| {
-            s.tool(OpenDailyNoteTool { cave: c, index: i })
-        }),
-        ("list_folders", |s, c, _| {
-            s.tool(ListFoldersTool { cave: c })
-        }),
-        ("search_content", |s, c, _| {
-            s.tool(SearchContentTool { cave: c })
-        }),
-        ("list_templates", |s, c, _| {
-            s.tool(ListTemplatesTool { cave: c })
-        }),
-        ("list_tags", |s, c, _| s.tool(ListTagsTool { cave: c })),
-        ("list_broken_links", |s, c, _| {
-            s.tool(ListBrokenLinksTool { cave: c })
-        }),
-        ("list_todos", |s, c, _| s.tool(ListTodosTool { cave: c })),
-        ("toggle_todo", |s, c, i| {
-            s.tool(ToggleTodoTool { cave: c, index: i })
-        }),
-        ("use_skill", |s, c, _| s.tool(UseSkillTool { cave: c })),
-        ("read_agent_doc", |s, c, _| {
-            s.tool(ReadAgentDocTool { cave: c })
-        }),
-        ("write_agent_doc", |s, c, _| {
-            s.tool(WriteAgentDocTool { cave: c })
-        }),
-    ];
-
-    for (name, add) in cave_entries {
-        if !is_excluded(name) {
-            server = add(server, cave.clone(), index.clone());
-        }
+    let review = ReviewPolicy::from_config(config);
+    let mut server = ToolServer::new();
+    for name in enabled_tool_names(config, vector_index.is_some()) {
+        let cave = cave.clone();
+        let index = index.clone();
+        server = match name.as_str() {
+            "read_note" => server.tool(ReadNoteTool { cave }),
+            "list_notes" => server.tool(ListNotesTool { cave }),
+            "create_note" => server.tool(CreateNoteTool { cave, index }),
+            "update_note" => server.tool(UpdateNoteTool {
+                cave,
+                review: review.clone(),
+                index,
+            }),
+            "edit_note" => server.tool(EditNoteTool {
+                cave,
+                review: review.clone(),
+                index,
+            }),
+            "append_note" => server.tool(AppendNoteTool {
+                cave,
+                review: review.clone(),
+                index,
+            }),
+            "delete_note" => server.tool(DeleteNoteTool { cave, index }),
+            "move_note" => server.tool(MoveNoteTool { cave, index }),
+            "create_folder" => server.tool(CreateFolderTool { cave }),
+            "move_folder" => server.tool(MoveFolderTool { cave }),
+            "delete_folder" => server.tool(DeleteFolderTool { cave, index }),
+            "open_daily_note" => server.tool(OpenDailyNoteTool { cave, index }),
+            "list_folders" => server.tool(ListFoldersTool { cave }),
+            "search_content" => server.tool(SearchContentTool { cave }),
+            "list_templates" => server.tool(ListTemplatesTool { cave }),
+            "list_tags" => server.tool(ListTagsTool { cave }),
+            "list_broken_links" => server.tool(ListBrokenLinksTool { cave }),
+            "list_todos" => server.tool(ListTodosTool { cave }),
+            "toggle_todo" => server.tool(ToggleTodoTool { cave, index }),
+            "use_skill" => server.tool(UseSkillTool { cave }),
+            "read_agent_doc" => server.tool(ReadAgentDocTool { cave }),
+            "write_agent_doc" => server.tool(WriteAgentDocTool { cave }),
+            // Enabled only with an index.
+            "semantic_search" => match vector_index {
+                Some(index) => server.tool(SemanticSearchTool {
+                    index: index.clone(),
+                    default_top_n: config.rag.top_n,
+                }),
+                None => server,
+            },
+            "web_fetch" => match WebFetchTool::new(&config.tool_config.web_fetch) {
+                Ok(tool) => server.tool(tool),
+                Err(e) => {
+                    log::warn!("web_fetch unavailable: failed to build HTTP client: {e}");
+                    server
+                }
+            },
+            // Brave's search runs here; the provider's own search is added
+            // to the agent instead (`Agent::from_config_probed`), since the
+            // provider runs it.
+            "web_search" if web_search_source(config) == Some(WebSearchSource::Brave) => {
+                match WebSearchTool::new(&config.tool_config.web_search) {
+                    Ok(tool) => server.tool(tool),
+                    Err(e) => {
+                        log::warn!("web_search unavailable: failed to build HTTP client: {e}");
+                        server
+                    }
+                }
+            }
+            "web_search" => server,
+            other => {
+                // A catalogue entry without a tool; a test keeps this from
+                // happening.
+                log::warn!("no tool is registered for {other}");
+                server
+            }
+        };
     }
-
-    // The body-editing tools stage their change for the user's review
-    // (into the cave's `PendingEdits`) while `review_edits` is on, except
-    // for the notes of the brain folder.
-    let review = crate::cave::ReviewPolicy::from_config(config);
-    if !is_excluded("update_note") {
-        server = server.tool(UpdateNoteTool {
-            cave: cave.clone(),
-            review: review.clone(),
-            index: index.clone(),
-        });
-    }
-    if !is_excluded("edit_note") {
-        server = server.tool(EditNoteTool {
-            cave: cave.clone(),
-            review: review.clone(),
-            index: index.clone(),
-        });
-    }
-    if !is_excluded("append_note") {
-        server = server.tool(AppendNoteTool {
-            cave: cave.clone(),
-            review,
-            index,
-        });
-    }
-
-    // Semantic search — requires the vector index (RAG enabled and the
-    // embedding model loaded).
-    if !is_excluded("semantic_search") {
-        if let Some(index) = vector_index {
-            server = server.tool(SemanticSearchTool {
-                index: index.clone(),
-                default_top_n: config.rag.top_n,
-            });
-        }
-    }
-
-    // Web fetch — always available (no API key needed). A failed HTTP-client
-    // build (TLS/proxy misconfiguration) drops the tool instead of failing
-    // the whole agent.
-    if !is_excluded("web_fetch") {
-        match WebFetchTool::new(&config.tool_config.web_fetch) {
-            Ok(tool) => server = server.tool(tool),
-            Err(e) => log::warn!("web_fetch unavailable: failed to build HTTP client: {e}"),
-        }
-    }
-
-    // Web search through Brave, when a key is set; without one the
-    // provider's own search, if it has one, is added to the agent instead
-    // (`Agent::from_config_probed`), since the provider runs it.
-    if web_search_source(config) == Some(WebSearchSource::Brave) {
-        match WebSearchTool::new(&config.tool_config.web_search) {
-            Ok(tool) => server = server.tool(tool),
-            Err(e) => log::warn!("web_search unavailable: failed to build HTTP client: {e}"),
-        }
-    }
-
     server
 }

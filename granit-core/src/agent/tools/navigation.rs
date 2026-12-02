@@ -1,16 +1,24 @@
+//! The tools that find notes and look across the cave: `list_notes` (the
+//! one listing and name search, over `Cave::find_notes`), `list_folders`,
+//! `search_content` (full text, `Cave::search_content_bounded`),
+//! `list_tags`, `list_broken_links` and `list_templates`. All are read-only,
+//! so Ask mode has them. A listing is bounded by a `limit` (clamped to
+//! 1 ..= [`MAX_LIMIT`]) and says with `total` and `truncated` what it left
+//! out.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, on_cave, SharedCave};
 use crate::cave::{CaveError, NoteFilter, NoteSort};
 
 /// How many notes `list_notes` returns without a `limit`.
-pub const LIST_NOTES_LIMIT: usize = 200;
+const LIST_NOTES_LIMIT: usize = 200;
 /// How many matching notes `search_content` returns without a `limit`.
-pub const SEARCH_CONTENT_LIMIT: usize = 50;
+const SEARCH_CONTENT_LIMIT: usize = 50;
 /// The largest `limit` either tool accepts; a larger one is lowered to it.
-pub const MAX_LIMIT: usize = 1000;
+const MAX_LIMIT: usize = 1000;
 
 /// A requested `limit`, or `default`, kept within 1 ..= [`MAX_LIMIT`].
 fn bounded(limit: Option<usize>, default: usize) -> usize {
@@ -71,8 +79,8 @@ struct NoteEntry {
     tags: Vec<String>,
 }
 
-pub struct ListNotesTool {
-    pub cave: SharedCave,
+pub(super) struct ListNotesTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListNotesTool {
@@ -152,19 +160,19 @@ impl Tool for ListNotesTool {
             .filter(|since| !since.is_empty())
             .map(|since| parse_local_since(since, &chrono::Local))
             .transpose()?;
-        let filter = NoteFilter {
-            query: args.query.as_deref(),
-            folder: args.folder.as_deref(),
-            tag: args.tag.as_deref(),
-            modified_since,
-            exclude_folder: args.exclude_folder.as_deref(),
-        };
         let sort = match args.sort {
             ListNotesSort::Name => NoteSort::Name,
             ListNotesSort::Modified => NoteSort::Modified,
         };
         let limit = bounded(args.limit, LIST_NOTES_LIMIT);
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
+            let filter = NoteFilter {
+                query: args.query.as_deref(),
+                folder: args.folder.as_deref(),
+                tag: args.tag.as_deref(),
+                modified_since,
+                exclude_folder: args.exclude_folder.as_deref(),
+            };
             let listing = cave.find_notes(filter, sort, limit)?;
             let truncated = listing.truncated();
             Ok(ListNotesOutput {
@@ -186,6 +194,7 @@ impl Tool for ListNotesTool {
                     .collect(),
             })
         })
+        .await
     }
 }
 
@@ -240,8 +249,8 @@ pub struct ListFoldersOutput {
     folders: Vec<String>,
 }
 
-pub struct ListFoldersTool {
-    pub cave: SharedCave,
+pub(super) struct ListFoldersTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListFoldersTool {
@@ -271,10 +280,11 @@ impl Tool for ListFoldersTool {
         _context: &mut ToolContext,
         _args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, |cave| {
             let folders = cave.list_folders()?;
             Ok(ListFoldersOutput { folders })
         })
+        .await
     }
 }
 
@@ -303,8 +313,8 @@ struct ContentHit {
     snippets: Vec<String>,
 }
 
-pub struct SearchContentTool {
-    pub cave: SharedCave,
+pub(super) struct SearchContentTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for SearchContentTool {
@@ -351,7 +361,7 @@ impl Tool for SearchContentTool {
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         let limit = bounded(args.limit, SEARCH_CONTENT_LIMIT);
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             let search = cave.search_content_bounded(&args.query, limit)?;
             let truncated = search.truncated();
             Ok(SearchContentOutput {
@@ -367,6 +377,7 @@ impl Tool for SearchContentTool {
                     .collect(),
             })
         })
+        .await
     }
 }
 
@@ -381,8 +392,8 @@ pub struct ListTagsOutput {
     tags: std::collections::BTreeMap<String, usize>,
 }
 
-pub struct ListTagsTool {
-    pub cave: SharedCave,
+pub(super) struct ListTagsTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListTagsTool {
@@ -413,11 +424,12 @@ impl Tool for ListTagsTool {
         _context: &mut ToolContext,
         _args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, |cave| {
             Ok(ListTagsOutput {
                 tags: cave.tag_counts()?,
             })
         })
+        .await
     }
 }
 
@@ -446,8 +458,8 @@ struct BrokenLinkEntry {
     notes: Vec<String>,
 }
 
-pub struct ListBrokenLinksTool {
-    pub cave: SharedCave,
+pub(super) struct ListBrokenLinksTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListBrokenLinksTool {
@@ -491,7 +503,7 @@ impl Tool for ListBrokenLinksTool {
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         let limit = bounded(args.limit, LIST_NOTES_LIMIT);
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             let broken = cave.broken_links();
             Ok(ListBrokenLinksOutput {
                 total: broken.len(),
@@ -506,6 +518,7 @@ impl Tool for ListBrokenLinksTool {
                     .collect(),
             })
         })
+        .await
     }
 }
 
@@ -519,8 +532,8 @@ pub struct ListTemplatesOutput {
     templates: Vec<String>,
 }
 
-pub struct ListTemplatesTool {
-    pub cave: SharedCave,
+pub(super) struct ListTemplatesTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ListTemplatesTool {
@@ -551,11 +564,12 @@ impl Tool for ListTemplatesTool {
         _context: &mut ToolContext,
         _args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, |cave| {
             Ok(ListTemplatesOutput {
                 templates: cave.list_templates()?.into_iter().map(|t| t.slug).collect(),
             })
         })
+        .await
     }
 }
 
