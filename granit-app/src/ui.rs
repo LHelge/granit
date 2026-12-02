@@ -383,7 +383,7 @@ mod tests {
     use granit_types::Accent;
 
     use super::*;
-    use crate::theme::{dark_theme, light_theme, with_accent, Flavour};
+    use crate::theme::{with_accent, Flavour};
 
     /// The three surfaces are three different colours in every flavour, and
     /// the Kit's lists select and hover with the same tint and surface as
@@ -395,16 +395,8 @@ mod tests {
             let mut flavours = Vec::new();
             for flavour in Flavour::ALL {
                 for accent in Accent::ALL {
-                    flavours.push(match flavour {
-                        Flavour::Latte => (
-                            ThemeMode::Light,
-                            with_accent(light_theme(), flavour, accent),
-                        ),
-                        Flavour::Dark(dark) => (
-                            ThemeMode::Dark,
-                            with_accent(dark_theme(dark), flavour, accent),
-                        ),
-                    });
+                    let config = with_accent(flavour.theme_config(), flavour, accent);
+                    flavours.push((config.mode, config));
                 }
             }
             for (mode, config) in flavours {

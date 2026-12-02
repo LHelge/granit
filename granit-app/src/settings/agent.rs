@@ -22,8 +22,7 @@ use granit_types::{
 };
 
 use super::fields::{
-    decimal_field, folder_choices, folder_field, number_field, text_field, FolderChoices,
-    TextFieldOptions,
+    decimal_field, folder_field, number_field, text_field, FolderChoices, TextFieldOptions,
 };
 use super::{getter, SettingsCtx};
 use crate::assets::{provider_icon, AppIcon};
@@ -143,10 +142,10 @@ fn note_edits_group(ctx: &SettingsCtx, config: &AppConfig, folders: Vec<String>)
         )
 }
 
-/// The brain folder picker's choices ([`folder_choices`] of the normalized
-/// setting): "None", then the cave's folders.
+/// The brain folder picker's choices ([`FolderChoices::new`] of the
+/// normalized setting): "None", then the cave's folders.
 pub(super) fn brain_folder_choices(folders: Vec<String>, config: &AppConfig) -> FolderChoices {
-    folder_choices(folders, config.agent.brain_folder())
+    FolderChoices::new(folders, config.agent.brain_folder())
 }
 
 /// The brain folder picker ([`folder_field`]; selectors `brain-folder`,

@@ -3,12 +3,15 @@
 //! The shape and ordering match the web explorer
 //! (`src/app/explorer/tree_view/tree_model.rs`): within each level, folders
 //! come first in case-insensitive path order, followed by notes in
-//! case-insensitive relative-path order.
+//! case-insensitive relative-path order. Each Kit tree item's id is its
+//! [`Entry`]'s `Display` form, parsed back with `FromStr`.
 
 use std::collections::HashSet;
+use std::fmt;
+use std::str::FromStr;
 
 use gpui_kit::component::tree::TreeItem;
-use granit_core::cave::{same_folder, DocumentMeta};
+use granit_core::cave::{entry_name, same_folder, DocumentMeta};
 
 const FOLDER_ID_PREFIX: &str = "folder:";
 const NOTE_ID_PREFIX: &str = "note:";
@@ -98,36 +101,58 @@ fn folder_children<'a>(
     })
 }
 
-/// What a tree item id refers to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ItemKind<'a> {
-    /// A folder, by its cave-relative path.
-    Folder(&'a str),
-    /// A note, by its slug.
-    Note(&'a str),
-}
-
-/// Decode a tree item id produced by [`to_tree_items`].
+/// A tree entry, which can be renamed, moved or deleted, and whose tree item
+/// id is its [`Display`](fmt::Display) form (`note:<slug>` or
+/// `folder:<path>`), read back with [`FromStr`].
 ///
 /// Folder and note ids carry a prefix because the Kit tree treats only items
 /// with children as folders, so an empty folder is otherwise
-/// indistinguishable from a note.
-pub fn item_kind(id: &str) -> Option<ItemKind<'_>> {
-    if let Some(path) = id.strip_prefix(FOLDER_ID_PREFIX) {
-        Some(ItemKind::Folder(path))
-    } else {
-        id.strip_prefix(NOTE_ID_PREFIX).map(ItemKind::Note)
+/// indistinguishable from a note. The ids are also what the tree remembers
+/// expanded folders by, so their form must not change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// A note, by slug.
+    Note(String),
+    /// A folder, by its cave-relative path.
+    Folder(String),
+}
+
+impl Entry {
+    /// The name shown in the tree (and edited by a rename).
+    pub fn name(&self) -> &str {
+        match self {
+            Entry::Note(slug) => slug,
+            Entry::Folder(path) => entry_name(path),
+        }
     }
 }
 
-/// The tree item id of the note `slug`.
-pub fn note_item_id(slug: &str) -> String {
-    format!("{NOTE_ID_PREFIX}{slug}")
+impl fmt::Display for Entry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Entry::Note(slug) => write!(f, "{NOTE_ID_PREFIX}{slug}"),
+            Entry::Folder(path) => write!(f, "{FOLDER_ID_PREFIX}{path}"),
+        }
+    }
 }
 
-/// The tree item id of the folder at `path`.
-pub fn folder_item_id(path: &str) -> String {
-    format!("{FOLDER_ID_PREFIX}{path}")
+/// A tree item id that names no note or folder.
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{0:?} is not an explorer item id")]
+pub struct UnknownItemId(String);
+
+impl FromStr for Entry {
+    type Err = UnknownItemId;
+
+    fn from_str(id: &str) -> Result<Self, Self::Err> {
+        if let Some(path) = id.strip_prefix(FOLDER_ID_PREFIX) {
+            Ok(Entry::Folder(path.to_string()))
+        } else if let Some(slug) = id.strip_prefix(NOTE_ID_PREFIX) {
+            Ok(Entry::Note(slug.to_string()))
+        } else {
+            Err(UnknownItemId(id.to_string()))
+        }
+    }
 }
 
 /// Convert the display tree into Kit tree items. Folders whose paths are in
@@ -135,20 +160,27 @@ pub fn folder_item_id(path: &str) -> String {
 pub fn to_tree_items(nodes: &[TreeNode], expanded: &HashSet<String>) -> Vec<TreeItem> {
     nodes
         .iter()
-        .map(|node| to_tree_item(node, expanded))
+        .map(|node| node.to_tree_item(expanded))
         .collect()
 }
 
-fn to_tree_item(node: &TreeNode, expanded: &HashSet<String>) -> TreeItem {
-    match node {
-        TreeNode::Note(meta) => TreeItem::new(note_item_id(&meta.slug), meta.slug.clone()),
-        TreeNode::Folder {
-            name,
-            path,
-            children,
-        } => TreeItem::new(folder_item_id(path), name.clone())
-            .children(children.iter().map(|child| to_tree_item(child, expanded)))
-            .expanded(expanded.contains(path)),
+impl TreeNode {
+    /// The node as a Kit tree item, its id the [`Entry`]'s, with its
+    /// children; a folder in `expanded` starts expanded.
+    fn to_tree_item(&self, expanded: &HashSet<String>) -> TreeItem {
+        match self {
+            TreeNode::Note(meta) => TreeItem::new(
+                Entry::Note(meta.slug.clone()).to_string(),
+                meta.slug.clone(),
+            ),
+            TreeNode::Folder {
+                name,
+                path,
+                children,
+            } => TreeItem::new(Entry::Folder(path.clone()).to_string(), name.clone())
+                .children(children.iter().map(|child| child.to_tree_item(expanded)))
+                .expanded(expanded.contains(path)),
+        }
     }
 }
 
@@ -421,15 +453,29 @@ mod tests {
         let ids: Vec<&str> = items.iter().map(|item| item.id.as_ref()).collect();
         assert_eq!(ids, vec!["folder:empty", "folder:projects"]);
         assert_eq!(
-            item_kind(&items[0].id),
-            Some(ItemKind::Folder("empty")),
+            items[0].id.parse(),
+            Ok(Entry::Folder("empty".into())),
             "an empty folder stays a folder"
         );
         assert!(!items[0].is_expanded());
 
         let child = &items[1].children[0];
         assert_eq!(child.label.as_ref(), "child");
-        assert_eq!(item_kind(&child.id), Some(ItemKind::Note("child")));
+        assert_eq!(child.id.as_ref(), "note:child");
+        assert_eq!(child.id.parse(), Ok(Entry::Note("child".into())));
+    }
+
+    #[test]
+    fn an_entry_reads_back_from_its_item_id() {
+        for entry in [
+            Entry::Note("a note".into()),
+            Entry::Folder("a/b".into()),
+            Entry::Folder("folder:x".into()),
+            Entry::Note(String::new()),
+        ] {
+            assert_eq!(entry.to_string().parse(), Ok(entry));
+        }
+        assert_eq!(Entry::Folder("a/b".into()).to_string(), "folder:a/b");
     }
 
     #[test]
@@ -445,8 +491,9 @@ mod tests {
     }
 
     #[test]
-    fn item_kind_rejects_unknown_ids() {
-        assert_eq!(item_kind("other"), None);
+    fn unknown_item_ids_are_refused() {
+        assert_eq!("other".parse::<Entry>(), Err(UnknownItemId("other".into())));
+        assert!("Note:a".parse::<Entry>().is_err(), "the prefix is exact");
     }
 
     #[test]

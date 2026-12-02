@@ -178,13 +178,13 @@ fn the_mode_segments_cards_and_swatches_change_the_theme_at_once(cx: &mut TestAp
 
 #[test]
 fn a_flavours_miniature_colours_come_from_its_own_theme() {
-    use crate::theme::{flavour_colors, Flavour};
-    let mocha = flavour_colors(Flavour::Dark(DarkFlavour::Mocha));
+    use crate::theme::Flavour;
+    let mocha = Flavour::Dark(DarkFlavour::Mocha).colors();
     assert_eq!(mocha.base, gpui::rgb(0x1e1e2e).into());
     assert_eq!(mocha.mantle, gpui::rgb(0x181825).into());
     assert_eq!(mocha.line, gpui::rgb(0x313244).into());
     assert_eq!(mocha.text, gpui::rgb(0xcdd6f4).into());
-    let latte = flavour_colors(Flavour::Latte);
+    let latte = Flavour::Latte.colors();
     assert_eq!(latte.base, gpui::rgb(0xeff1f5).into());
     assert_eq!(latte.text, gpui::rgb(0x4c4f69).into());
 }

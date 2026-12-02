@@ -107,9 +107,12 @@ pub const MIN_MAIN_WIDTH: f32 = 360.;
 const HEADER_HEIGHT: gpui::Pixels = px(44.);
 /// The height of the sidebar's footer (the note count).
 const FOOTER_HEIGHT: gpui::Pixels = px(32.);
-/// The sidebar's fixed rows above and below its panel and calendar: the
-/// header and the footer.
-pub(crate) const SIDEBAR_CHROME_HEIGHT: gpui::Pixels = px(44. + 32.);
+/// The height of the sidebar's fixed rows above and below its panel and
+/// calendar: the header and the footer. A function, not a constant,
+/// because `Pixels` cannot be added in a constant.
+pub(crate) fn sidebar_chrome_height() -> gpui::Pixels {
+    HEADER_HEIGHT + FOOTER_HEIGHT
+}
 /// The least height the sidebar's panel keeps above the calendar; it
 /// scrolls inside it.
 pub(crate) const MIN_PANEL_HEIGHT: gpui::Pixels = px(120.);

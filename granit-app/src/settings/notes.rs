@@ -5,7 +5,7 @@ use gpui::{App, SharedString};
 use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, SettingPage};
 use granit_types::AppConfig;
 
-use super::fields::{folder_choices, folder_field, FolderChoices};
+use super::fields::{folder_field, FolderChoices};
 use super::{getter, CaveLists, SettingsCtx};
 use crate::assets::AppIcon;
 use crate::host::Host;
@@ -87,10 +87,10 @@ pub fn page(ctx: &SettingsCtx, lists: &CaveLists, cx: &App) -> SettingPage {
         ))
 }
 
-/// The images folder picker's choices ([`folder_choices`] of the normalized
-/// setting): "None", then the cave's folders.
+/// The images folder picker's choices ([`FolderChoices::new`] of the
+/// normalized setting): "None", then the cave's folders.
 pub(super) fn images_folder_choices(folders: Vec<String>, config: &AppConfig) -> FolderChoices {
-    folder_choices(folders, config.images_folder())
+    FolderChoices::new(folders, config.images_folder())
 }
 
 /// The images folder picker ([`folder_field`]; selectors `images-folder`,

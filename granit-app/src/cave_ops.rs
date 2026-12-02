@@ -369,15 +369,6 @@ pub fn delete_template(slug: &str, cx: &mut App) -> Result<(), CaveError> {
     Ok(())
 }
 
-/// The name a new agent document of `kind` starts with; the core numbers
-/// duplicates (`untitled-skill-2`, …).
-pub fn new_agent_doc_name(kind: AgentDocKind) -> &'static str {
-    match kind {
-        AgentDocKind::Skill => "untitled-skill",
-        AgentDocKind::Task => "untitled-task",
-    }
-}
-
 /// The skills or tasks of `.granit/agent/`, sorted by name, with their
 /// descriptions.
 pub fn list_agent_docs(kind: AgentDocKind, cx: &App) -> Result<Vec<AgentDocInfo>, CaveError> {
@@ -396,10 +387,11 @@ pub fn read_agent_doc(kind: AgentDocKind, name: &str, cx: &App) -> Result<Docume
     })
 }
 
-/// Create a skill or task named [`new_agent_doc_name`] (numbered when
-/// taken), seeded by the core, and announce [`CaveEvent::AgentDocsChanged`].
+/// Create a skill or task named [`AgentDocKind::new_doc_name`] (numbered
+/// when taken), seeded by the core, and announce
+/// [`CaveEvent::AgentDocsChanged`].
 pub fn create_agent_doc(kind: AgentDocKind, cx: &mut App) -> Result<DocumentMeta, CaveError> {
-    let name = new_agent_doc_name(kind);
+    let name = kind.new_doc_name();
     let meta = Host::core(cx).with_cave(|cave| match kind {
         AgentDocKind::Skill => cave.create_skill(name),
         AgentDocKind::Task => cave.create_task(name),

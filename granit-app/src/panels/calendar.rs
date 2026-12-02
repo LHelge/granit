@@ -39,7 +39,7 @@ use crate::config_ops;
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::ui;
-use crate::workspace::{MIN_PANEL_HEIGHT, SIDEBAR_CHROME_HEIGHT};
+use crate::workspace::{sidebar_chrome_height, MIN_PANEL_HEIGHT};
 
 /// The height of a day cell.
 const CELL_HEIGHT: Pixels = px(22.);
@@ -49,9 +49,9 @@ const CELL_GAP: Pixels = px(1.);
 const GRID_PADDING: Pixels = px(4.);
 /// The height of the header row and the side of its buttons.
 const HEADER_ROW: Pixels = px(24.);
-/// The calendar's height without its grid: the header row, the padding
-/// above it (8) and below the block (4), and the top border.
-const FOLDED_HEIGHT: Pixels = px(24. + 8. + 4. + 1.);
+/// What the folded calendar adds to its [`HEADER_ROW`]: the padding above
+/// the row (8) and below the block (4), and the top border.
+const FOLDED_CHROME: Pixels = px(8. + 4. + 1.);
 
 pub struct CalendarPanel {
     month: Month,
@@ -226,8 +226,8 @@ impl CalendarPanel {
     fn grid_fits(weeks: usize, window: &Window) -> bool {
         let rows = (weeks + 1) as f32;
         let grid = (CELL_HEIGHT + CELL_GAP) * rows + GRID_PADDING * 2.;
-        window.viewport_size().height
-            >= SIDEBAR_CHROME_HEIGHT + MIN_PANEL_HEIGHT + FOLDED_HEIGHT + grid
+        let folded = HEADER_ROW + FOLDED_CHROME;
+        window.viewport_size().height >= sidebar_chrome_height() + MIN_PANEL_HEIGHT + folded + grid
     }
 
     fn render_header(&self, cx: &mut Context<Self>) -> impl IntoElement {

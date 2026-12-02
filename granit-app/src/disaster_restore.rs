@@ -312,7 +312,7 @@ impl DisasterRestore {
                 div()
                     .text_sm()
                     .font_weight(gpui::FontWeight::MEDIUM)
-                    .child(format!("Snapshot from {}", backup_ops::summary(info))),
+                    .child(format!("Snapshot from {}", backup_ops::Snapshot(info))),
             )
             .child(
                 v_flex()

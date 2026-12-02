@@ -673,59 +673,45 @@ pub fn size_field(
     })
 }
 
-/// The theme mode as a three-segment control: System, Light, Dark.
+/// The theme mode as a three-segment control: System, Light, Dark, the one
+/// `get` reads selected. Each segment is a tab stop (debug selector
+/// `theme-mode-<value>`), picked with a click, Enter or Space, which calls
+/// `set`.
 pub fn theme_mode_field(
     get: impl Fn(&App) -> ThemeChoice + 'static,
     set: impl Fn(ThemeChoice, &mut App) + 'static,
 ) -> SettingField<SharedString> {
-    segmented_field(
-        "theme-mode",
-        ThemeChoice::ALL
-            .into_iter()
-            .map(|mode| (mode, mode.label(), mode.config_value()))
-            .collect(),
-        get,
-        set,
-    )
-}
-
-/// A choice of `choices` (each its value, label and the name its debug
-/// selector `<key>-<name>` ends in) as a segmented control, the one `get`
-/// reads selected. Each segment is a tab stop, picked with a click, Enter
-/// or Space, which calls `set`.
-fn segmented_field<T: Copy + PartialEq + 'static>(
-    key: &'static str,
-    choices: Vec<(T, &'static str, &'static str)>,
-    get: impl Fn(&App) -> T + 'static,
-    set: impl Fn(T, &mut App) + 'static,
-) -> SettingField<SharedString> {
+    const KEY: &str = "theme-mode";
     let set = Rc::new(set);
     SettingField::render(move |_, window, cx| {
         let chosen = get(cx);
-        let focus = choice_focus(key, choices.len(), window, cx);
+        let focus = choice_focus(KEY, ThemeChoice::ALL.len(), window, cx);
         let ring = cx.theme().foreground;
-        ui::segmented(cx).children(choices.iter().zip(focus).map(
-            |(&(value, label, name), focus)| {
-                let set = set.clone();
-                let id = format!("{key}-{name}");
-                let segment = ui::segment(id.clone(), label, value == chosen, cx)
-                    .debug_selector(move || id.clone())
-                    .track_focus(&focus)
-                    .border_1()
-                    .border_color(gpui::transparent_black())
-                    .focus_visible(move |segment| segment.border_color(ring));
-                let pick: Pick = Rc::new(move |cx| set(value, cx));
-                let on_key = pick.clone();
-                segment.on_click(move |_, _, cx| pick(cx)).on_key_down(
-                    move |event: &KeyDownEvent, _, cx| {
-                        if matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                            on_key(cx);
-                            cx.stop_propagation();
-                        }
-                    },
-                )
-            },
-        ))
+        ui::segmented(cx).children(
+            ThemeChoice::ALL
+                .into_iter()
+                .zip(focus)
+                .map(|(value, focus)| {
+                    let set = set.clone();
+                    let id = format!("{KEY}-{}", value.config_value());
+                    let segment = ui::segment(id.clone(), value.label(), value == chosen, cx)
+                        .debug_selector(move || id.clone())
+                        .track_focus(&focus)
+                        .border_1()
+                        .border_color(gpui::transparent_black())
+                        .focus_visible(move |segment| segment.border_color(ring));
+                    let pick: Pick = Rc::new(move |cx| set(value, cx));
+                    let on_key = pick.clone();
+                    segment.on_click(move |_, _, cx| pick(cx)).on_key_down(
+                        move |event: &KeyDownEvent, _, cx| {
+                            if matches!(event.keystroke.key.as_str(), "enter" | "space") {
+                                on_key(cx);
+                                cx.stop_propagation();
+                            }
+                        },
+                    )
+                }),
+        )
     })
 }
 
@@ -733,7 +719,7 @@ fn segmented_field<T: Copy + PartialEq + 'static>(
 const CARD_SIZE: (f32, f32) = (136., 88.);
 
 /// The four flavours as cards, each a miniature window in the flavour's own
-/// colours ([`theme::flavour_colors`]) and the chosen accent. A click on a
+/// colours ([`theme::Flavour::colors`]) and the chosen accent. A click on a
 /// dark card makes it the dark flavour; Latte is the light flavour and not a
 /// choice. The light flavour and the chosen dark one are ringed. `get`
 /// reads the dark flavour and the accent.
@@ -749,8 +735,8 @@ pub fn theme_cards(
         let (ring, muted, keyboard) = (theme.primary, theme.muted_foreground, theme.foreground);
         let mut focus = focus.into_iter();
         let cards = theme::Flavour::ALL.into_iter().map(|flavour| {
-            let colors = theme::flavour_colors(flavour);
-            let accent = theme::accent_color(accent, flavour);
+            let colors = flavour.colors();
+            let accent = flavour.accent(accent);
             let (ringed, role) = match flavour {
                 theme::Flavour::Latte => (true, "Light"),
                 theme::Flavour::Dark(dark) if dark == chosen => (true, "Dark"),
@@ -872,7 +858,7 @@ pub fn accent_swatches(
         let keyboard = cx.theme().foreground;
         let swatches = Accent::ALL.into_iter().zip(focus).map(|(accent, focus)| {
             let set = set.clone();
-            let color = theme::accent_color(accent, flavour);
+            let color = flavour.accent(accent);
             let ring = div()
                 .size(px(SWATCH_RING))
                 .flex()
@@ -909,30 +895,33 @@ pub struct FolderChoices {
     pub selected: SharedString,
 }
 
-/// The choices of a folder setting whose normalized value is `configured`:
-/// "None" (the empty value, which unsets it: never the cave root), then the
-/// cave's `folders`. The configured folder is checked where a listed folder
-/// is the same ([`same_folder`]: a stored `./Brain/` checks `Brain`); one
-/// that does not exist stays selectable under "None", as normalized, as the
-/// daily-note folder's picker keeps its folder.
-pub fn folder_choices(folders: Vec<String>, configured: Option<String>) -> FolderChoices {
-    let mut options: Vec<(SharedString, SharedString)> =
-        vec![(SharedString::default(), "None".into())];
-    let mut selected = SharedString::default();
-    for folder in folders {
-        if configured
-            .as_deref()
-            .is_some_and(|configured| same_folder(&folder, configured))
-        {
-            selected = folder.clone().into();
+impl FolderChoices {
+    /// The choices of a folder setting whose normalized value is
+    /// `configured`: "None" (the empty value, which unsets it: never the
+    /// cave root), then the cave's `folders`. The configured folder is
+    /// checked where a listed folder is the same ([`same_folder`]: a stored
+    /// `./Brain/` checks `Brain`); one that does not exist stays selectable
+    /// under "None", as normalized, as the daily-note folder's picker keeps
+    /// its folder.
+    pub fn new(folders: Vec<String>, configured: Option<String>) -> Self {
+        let mut options: Vec<(SharedString, SharedString)> =
+            vec![(SharedString::default(), "None".into())];
+        let mut selected = SharedString::default();
+        for folder in folders {
+            if configured
+                .as_deref()
+                .is_some_and(|configured| same_folder(&folder, configured))
+            {
+                selected = folder.clone().into();
+            }
+            options.push((folder.clone().into(), folder.into()));
         }
-        options.push((folder.clone().into(), folder.into()));
+        if let Some(configured) = configured.filter(|_| selected.is_empty()) {
+            selected = configured.clone().into();
+            options.insert(1, (configured.clone().into(), configured.into()));
+        }
+        Self { options, selected }
     }
-    if let Some(configured) = configured.filter(|_| selected.is_empty()) {
-        selected = configured.clone().into();
-        options.insert(1, (configured.clone().into(), configured.into()));
-    }
-    FolderChoices { options, selected }
 }
 
 /// An optional folder setting's picker: the Kit's scrollable dropdown, as a

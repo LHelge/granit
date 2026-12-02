@@ -74,28 +74,30 @@ struct Section {
     group: &'static str,
 }
 
-fn section(kind: AgentDocKind) -> Section {
-    match kind {
-        AgentDocKind::Skill => Section {
-            label: "Skills",
-            empty: "No skills. Create one to teach the agent a workflow.",
-            icon: AppIcon::Brain,
-            new_id: "new-skill",
-            row_id: "skill",
-            rename_id: "rename-skill",
-            delete_id: "delete-skill",
-            group: "skill-row",
-        },
-        AgentDocKind::Task => Section {
-            label: "Tasks",
-            empty: "No tasks. Create one to run a prompt with /name in the chat.",
-            icon: AppIcon::Zap,
-            new_id: "new-task",
-            row_id: "task",
-            rename_id: "rename-task",
-            delete_id: "delete-task",
-            group: "task-row",
-        },
+impl From<AgentDocKind> for Section {
+    fn from(kind: AgentDocKind) -> Self {
+        match kind {
+            AgentDocKind::Skill => Section {
+                label: "Skills",
+                empty: "No skills. Create one to teach the agent a workflow.",
+                icon: AppIcon::Brain,
+                new_id: "new-skill",
+                row_id: "skill",
+                rename_id: "rename-skill",
+                delete_id: "delete-skill",
+                group: "skill-row",
+            },
+            AgentDocKind::Task => Section {
+                label: "Tasks",
+                empty: "No tasks. Create one to run a prompt with /name in the chat.",
+                icon: AppIcon::Zap,
+                new_id: "new-task",
+                row_id: "task",
+                rename_id: "rename-task",
+                delete_id: "delete-task",
+                group: "task-row",
+            },
+        }
     }
 }
 
@@ -308,7 +310,7 @@ impl AgentFilesPanel {
         kind: AgentDocKind,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let section = section(kind);
+        let section = Section::from(kind);
         ui::panel_header(section.label, cx).child(
             ui::icon_button(
                 section.new_id,
@@ -327,7 +329,7 @@ impl AgentFilesPanel {
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
         let theme = cx.theme();
-        let section = section(kind);
+        let section = Section::from(kind);
         let name = doc.name.clone();
         let active = self
             .active
@@ -449,7 +451,7 @@ impl AgentFilesPanel {
                 .py_1()
                 .text_size(ui::TEXT_META)
                 .text_color(cx.theme().muted_foreground)
-                .child(section(kind).empty)
+                .child(Section::from(kind).empty)
         });
         v_flex()
             .pb_2()

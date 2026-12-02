@@ -28,7 +28,7 @@ use granit_types::{BackupConfig, RestoreTarget, Secret};
 use super::fields::{text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
 use crate::assets::AppIcon;
-use crate::backup_ops::{self, BackupEvent, BackupOps, Running};
+use crate::backup_ops::{self, BackupEvent, BackupOps, ByteSize, Running, Snapshot};
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::host::Host;
 
@@ -207,7 +207,7 @@ impl BackupPanel {
                 self.backup_message = Some(Ok(format!(
                     "Backed up {} ({})",
                     info.cave_name,
-                    backup_ops::format_size(info.size_bytes)
+                    ByteSize(info.size_bytes)
                 )
                 .into()));
                 self.refresh(cx);
@@ -447,7 +447,7 @@ impl BackupPanel {
             "This replaces everything in the current cave with the snapshot from {}. The \
              current contents are kept beside the cave folder as a \
              \"<cave>.pre-restore-<timestamp>\" copy until you delete it.",
-            backup_ops::summary(&flow.info)
+            Snapshot(&flow.info)
         );
         let answer = window.prompt(
             PromptLevel::Warning,
@@ -489,7 +489,7 @@ impl BackupPanel {
     ) {
         self.restore = None;
         self.delete_error = None;
-        let message = format!("Delete the snapshot from {}?", backup_ops::summary(&info));
+        let message = format!("Delete the snapshot from {}?", Snapshot(&info));
         let answer = window.prompt(
             PromptLevel::Warning,
             &message,
@@ -795,10 +795,7 @@ impl BackupPanel {
                                 .min_w_0()
                                 .text_sm()
                                 .font_weight(gpui::FontWeight::MEDIUM)
-                                .child(format!(
-                                    "Restore snapshot from {}",
-                                    backup_ops::summary(&flow.info)
-                                )),
+                                .child(format!("Restore snapshot from {}", Snapshot(&flow.info))),
                         )
                         .child(
                             Button::new("cancel-restore")
@@ -876,7 +873,7 @@ pub fn snapshot_row(info: &BackupInfo, cx: &App) -> gpui::Div {
         .child(
             div()
                 .w(px(TAKEN_WIDTH))
-                .child(info.created_at.format("%Y-%m-%d %H:%M").to_string()),
+                .child(Snapshot(info).time().to_string()),
         )
         .child(
             div()
@@ -887,7 +884,7 @@ pub fn snapshot_row(info: &BackupInfo, cx: &App) -> gpui::Div {
         .child(
             div()
                 .w(px(SIZE_WIDTH))
-                .child(backup_ops::format_size(info.size_bytes)),
+                .child(Snapshot(info).size().to_string()),
         )
         .child(div().w(px(STATE_WIDTH)).text_color(color).child(state))
 }

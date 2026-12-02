@@ -12,10 +12,7 @@ use gpui_kit::component::{
 
 use granit_core::cave::{parent_folder, DocumentMeta};
 
-use super::{
-    tree_model::{FolderRole, ItemKind},
-    ClickKind, Entry, Explorer,
-};
+use super::{tree_model::FolderRole, ClickKind, Entry, Explorer};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::ui;
 
@@ -57,10 +54,12 @@ pub struct NoteDecoration {
 }
 
 /// The decoration of the note `meta` (unknown notes get the default icon).
-pub fn note_decoration(meta: Option<&DocumentMeta>) -> NoteDecoration {
-    NoteDecoration {
-        icon: note_icon_path(meta.and_then(|meta| meta.icon.as_deref())),
-        favorite: meta.is_some_and(|meta| meta.favorite.unwrap_or(false)),
+impl From<Option<&DocumentMeta>> for NoteDecoration {
+    fn from(meta: Option<&DocumentMeta>) -> Self {
+        NoteDecoration {
+            icon: note_icon_path(meta.and_then(|meta| meta.icon.as_deref())),
+            favorite: meta.is_some_and(|meta| meta.favorite.unwrap_or(false)),
+        }
     }
 }
 
@@ -79,7 +78,7 @@ fn render_row(
     cx: &mut App,
 ) -> ListItem {
     let item = entry.item();
-    let target = Entry::from_item_id(&item.id);
+    let target: Option<Entry> = item.id.parse().ok();
     let review = match (explorer.upgrade(), &target) {
         (Some(explorer), Some(target)) => {
             explorer.read(cx).marks_review(target, entry.is_expanded())
@@ -113,7 +112,7 @@ fn render_row(
         _ => (None, FolderRole::Plain, None, false, Vec::new()),
     };
     let theme = cx.theme();
-    let is_folder = matches!(super::item_kind(&item.id), Some(ItemKind::Folder(_)));
+    let is_folder = matches!(target, Some(Entry::Folder(_)));
 
     let chevron = if entry.is_folder() {
         let name = if entry.is_expanded() {
@@ -129,7 +128,7 @@ fn render_row(
         div().w(ui::row_mark_size()).flex_none().into_any_element()
     };
 
-    let decoration = note_decoration(meta.as_ref());
+    let decoration = NoteDecoration::from(meta.as_ref());
     let icon = if is_folder {
         // The brain, daily-note and images folders keep their icon open or
         // closed (the chevron shows that); other folders open theirs.
@@ -232,7 +231,7 @@ fn render_row(
             let selector = format!("explorer-note-{slug}");
             row.debug_selector(move || selector)
                 .on_click(move |event, _, cx| {
-                    let kind = ClickKind::from_modifiers(event.modifiers());
+                    let kind = ClickKind::from(event.modifiers());
                     let opens = explorer
                         .update(cx, |explorer, cx| explorer.click_note(&slug, kind, cx))
                         .unwrap_or(true);
