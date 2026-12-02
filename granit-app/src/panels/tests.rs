@@ -748,6 +748,37 @@ fn favorites_list_the_starred_notes_and_open_them(cx: &mut TestAppContext) {
     app.draw(cx);
 }
 
+#[gpui::test]
+fn favorites_change_once_the_background_read_lands(cx: &mut TestAppContext) {
+    let dir = panel_cave();
+    std::fs::write(dir.path().join("star.md"), "---\nfavorite: true\n---\n").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    show(&app, SidebarTab::Favorites, cx);
+    let panel = favorites(&app, cx);
+    let slugs = |cx: &mut TestAppContext| cx.read_entity(&panel, |panel, _| panel.slugs());
+    assert_eq!(slugs(cx), ["star"]);
+
+    // The event only starts the read: the list changes when it lands.
+    std::fs::write(dir.path().join("a.md"), "---\nfavorite: true\n---\n# A\n").unwrap();
+    cx.update(|cx| CaveEvents::emit(CaveEvent::NotesChanged, cx));
+    assert_eq!(slugs(cx), ["star"], "not read on the event's thread");
+    cx.run_until_parked();
+    assert_eq!(slugs(cx), ["a", "star"]);
+
+    // A read in flight when a change finds the panel hidden is dropped:
+    // the hidden panel is stale, and rereads once shown.
+    std::fs::write(dir.path().join("star.md"), "# Star\n").unwrap();
+    cx.update(|cx| CaveEvents::emit(CaveEvent::NotesChanged, cx));
+    app.workspace.update(cx, |workspace, cx| {
+        workspace.show_tab(SidebarTab::Notes, cx)
+    });
+    cx.update(|cx| CaveEvents::emit(CaveEvent::NotesChanged, cx));
+    cx.run_until_parked();
+    assert_eq!(slugs(cx), ["a", "star"], "the dropped read changed nothing");
+    show(&app, SidebarTab::Favorites, cx);
+    assert_eq!(slugs(cx), ["a"]);
+}
+
 fn agent_files(app: &App, cx: &mut TestAppContext) -> Entity<AgentFilesPanel> {
     cx.read_entity(&app.workspace, |workspace, _| {
         workspace.agent_files().clone()

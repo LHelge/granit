@@ -206,6 +206,45 @@ fn changes_made_outside_the_explorer_refresh_the_tree(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_tree_changes_once_the_background_read_lands_keeping_its_state(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    app.update_workspace(cx, |workspace, cx| {
+        workspace.open_note(Some("b".into()), cx)
+    });
+    app.update_explorer(cx, |explorer, window, cx| {
+        explorer.start_rename(crate::explorer::Entry::Note("a".into()), window, cx)
+    });
+    assert_eq!(app.rows(cx), vec!["empty", "sub", "  b", "a"]);
+
+    // The event only starts the read: the tree changes when it lands.
+    cx.update(|cx| {
+        Host::core(cx)
+            .with_cave(|cave| cave.create_note("new", None, None).map(|_| ()))
+            .unwrap();
+        CaveEvents::emit(CaveEvent::NotesChanged, cx);
+    });
+    assert_eq!(
+        app.rows(cx),
+        vec!["empty", "sub", "  b", "a"],
+        "not read on the event's thread"
+    );
+    cx.run_until_parked();
+    assert_eq!(app.rows(cx), vec!["empty", "sub", "  b", "a", "new"]);
+
+    // Expansion, the selection and the rename in progress survive.
+    let explorer = app.explorer(cx);
+    let (selected, renaming) = cx.read_entity(&explorer, |explorer, cx| {
+        (
+            explorer.selected(cx),
+            explorer.renaming(cx).map(|(entry, _)| entry),
+        )
+    });
+    assert_eq!(selected, Some(crate::explorer::Entry::Note("b".into())));
+    assert_eq!(renaming, Some(crate::explorer::Entry::Note("a".into())));
+}
+
+#[gpui::test]
 fn a_cave_from_the_command_line_is_not_remembered(cx: &mut TestAppContext) {
     // `HostOptions` for a command-line cave has no store at all.
     assert!(HostOptions::from_environment(false).last_cave.is_none());

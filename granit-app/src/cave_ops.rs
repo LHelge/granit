@@ -1,9 +1,13 @@
 //! Cave operations of the UI, on top of the core.
 //!
 //! Each mutation runs on the core cave, keeps the RAG index current, and
-//! announces itself as a [`CaveEvent`]. File operations are small and
-//! synchronous, so they run on the calling (foreground) thread; only opening
-//! a cave, which scans the whole directory, goes to the background.
+//! announces itself as a [`CaveEvent`]. A mutation touches one note or
+//! folder and runs on the calling (foreground) thread, so its event follows
+//! at once. What reads the whole cave goes to the background executor and
+//! returns a [`Task`]: opening a cave (a full scan), [`list_tree`] and
+//! [`list_favorites`] (every note's frontmatter), [`save_image`] and
+//! [`copy_images`] (large files). [`note_count`] answers from the core's
+//! in-memory index and stays synchronous.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -77,15 +81,33 @@ pub fn open_cave(
     })
 }
 
-/// The cave's notes and folders, for the explorer.
-pub fn list_tree(cx: &App) -> Result<(Vec<DocumentMeta>, Vec<String>), CaveError> {
-    Host::core(cx).with_cave(|cave| Ok((cave.list_notes()?, cave.list_folders()?)))
+/// The cave's notes and folders, as the explorer shows them.
+pub struct CaveTree {
+    /// [`granit_core::cave::Cave::list_notes`], with their frontmatter.
+    pub notes: Vec<DocumentMeta>,
+    /// [`granit_core::cave::Cave::list_folders`].
+    pub folders: Vec<String>,
 }
 
-/// How many notes the cave has (the length of the core's note list), for
-/// the sidebar's footer.
+/// The cave's notes and folders, for the explorer. Every note's frontmatter
+/// is read and the folders are walked, so this runs on the background
+/// executor.
+pub fn list_tree(cx: &App) -> Task<Result<CaveTree, CaveError>> {
+    let core = Host::core(cx);
+    cx.background_spawn(async move {
+        core.with_cave(|cave| {
+            Ok(CaveTree {
+                notes: cave.list_notes()?,
+                folders: cave.list_folders()?,
+            })
+        })
+    })
+}
+
+/// How many notes the cave has ([`granit_core::cave::Cave::note_count`],
+/// from the in-memory index, no file read), for the sidebar's footer.
 pub fn note_count(cx: &App) -> Result<usize, CaveError> {
-    Host::core(cx).with_cave(|cave| Ok(cave.list_notes()?.len()))
+    Host::core(cx).with_cave(|cave| Ok(cave.note_count()))
 }
 
 /// Read a note.
@@ -627,13 +649,17 @@ pub fn delete_notes(slugs: &[String], cx: &mut App) -> Result<(), CaveError> {
     first_error.map_or(Ok(()), Err)
 }
 
-/// The notes marked `favorite` in their frontmatter, by slug.
-pub fn list_favorites(cx: &App) -> Result<Vec<DocumentMeta>, CaveError> {
-    let notes = Host::core(cx).with_cave(|cave| cave.list_notes())?;
-    Ok(notes
-        .into_iter()
-        .filter(|meta| meta.favorite.unwrap_or(false))
-        .collect())
+/// The notes marked `favorite` in their frontmatter, by slug. Every note's
+/// frontmatter is read, so this runs on the background executor.
+pub fn list_favorites(cx: &App) -> Task<Result<Vec<DocumentMeta>, CaveError>> {
+    let core = Host::core(cx);
+    cx.background_spawn(async move {
+        let notes = core.with_cave(|cave| cave.list_notes())?;
+        Ok(notes
+            .into_iter()
+            .filter(|meta| meta.favorite.unwrap_or(false))
+            .collect())
+    })
 }
 
 /// Delete the folder at `path` with everything in it.

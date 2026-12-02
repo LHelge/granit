@@ -1,12 +1,13 @@
 ---
 id: duj.76
 title: Keep file work off the UI thread in settings, the explorer and favorites
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.152158100Z"
-updated: "2026-12-02T20:16:06.152158100Z"
+updated: "2026-12-02T20:44:03.450492219Z"
 tags:
   - frontend
+attempts: 1
 ---
 
 ## Summary
