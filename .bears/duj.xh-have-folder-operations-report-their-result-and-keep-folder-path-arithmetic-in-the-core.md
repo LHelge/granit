@@ -1,16 +1,17 @@
 ---
 id: duj.xh
 title: Have folder operations report their result, and keep folder-path arithmetic in the core
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:57.855238142Z"
-updated: "2026-12-02T20:19:57.855238142Z"
+updated: "2026-12-02T22:18:23.302910588Z"
 tags:
   - backend
   - frontend
 depends_on:
   - duj.zg
   - duj.4n
+attempts: 1
 ---
 
 ## Summary

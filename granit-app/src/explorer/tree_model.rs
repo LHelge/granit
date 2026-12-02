@@ -186,19 +186,6 @@ pub fn all_note_slugs(nodes: &[TreeNode]) -> Vec<String> {
     slugs
 }
 
-/// The folders containing the cave-relative `relative_path`, outermost first:
-/// `"a/b/note.md"` gives `["a", "a/b"]`.
-pub fn ancestor_folders(relative_path: &str) -> Vec<String> {
-    let mut folders = Vec::new();
-    let mut end = 0;
-    while let Some(ix) = relative_path[end..].find('/') {
-        end += ix;
-        folders.push(relative_path[..end].to_string());
-        end += 1;
-    }
-    folders
-}
-
 /// The role a folder has in the cave's settings, which decides its icon.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FolderRole {
@@ -484,11 +471,5 @@ mod tests {
             visible_note_slugs(&tree, &expanded),
             ["deep", "child", "root-note"]
         );
-    }
-
-    #[test]
-    fn ancestor_folders_lists_every_enclosing_folder() {
-        assert_eq!(ancestor_folders("a/b/note.md"), vec!["a", "a/b"]);
-        assert!(ancestor_folders("note.md").is_empty());
     }
 }
