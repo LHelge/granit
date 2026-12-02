@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::Secret;
+
 /// The default agent system prompt, as a Tera template.
 ///
 /// Stored to `.granit/agent/system.md` when a cave is opened for the first
@@ -181,28 +183,28 @@ pub enum ProviderConfig {
         base_url: Option<String>,
     },
     Anthropic {
-        api_key: String,
+        api_key: Secret,
     },
     /// OpenAI's own API, on its Responses endpoint.
     #[serde(rename = "openai-api")]
     OpenAi {
-        api_key: String,
+        api_key: Secret,
     },
     /// Google Gemini, on its native GenerateContent API.
     Gemini {
-        api_key: String,
+        api_key: Secret,
     },
     Mistral {
-        api_key: String,
+        api_key: Secret,
     },
     /// OpenRouter, the gateway to many vendors' models.
     OpenRouter {
-        api_key: String,
+        api_key: Secret,
     },
     /// Any OpenAI/ChatGPT-compatible endpoint, configured with a custom base URL.
     #[serde(rename = "openai")]
     OpenAiCompatible {
-        api_key: String,
+        api_key: Secret,
         base_url: String,
     },
 }
@@ -260,7 +262,7 @@ impl ProviderConfig {
     /// A provider of `provider_type` with empty fields, or `None` for an
     /// unknown type.
     pub fn empty(provider_type: &str) -> Option<Self> {
-        let api_key = String::new();
+        let api_key = Secret::default();
         Some(match provider_type {
             "ollama" => Self::Ollama { base_url: None },
             "anthropic" => Self::Anthropic { api_key },
@@ -307,7 +309,7 @@ impl ProviderConfig {
     }
 
     /// The API key, for the providers that need one.
-    pub fn api_key(&self) -> Option<&str> {
+    pub fn api_key(&self) -> Option<&Secret> {
         match self {
             Self::Anthropic { api_key }
             | Self::OpenAi { api_key }
@@ -320,14 +322,14 @@ impl ProviderConfig {
     }
 
     /// Set the API key, if this provider needs one.
-    pub fn set_api_key(&mut self, key: &str) {
+    pub fn set_api_key(&mut self, key: Secret) {
         match self {
             Self::Anthropic { api_key }
             | Self::OpenAi { api_key }
             | Self::Gemini { api_key }
             | Self::Mistral { api_key }
             | Self::OpenRouter { api_key }
-            | Self::OpenAiCompatible { api_key, .. } => *api_key = key.to_string(),
+            | Self::OpenAiCompatible { api_key, .. } => *api_key = key,
             Self::Ollama { .. } => {}
         }
     }
@@ -397,7 +399,7 @@ impl ProviderEntry {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebSearchConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_key: Option<String>,
+    pub api_key: Option<Secret>,
     #[serde(default = "WebSearchConfig::default_max_results")]
     pub max_results: usize,
     /// Without a Brave key, let the selected provider search the web
@@ -748,8 +750,8 @@ impl Default for AgentConfig {
     }
 }
 
-fn validate_api_key(provider: &str, api_key: &str) -> Result<(), String> {
-    if api_key.trim().is_empty() {
+fn validate_api_key(provider: &str, api_key: &Secret) -> Result<(), String> {
+    if api_key.is_empty() {
         return Err(format!("{provider} provider requires an API key"));
     }
 
@@ -797,6 +799,10 @@ pub struct ToolInfo {
 mod tests {
     use super::*;
 
+    fn key(value: &str) -> Secret {
+        Secret::from(value.to_string())
+    }
+
     fn three_providers() -> AgentConfig {
         let mut config = AgentConfig::default();
         config.add_provider();
@@ -828,16 +834,19 @@ mod tests {
     #[test]
     fn changing_a_provider_type_empties_it_and_resets_its_model() {
         let mut config = three_providers();
-        config.providers[1].provider.set_api_key("sk-secret");
+        config.providers[1].provider.set_api_key(key("sk-secret"));
         config.selected_provider = 1;
         config.selected_model = Some("claude".into());
 
         config.set_provider_type(1, "anthropic");
-        assert_eq!(config.providers[1].provider.api_key(), Some("sk-secret"));
+        assert_eq!(
+            config.providers[1].provider.api_key(),
+            Some(&key("sk-secret"))
+        );
         assert_eq!(config.selected_model.as_deref(), Some("claude"));
 
         config.set_provider_type(1, "mistral");
-        assert_eq!(config.providers[1].provider.api_key(), Some(""));
+        assert_eq!(config.providers[1].provider.api_key(), Some(&key("")));
         assert_eq!(config.selected_model, None);
 
         config.set_provider_type(1, "nonsense");
@@ -851,16 +860,16 @@ mod tests {
         assert_eq!(ollama.base_url(), Some("http://box:11434"));
         ollama.set_base_url("  ");
         assert_eq!(ollama, ProviderConfig::Ollama { base_url: None });
-        ollama.set_api_key("ignored");
+        ollama.set_api_key(key("ignored"));
         assert_eq!(ollama.api_key(), None);
 
         let mut openai = ProviderConfig::empty("openai").unwrap();
         openai.set_base_url("https://api.example/v1");
-        openai.set_api_key("sk");
+        openai.set_api_key(key("sk"));
         assert_eq!(
             openai,
             ProviderConfig::OpenAiCompatible {
-                api_key: "sk".into(),
+                api_key: key("sk"),
                 base_url: "https://api.example/v1".into()
             }
         );
@@ -897,37 +906,37 @@ mod tests {
             ProviderEntry {
                 name: None,
                 provider: ProviderConfig::Anthropic {
-                    api_key: "sk-test".into(),
+                    api_key: key("sk-test"),
                 },
             },
             ProviderEntry {
                 name: None,
                 provider: ProviderConfig::OpenAi {
-                    api_key: "openai-native".into(),
+                    api_key: key("openai-native"),
                 },
             },
             ProviderEntry {
                 name: Some("Google".into()),
                 provider: ProviderConfig::Gemini {
-                    api_key: "gemini-test".into(),
+                    api_key: key("gemini-test"),
                 },
             },
             ProviderEntry {
                 name: None,
                 provider: ProviderConfig::Mistral {
-                    api_key: "mist-test".into(),
+                    api_key: key("mist-test"),
                 },
             },
             ProviderEntry {
                 name: None,
                 provider: ProviderConfig::OpenRouter {
-                    api_key: "or-test".into(),
+                    api_key: key("or-test"),
                 },
             },
             ProviderEntry {
                 name: None,
                 provider: ProviderConfig::OpenAiCompatible {
-                    api_key: "openai-test".into(),
+                    api_key: key("openai-test"),
                     base_url: "https://api.openai.com/v1".into(),
                 },
             },
@@ -945,7 +954,7 @@ mod tests {
         let entry = ProviderEntry {
             name: Some("Local LLM".into()),
             provider: ProviderConfig::OpenAiCompatible {
-                api_key: "sk-test".into(),
+                api_key: key("sk-test"),
                 base_url: "http://localhost:1234/v1".into(),
             },
         };
@@ -964,7 +973,7 @@ mod tests {
         let entry = ProviderEntry {
             name: Some("Work Anthropic".into()),
             provider: ProviderConfig::Anthropic {
-                api_key: "key".into(),
+                api_key: key("key"),
             },
         };
         assert_eq!(entry.display_name(), "Work Anthropic");
@@ -989,7 +998,7 @@ mod tests {
         let anthropic = ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: "key".into(),
+                api_key: key("key"),
             },
         };
         assert_eq!(anthropic.display_name(), "Anthropic");
@@ -997,7 +1006,7 @@ mod tests {
         let mistral = ProviderEntry {
             name: None,
             provider: ProviderConfig::Mistral {
-                api_key: "key".into(),
+                api_key: key("key"),
             },
         };
         assert_eq!(mistral.display_name(), "Mistral");
@@ -1005,7 +1014,7 @@ mod tests {
         let openai = ProviderEntry {
             name: None,
             provider: ProviderConfig::OpenAiCompatible {
-                api_key: "key".into(),
+                api_key: key("key"),
                 base_url: "https://api.openai.com/v1".into(),
             },
         };
@@ -1061,7 +1070,7 @@ mod tests {
             assert_eq!(provider.base_url(), None, "{kind}");
             provider.set_base_url("https://ignored");
             assert_eq!(provider.base_url(), None, "{kind}");
-            assert_eq!(provider.api_key(), Some(""), "{kind}");
+            assert_eq!(provider.api_key(), Some(&key("")), "{kind}");
             assert!(!provider.default_model().is_empty(), "{kind}");
 
             let mut entry = ProviderEntry {
@@ -1070,11 +1079,11 @@ mod tests {
             };
             let err = entry.validate().expect_err("an empty key fails");
             assert_eq!(err, format!("{label} provider requires an API key"));
-            entry.provider.set_api_key("  ");
+            entry.provider.set_api_key(key("  "));
             assert!(entry.validate().is_err(), "{kind}: a blank key fails");
-            entry.provider.set_api_key("sk-test");
+            entry.provider.set_api_key(key("sk-test"));
             assert_eq!(entry.validate(), Ok(()), "{kind}");
-            assert_eq!(entry.provider.api_key(), Some("sk-test"));
+            assert_eq!(entry.provider.api_key(), Some(&key("sk-test")));
         }
     }
 
@@ -1086,7 +1095,7 @@ mod tests {
         assert_eq!(
             config.providers[0].provider,
             ProviderConfig::OpenAiCompatible {
-                api_key: "sk-local".into(),
+                api_key: key("sk-local"),
                 base_url: "http://localhost:1234/v1".into(),
             }
         );
@@ -1104,22 +1113,10 @@ mod tests {
     #[test]
     fn the_new_providers_serialize_with_their_own_tags() {
         for (provider, tag) in [
+            (ProviderConfig::OpenAi { api_key: key("sk") }, "openai-api"),
+            (ProviderConfig::Gemini { api_key: key("sk") }, "gemini"),
             (
-                ProviderConfig::OpenAi {
-                    api_key: "sk".into(),
-                },
-                "openai-api",
-            ),
-            (
-                ProviderConfig::Gemini {
-                    api_key: "sk".into(),
-                },
-                "gemini",
-            ),
-            (
-                ProviderConfig::OpenRouter {
-                    api_key: "sk".into(),
-                },
+                ProviderConfig::OpenRouter { api_key: key("sk") },
                 "openrouter",
             ),
         ] {
@@ -1154,7 +1151,7 @@ mod tests {
                 ProviderEntry {
                     name: Some("Claude".into()),
                     provider: ProviderConfig::Anthropic {
-                        api_key: "sk-ant-test".into(),
+                        api_key: key("sk-ant-test"),
                     },
                 },
             ],
@@ -1167,7 +1164,7 @@ mod tests {
             disabled_tools: vec!["delete_note".into()],
             tool_config: ToolsConfig {
                 web_search: WebSearchConfig {
-                    api_key: Some("BSA-test-key".into()),
+                    api_key: Some(key("BSA-test-key")),
                     max_results: 10,
                     provider_search: true,
                 },
@@ -1345,7 +1342,7 @@ mod tests {
         let entry = ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: "   ".into(),
+                api_key: key("   "),
             },
         };
 

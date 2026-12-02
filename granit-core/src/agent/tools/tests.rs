@@ -308,7 +308,7 @@ fn a_removed_tool_name_in_disabled_tools_disables_nothing() {
 fn web_search_is_brave_with_a_key_else_the_providers_own_else_none() {
     use granit_types::{ProviderConfig, ProviderEntry};
 
-    let key = "k".to_string();
+    let key = granit_types::Secret::from("k".to_string());
     let providers = [
         (ProviderConfig::Ollama { base_url: None }, false),
         (
@@ -366,7 +366,8 @@ fn web_search_is_brave_with_a_key_else_the_providers_own_else_none() {
                             ..AgentConfig::default()
                         };
                         let web_search = &mut config.tool_config.web_search;
-                        web_search.api_key = brave_key.map(String::from);
+                        web_search.api_key =
+                            brave_key.map(|key| granit_types::Secret::from(key.to_string()));
                         web_search.provider_search = provider_search;
                         if disabled {
                             config.disabled_tools.push("web_search".into());
@@ -426,7 +427,7 @@ async fn the_brave_tool_is_registered_only_when_brave_is_the_search() {
         providers: vec![ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
         }],
         selected_provider: 0,
@@ -435,7 +436,7 @@ async fn the_brave_tool_is_registered_only_when_brave_is_the_search() {
     config.tool_config.web_search.provider_search = true;
     // The provider searches: Granit runs no tool of that name.
     assert!(!names(&config).await.iter().any(|n| n == "web_search"));
-    config.tool_config.web_search.api_key = Some("BSA-key".into());
+    config.tool_config.web_search.api_key = Some("BSA-key".to_string().into());
     assert!(names(&config).await.iter().any(|n| n == "web_search"));
     config.disabled_tools.push("web_search".into());
     assert!(!names(&config).await.iter().any(|n| n == "web_search"));
@@ -630,7 +631,7 @@ async fn a_failed_web_search_does_not_show_the_api_key() {
     // A key that is not a valid header value fails the request before it
     // is sent, so no network is reached.
     let config = granit_types::WebSearchConfig {
-        api_key: Some("secret-brave-key\n".to_string()),
+        api_key: Some("secret-brave-key\n".to_string().into()),
         ..Default::default()
     };
     let tool = WebSearchTool::new(&config).unwrap();

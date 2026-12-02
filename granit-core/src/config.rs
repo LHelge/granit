@@ -466,7 +466,7 @@ mod tests {
                 config.agent.providers.push(granit_types::ProviderEntry {
                     name: None,
                     provider: granit_types::ProviderConfig::Anthropic {
-                        api_key: String::new(),
+                        api_key: granit_types::Secret::default(),
                     },
                 })
             })
@@ -486,7 +486,7 @@ mod tests {
 
         // Three keystrokes in a field, made in memory only.
         for key in ["s", "sk", "sk-"] {
-            state.lock_config().agent.tool_config.web_search.api_key = Some(key.into());
+            state.lock_config().agent.tool_config.web_search.api_key = Some(key.to_string().into());
         }
         assert_eq!(state.agent_generation(), generation);
         assert!(!saved_yaml(&dir).contains("sk-"));

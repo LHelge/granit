@@ -255,7 +255,7 @@ pub(crate) mod tests {
 
     fn anthropic() -> ProviderConfig {
         ProviderConfig::Anthropic {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
         }
     }
 
@@ -280,13 +280,13 @@ pub(crate) mod tests {
             (anthropic(), "claude-sonnet-4-6"),
             (
                 ProviderConfig::OpenAi {
-                    api_key: "k".into(),
+                    api_key: "k".to_string().into(),
                 },
                 "gpt-5.5",
             ),
             (
                 ProviderConfig::Gemini {
-                    api_key: "k".into(),
+                    api_key: "k".to_string().into(),
                 },
                 "gemini-2.5-pro",
             ),
@@ -299,7 +299,7 @@ pub(crate) mod tests {
         assert_eq!(
             offered(
                 &ProviderConfig::OpenAi {
-                    api_key: "k".into()
+                    api_key: "k".to_string().into()
                 },
                 "gpt-4o"
             ),
@@ -316,7 +316,7 @@ pub(crate) mod tests {
     #[test]
     fn real_models_offer_what_rigs_catalog_lists() {
         use ReasoningEffort::*;
-        let k = || "k".to_string();
+        let k = || granit_types::Secret::from("k".to_string());
         let offered = |provider: ProviderConfig, name: &str| {
             model_reasoning(&provider, name, None)
                 .choices()
@@ -427,7 +427,7 @@ pub(crate) mod tests {
     #[test]
     fn an_unknown_model_offers_auto_alone() {
         let compatible = ProviderConfig::OpenAiCompatible {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
             base_url: "http://127.0.0.1:9/v1".into(),
         };
         let facts = model_reasoning(&compatible, "my-model", None);

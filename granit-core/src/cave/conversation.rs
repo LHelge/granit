@@ -283,7 +283,7 @@ mod tests {
         other.providers = vec![ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: String::new(),
+                api_key: granit_types::Secret::default(),
             },
         }];
         assert!(!saved.fits(&other));

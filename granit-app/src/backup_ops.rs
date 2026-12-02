@@ -22,7 +22,7 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
 use granit_core::backup::{self, BackupError, BackupInfo, RestoreRequest};
-use granit_types::{BackupConfig, BackupStage, RestoreStage};
+use granit_types::{BackupConfig, BackupStage, RestoreStage, Secret};
 
 use crate::config_ops;
 use crate::host::Host;
@@ -320,7 +320,7 @@ pub fn delete(info: &BackupInfo, cx: &mut App) -> Task<Result<(), String>> {
 }
 
 /// Derive and cache the open cave's backup key from `passphrase`.
-pub fn set_passphrase(passphrase: String, cx: &mut App) -> Task<Result<(), String>> {
+pub fn set_passphrase(passphrase: Secret, cx: &mut App) -> Task<Result<(), String>> {
     let core = Host::core(cx);
     let handle =
         runtime::spawn(async move { backup::set_cave_passphrase(&core, passphrase).await });

@@ -24,7 +24,7 @@ use gpui_kit::component::{
     v_flex, ActiveTheme as _, Disableable as _, Sizable as _,
 };
 use granit_core::backup::{BackupInfo, BackupState, RestoreRequest};
-use granit_types::{BackupConfig, RestoreTarget};
+use granit_types::{BackupConfig, RestoreTarget, Secret};
 use log::warn;
 
 use super::fields::{text_field, TextFieldOptions};
@@ -82,8 +82,10 @@ pub fn page(ctx: &SettingsCtx, panel: &Entity<BackupPanel>) -> SettingPage {
                                 masked: true,
                                 placeholder: "grnt_…",
                             },
-                            getter(|config| config.backup.api_key.clone()),
-                            ctx.typed_setter(|config, key: String| config.backup.api_key = key),
+                            getter(|config| config.backup.api_key.expose().to_string()),
+                            ctx.typed_setter(|config, key: String| {
+                                config.backup.api_key = Secret::from(key)
+                            }),
                         ),
                     )
                     .description("Created with: granit-server create-key --name <name>"),
@@ -316,7 +318,7 @@ impl BackupPanel {
         }
         self.setting_passphrase = true;
         self.passphrase_message = None;
-        let task = backup_ops::set_passphrase(passphrase, cx);
+        let task = backup_ops::set_passphrase(Secret::from(passphrase), cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
@@ -361,7 +363,7 @@ impl BackupPanel {
     fn start_restore(
         &mut self,
         target: RestoreTarget,
-        passphrase: Option<String>,
+        passphrase: Option<Secret>,
         cx: &mut Context<Self>,
     ) {
         if let Some(request) = self.begin_restore(target, passphrase, cx) {
@@ -374,7 +376,7 @@ impl BackupPanel {
     pub(crate) fn begin_restore(
         &mut self,
         target: RestoreTarget,
-        passphrase: Option<String>,
+        passphrase: Option<Secret>,
         cx: &mut Context<Self>,
     ) -> Option<RestoreRequest> {
         let flow = self.restore.as_mut()?;
@@ -488,7 +490,7 @@ impl BackupPanel {
         else {
             return;
         };
-        let passphrase = self.restore_passphrase.read(cx).value().to_string();
+        let passphrase = Secret::from(self.restore_passphrase.read(cx).value().to_string());
         self.start_restore(target, Some(passphrase), cx);
     }
 

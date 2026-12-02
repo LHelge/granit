@@ -4,13 +4,16 @@ use crate::error::ServerError;
 ///
 /// `DATABASE_URL` is read separately (it is also needed by the CLI
 /// subcommands, which don't touch the rest of the configuration).
-#[derive(Debug, Clone)]
+///
+/// No `Debug`: it holds the S3 keys, which must never be printed.
+#[derive(Clone)]
 pub struct ServerConfig {
     pub bind_addr: String,
     pub s3: S3Config,
 }
 
-#[derive(Debug, Clone)]
+/// The S3-compatible store. No `Debug`: it holds the access and secret keys.
+#[derive(Clone)]
 pub struct S3Config {
     /// Endpoint the server itself talks to (docker-internal), e.g. `http://rustfs:9000`.
     pub endpoint: String,

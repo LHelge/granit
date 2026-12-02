@@ -726,20 +726,20 @@ fn completion_model(provider: &ProviderConfig, model: &str) -> DynModel<Completi
             .native_completion(model)
             .into(),
         ProviderConfig::Anthropic { api_key } => {
-            anthropic_completion_model(&Anthropic::new(api_key.as_str()), model).into()
+            anthropic_completion_model(&Anthropic::new(api_key.expose()), model).into()
         }
         ProviderConfig::OpenAi { api_key } => {
-            openai_model(OpenAIConfig::new(api_key.as_str()), model)
+            openai_model(OpenAIConfig::new(api_key.expose()), model)
         }
         ProviderConfig::Gemini { api_key } => {
-            gemini_model(GeminiConfig::new(api_key.as_str()), model)
+            gemini_model(GeminiConfig::new(api_key.expose()), model)
         }
-        ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).chat(model).into(),
+        ProviderConfig::Mistral { api_key } => mistral::new(api_key.expose()).chat(model).into(),
         ProviderConfig::OpenRouter { api_key } => {
-            openrouter_model(openrouter_config(api_key), model)
+            openrouter_model(openrouter_config(api_key.expose()), model)
         }
         ProviderConfig::OpenAiCompatible { api_key, base_url } => {
-            openai_compatible_client(api_key, base_url)
+            openai_compatible_client(api_key.expose(), base_url)
                 .chat(model)
                 .into()
         }
@@ -991,16 +991,19 @@ pub async fn list_models(
             ollama_client(base_url.as_deref()).list_models().await?
         }
         ProviderConfig::Anthropic { api_key } => {
-            Anthropic::new(api_key.as_str()).list_models().await?
+            Anthropic::new(api_key.expose()).list_models().await?
         }
-        ProviderConfig::OpenAi { api_key } => OpenAI::new(api_key.as_str()).list_models().await?,
-        ProviderConfig::Gemini { api_key } => Gemini::new(api_key.as_str()).list_models().await?,
-        ProviderConfig::Mistral { api_key } => mistral::new(api_key.as_str()).list_models().await?,
+        ProviderConfig::OpenAi { api_key } => OpenAI::new(api_key.expose()).list_models().await?,
+        ProviderConfig::Gemini { api_key } => Gemini::new(api_key.expose()).list_models().await?,
+        ProviderConfig::Mistral { api_key } => mistral::new(api_key.expose()).list_models().await?,
         ProviderConfig::OpenRouter { api_key } => {
-            openrouter_config(api_key).client().list_models().await?
+            openrouter_config(api_key.expose())
+                .client()
+                .list_models()
+                .await?
         }
         ProviderConfig::OpenAiCompatible { api_key, base_url } => {
-            openai_compatible_client(api_key, base_url)
+            openai_compatible_client(api_key.expose(), base_url)
                 .list_models()
                 .await?
         }
@@ -1386,7 +1389,7 @@ mod tests {
         let config = provider_config(ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: "test-key-123".to_string(),
+                api_key: "test-key-123".to_string().into(),
             },
         });
         let result = Agent::from_config(&config, empty_cave(), None);
@@ -1398,7 +1401,7 @@ mod tests {
         let config = provider_config(ProviderEntry {
             name: None,
             provider: ProviderConfig::Mistral {
-                api_key: "test-key-456".to_string(),
+                api_key: "test-key-456".to_string().into(),
             },
         });
         let result = Agent::from_config(&config, empty_cave(), None);
@@ -1410,7 +1413,7 @@ mod tests {
         let config = provider_config(ProviderEntry {
             name: None,
             provider: ProviderConfig::OpenAiCompatible {
-                api_key: "test-key-789".to_string(),
+                api_key: "test-key-789".to_string().into(),
                 base_url: "https://api.openai.com/v1".to_string(),
             },
         });
@@ -1516,7 +1519,7 @@ mod tests {
         let line = request_line_of(|base_url| {
             completion_model(
                 &ProviderConfig::OpenAiCompatible {
-                    api_key: "test-key".to_string(),
+                    api_key: "test-key".to_string().into(),
                     base_url: format!("{base_url}/v1"),
                 },
                 // A model the OpenAI dialect would send to the Responses API.
@@ -1532,7 +1535,7 @@ mod tests {
             openai_model(
                 OpenAIConfig::new("test-key").with_base_url(format!("{base_url}/v1")),
                 ProviderConfig::OpenAi {
-                    api_key: String::new(),
+                    api_key: granit_types::Secret::default(),
                 }
                 .default_model(),
             )
@@ -1592,13 +1595,13 @@ mod tests {
     async fn the_hosted_providers_build_with_an_api_key() {
         for provider in [
             ProviderConfig::OpenAi {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::Gemini {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::OpenRouter {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
         ] {
             let config = provider_config(ProviderEntry {
@@ -1610,7 +1613,9 @@ mod tests {
 
             // Without a key it does not, and says which provider.
             let mut empty = config.clone();
-            empty.providers[0].provider.set_api_key("");
+            empty.providers[0]
+                .provider
+                .set_api_key(granit_types::Secret::default());
             let err = Agent::from_config(&empty, empty_cave(), None).unwrap_err();
             assert!(
                 err.to_string().contains(provider.label()),
@@ -1808,22 +1813,22 @@ mod tests {
         let providers = [
             ProviderConfig::Ollama { base_url: None },
             ProviderConfig::Anthropic {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::OpenAi {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::Gemini {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::Mistral {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::OpenRouter {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
             },
             ProviderConfig::OpenAiCompatible {
-                api_key: "test-key".to_string(),
+                api_key: "test-key".to_string().into(),
                 base_url: "http://localhost:1234/v1".to_string(),
             },
         ];
@@ -2266,26 +2271,26 @@ mod tests {
     fn every_hosted_provider_asks_for_caching() {
         for provider in [
             ProviderConfig::Anthropic {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             ProviderConfig::OpenAi {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             ProviderConfig::Gemini {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             ProviderConfig::Mistral {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             ProviderConfig::OpenRouter {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
         ] {
             assert!(caches_prompts(&provider), "{provider:?}");
         }
         assert!(!caches_prompts(&ProviderConfig::Ollama { base_url: None }));
         assert!(!caches_prompts(&ProviderConfig::OpenAiCompatible {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
             base_url: "http://localhost:1234/v1".into(),
         }));
     }
@@ -2422,7 +2427,7 @@ mod tests {
             base_url: Some(base.to_string()),
         };
         let compatible = |base: &str| ProviderConfig::OpenAiCompatible {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
             base_url: format!("{base}/v1"),
         };
         use reasoning::ModelReasoning;
@@ -2509,7 +2514,7 @@ mod tests {
             context_window(&completion_model(&provider, model))
         };
         let anthropic = || ProviderConfig::Anthropic {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
         };
         let known = window(anthropic(), "claude-sonnet-5-5");
         assert!(known.is_some_and(|tokens| tokens >= 100_000), "{known:?}");
@@ -2765,7 +2770,7 @@ mod tests {
             .map(rig_core::model::ModelInfo::from_id)
         };
         let openai = ProviderConfig::OpenAi {
-            api_key: "key".into(),
+            api_key: "key".to_string().into(),
         };
         let ids = |models: Vec<ModelInfo>| -> Vec<String> {
             models.into_iter().map(|model| model.id).collect()
@@ -2783,7 +2788,7 @@ mod tests {
         );
 
         let openrouter = ProviderConfig::OpenRouter {
-            api_key: "key".into(),
+            api_key: "key".to_string().into(),
         };
         let listed = [
             rig_core::model::ModelInfo::new("openai/gpt-6.2-sol", "OpenAI: GPT-6.2 Sol"),

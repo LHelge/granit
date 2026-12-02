@@ -17,8 +17,8 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, IconName, Side, Sizable as _,
 };
 use granit_types::{
-    AppConfig, ProviderConfig, ProviderEntry, RagConfig, ToolInfo, DEFAULT_SYSTEM_PROMPT_TEMPLATE,
-    EMBEDDING_MODELS,
+    AppConfig, ProviderConfig, ProviderEntry, RagConfig, Secret, ToolInfo,
+    DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
 };
 
 use super::fields::{
@@ -356,12 +356,13 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
                                         .tool_config
                                         .web_search
                                         .api_key
-                                        .clone()
+                                        .as_ref()
+                                        .map(|key| key.expose().to_string())
                                         .unwrap_or_default()
                                 }),
                                 ctx.typed_setter(|config, key: String| {
                                     config.agent.tool_config.web_search.api_key =
-                                        (!key.trim().is_empty()).then_some(key);
+                                        (!key.trim().is_empty()).then(|| Secret::from(key));
                                 }),
                             ),
                         )
@@ -446,8 +447,8 @@ fn has_brave_key(config: &AppConfig) -> bool {
         .tool_config
         .web_search
         .api_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty())
+        .as_ref()
+        .is_some_and(|key| !key.is_empty())
 }
 
 /// What the provider search switch says: that a Brave key overrides it, or
@@ -637,10 +638,14 @@ fn provider_group(ctx: &SettingsCtx, index: usize, entry: &ProviderEntry) -> Set
                     placeholder: "API key",
                 },
                 read_provider(index, |entry| {
-                    entry.provider.api_key().unwrap_or_default().to_string()
+                    entry
+                        .provider
+                        .api_key()
+                        .map(|key| key.expose().to_string())
+                        .unwrap_or_default()
                 }),
                 write_provider(ctx, index, |entry, key: String| {
-                    entry.provider.set_api_key(&key)
+                    entry.provider.set_api_key(Secret::from(key))
                 }),
             ),
         ));
