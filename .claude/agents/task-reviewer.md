@@ -28,7 +28,8 @@ the same in every checkout.
 
 1. Read the task (`bea show <id> --json`) and its parent epic. The task's acceptance
    criteria are what it must deliver.
-2. Read `CLAUDE.md` in full.
+2. Read `CLAUDE.md` in full, the rules in `.claude/rules/` for the crates the diff touches,
+   and the `architecture/` file of each area it changes.
 3. Read the whole diff (`git diff <range>`, and `git log <range>` for the commit), and the
    surrounding code wherever the diff alone does not show whether a change is right.
 
@@ -42,7 +43,7 @@ Then look for, in this order of importance:
   delete; a mutex held across an `.await` or taken twice; a cave switch or agent reset
   mid-stream; a view that does not refresh after a `CaveEvent` or `ConfigEvent`; unhandled
   errors, `unwrap` on user data. Trace the code; do not trust names.
-- **The rules of `CLAUDE.md`** (where this list and `CLAUDE.md` differ, `CLAUDE.md` wins).
+- **The rules of `CLAUDE.md` and `.claude/rules/`** (where this list and they differ, they win).
   Among the ones most often missed: logic or derived data in
   `granit-app` that belongs in `granit-core`; a cave or config write that bypasses
   `cave_ops` / `config_ops`; `anyhow` instead of the module's `thiserror` enum;
@@ -56,9 +57,11 @@ Then look for, in this order of importance:
 - **Tests.** Core behaviour is tested in `cargo test -p granit-core` next to the code it
   covers, including the failure cases (missing note, duplicate name, path outside the
   cave). Tests that assert nothing, or that cannot fail, count as missing.
-- **Documentation.** A change to features, configuration or behaviour updates `CLAUDE.md`
-  where it describes that part and the user-facing page under `docs/content/wiki/`, in the
-  same commit.
+- **Documentation.** A change to features, configuration or behaviour updates the
+  user-facing page under `docs/content/wiki/` and, when the structure, an invariant or the
+  reason for a choice changed, the area's file in `architecture/`, in the same commit.
+  A `architecture/` file left contradicting the code is a finding; so is one padded
+  with what the source already says.
 - **The commit.** Exactly one commit for the task, its subject in Conventional Commits form
   and in the user's terms (release notes are generated from it), no task id in the
   subject, a body that matches what the diff does, and a `Bears: <id>` trailer.

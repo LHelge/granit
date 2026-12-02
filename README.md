@@ -41,7 +41,7 @@ The app is a native Rust app built on [GPUI](https://www.gpui.rs); a stable Rust
 cargo run -- ~/notes                 # run the app on a cave
 ```
 
-[CLAUDE.md](CLAUDE.md) describes the workspace layout and architecture, and lists every lint and test command CI runs. The backup server has its own [README](backend/README.md).
+[CLAUDE.md](CLAUDE.md) describes the workspace layout and lists every lint and test command CI runs; [architecture/](architecture/) describes each part in detail. The backup server has its own [README](backend/README.md).
 
 ### Documentation site
 
