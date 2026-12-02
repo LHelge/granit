@@ -1,14 +1,20 @@
+//! `read_note`: a note's body, whole or a window of its lines, with what
+//! the model needs beside it (tags, favorite, icon, dates, backlinks and
+//! headings with their line numbers). A note with staged edits is read as
+//! staged, with a notice saying so, so the agent builds on its own
+//! unreviewed changes. Without a slug it reads the note open in the editor.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, on_cave, SharedCave};
 use crate::cave::CaveError;
 use crate::markdown::Markdown;
 
 /// How many body lines `read_note` returns without a `limit`, and the most
 /// it returns with one.
-pub const READ_NOTE_LIMIT: usize = 2000;
+const READ_NOTE_LIMIT: usize = 2000;
 
 // ── read_note ──────────────────────────────────────────────────────
 
@@ -169,8 +175,8 @@ fn line_window<'a>(
     }
 }
 
-pub struct ReadNoteTool {
-    pub cave: SharedCave,
+pub(super) struct ReadNoteTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ReadNoteTool {
@@ -225,18 +231,8 @@ impl Tool for ReadNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
-            let slug = match &args.slug {
-                Some(s) => cave.resolve_slug(s)?.to_string(),
-                None => cave
-                    .active_slug()
-                    .ok_or_else(|| {
-                        crate::cave::CaveError::NotFound(
-                            "no note is currently open in the editor".to_string(),
-                        )
-                    })?
-                    .to_string(),
-            };
+        on_cave(&self.cave, move |cave| {
+            let slug = cave.resolve_slug_or_active(args.slug.as_deref())?;
             let note = cave.read_note(&slug)?;
             let header = cave.note_header(&slug)?;
             let staged = cave.pending_edits().lock().staged_body(&slug);
@@ -280,12 +276,14 @@ impl Tool for ReadNoteTool {
                 notice,
             })
         })
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::with_shared_cave;
     use parking_lot::Mutex;
     use std::sync::Arc;
 

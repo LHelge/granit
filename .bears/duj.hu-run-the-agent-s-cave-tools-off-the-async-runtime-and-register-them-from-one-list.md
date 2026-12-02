@@ -1,16 +1,17 @@
 ---
 id: duj.hu
 title: Run the agent's cave tools off the async runtime and register them from one list
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:57.831650500Z"
-updated: "2026-12-02T20:19:57.831650500Z"
+updated: "2026-12-02T22:24:33.057502897Z"
 tags:
   - agent
   - backend
 depends_on:
   - duj.bw
   - duj.4n
+attempts: 1
 ---
 
 ## Summary

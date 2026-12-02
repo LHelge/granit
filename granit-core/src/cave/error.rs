@@ -99,6 +99,11 @@ pub enum CaveError {
         rollback: std::io::Error,
     },
 
+    /// Cave work moved off the async runtime (`spawn_blocking`) panicked or
+    /// was cancelled before it returned.
+    #[error("The cave operation stopped before it finished: {0}")]
+    Task(#[from] tokio::task::JoinError),
+
     /// A review operation on the agent's staged edits failed.
     #[error(transparent)]
     Pending(#[from] super::pending::PendingError),

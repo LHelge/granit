@@ -1,8 +1,14 @@
+//! The tools over the agent's own documents in `.granit/agent/`:
+//! `use_skill` (load a skill's instructions, as the system prompt's skill
+//! list offers), `read_agent_doc` and `write_agent_doc` (read, create or
+//! update a skill or a slash-command task). Writing is mutating, so Ask
+//! mode only reads.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, SharedCave};
+use super::{model_error, on_cave, SharedCave};
 use crate::cave::CaveError;
 
 // ── use_skill ──────────────────────────────────────────────────────
@@ -19,8 +25,8 @@ pub struct UseSkillOutput {
     instructions: String,
 }
 
-pub struct UseSkillTool {
-    pub cave: SharedCave,
+pub(super) struct UseSkillTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for UseSkillTool {
@@ -56,13 +62,14 @@ impl Tool for UseSkillTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             let instructions = cave.skill_body(&args.name)?;
             Ok(UseSkillOutput {
                 name: args.name,
                 instructions,
             })
         })
+        .await
     }
 }
 
@@ -96,8 +103,8 @@ pub struct AgentDocOutput {
     body: String,
 }
 
-pub struct ReadAgentDocTool {
-    pub cave: SharedCave,
+pub(super) struct ReadAgentDocTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for ReadAgentDocTool {
@@ -138,7 +145,7 @@ impl Tool for ReadAgentDocTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             let doc = match args.kind {
                 AgentDocKind::Skill => cave.read_skill(&args.name)?,
                 AgentDocKind::Task => cave.read_task(&args.name)?,
@@ -149,6 +156,7 @@ impl Tool for ReadAgentDocTool {
                 body: doc.content,
             })
         })
+        .await
     }
 }
 
@@ -164,8 +172,8 @@ pub struct WriteAgentDocArgs {
     description: Option<String>,
 }
 
-pub struct WriteAgentDocTool {
-    pub cave: SharedCave,
+pub(super) struct WriteAgentDocTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for WriteAgentDocTool {
@@ -214,7 +222,7 @@ impl Tool for WriteAgentDocTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
+        on_cave(&self.cave, move |cave| {
             // Upsert: read the existing document, creating it when absent.
             let existing = match args.kind {
                 AgentDocKind::Skill => cave.read_skill(&args.name),
@@ -248,6 +256,7 @@ impl Tool for WriteAgentDocTool {
                 body,
             })
         })
+        .await
     }
 }
 

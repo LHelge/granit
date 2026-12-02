@@ -1,3 +1,9 @@
+//! `semantic_search`: passages of notes related to a query by meaning,
+//! from the RAG index (`CaveVectorIndex::search_passages`), each with the
+//! line `read_note` can read on from. It is registered only while the cave
+//! has an index, and reads no cave itself, so it does not go through
+//! `on_cave`.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -10,10 +16,10 @@ use crate::agent::AgentError;
 
 /// At most this many passages of one note are returned, so one long note
 /// cannot fill the results.
-pub const PASSAGES_PER_NOTE: usize = 2;
+const PASSAGES_PER_NOTE: usize = 2;
 
 /// A snippet is cut after this many characters.
-pub const SNIPPET_CHARS: usize = 600;
+const SNIPPET_CHARS: usize = 600;
 
 #[derive(Deserialize)]
 pub struct SemanticSearchArgs {
@@ -62,9 +68,9 @@ pub struct SemanticSearchOutput {
     results: Vec<SemanticMatch>,
 }
 
-pub struct SemanticSearchTool {
-    pub index: CaveVectorIndex,
-    pub default_top_n: usize,
+pub(super) struct SemanticSearchTool {
+    pub(super) index: CaveVectorIndex,
+    pub(super) default_top_n: usize,
 }
 
 impl Tool for SemanticSearchTool {

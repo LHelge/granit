@@ -388,7 +388,23 @@ impl AgentHook for DeleteApproval {
         let (Some(tool), Some(args)) = (event.tool_name(), event.tool_args()) else {
             return DispatchAction::Proceed;
         };
-        let subject = match check_delete(&self.cave, tool, args) {
+        // Counting a folder's contents walks its tree, and the cave lock may
+        // be held by other work: off the async runtime.
+        let check = {
+            let cave = self.cave.clone();
+            let (tool, args) = (tool.to_string(), args.to_string());
+            tokio::task::spawn_blocking(move || check_delete(&cave, &tool, &args)).await
+        };
+        let check = match check {
+            Ok(check) => check,
+            Err(error) => {
+                return DispatchAction::skip(format!(
+                    "Checking what this call would delete failed ({error}), so nothing was \
+                     deleted and the user was not asked. Tell the user."
+                ))
+            }
+        };
+        let subject = match check {
             DeleteCheck::Proceed => return DispatchAction::Proceed,
             DeleteCheck::Ask(subject) => subject,
             // Not the user's denial: the call shows as failed.

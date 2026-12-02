@@ -521,6 +521,19 @@ impl Cave {
         self.active_slug.as_deref()
     }
 
+    /// The canonical slug of the note `slug` names ([`Cave::resolve_slug`]),
+    /// or, without one, of the note open in the editor: what the agent's
+    /// tools with an optional `slug` act on. No note open is
+    /// [`CaveError::NotFound`].
+    pub fn resolve_slug_or_active(&self, slug: Option<&str>) -> Result<String, CaveError> {
+        match slug {
+            Some(slug) => self.resolve_slug(slug),
+            None => self.active_slug().map(str::to_string).ok_or_else(|| {
+                CaveError::NotFound("no note is currently open in the editor".to_string())
+            }),
+        }
+    }
+
     /// Resolve the slug for a new note, handling `"untitled"` auto-numbering.
     fn resolve_new_slug(&self, name: &str) -> Result<String, CaveError> {
         if name == "untitled" {
@@ -921,6 +934,31 @@ mod tests {
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         let err = cave.resolve_slug("missing").unwrap_err();
         assert!(matches!(err, CaveError::NotFound(_)));
+    }
+
+    #[test]
+    fn resolve_slug_or_active_takes_the_slug_given_else_the_open_note() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Given.md"), "").unwrap();
+        std::fs::write(dir.path().join("open.md"), "").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.set_active_slug(Some("open".to_string()));
+        assert_eq!(cave.resolve_slug_or_active(Some("given")).unwrap(), "Given");
+        assert_eq!(cave.resolve_slug_or_active(None).unwrap(), "open");
+        let err = cave.resolve_slug_or_active(Some("missing")).unwrap_err();
+        assert!(matches!(err, CaveError::NotFound(_)), "{err:?}");
+    }
+
+    #[test]
+    fn resolve_slug_or_active_without_an_open_note_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.md"), "").unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        let err = cave.resolve_slug_or_active(None).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "Note not found: no note is currently open in the editor"
+        );
     }
 
     #[test]

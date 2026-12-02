@@ -1,17 +1,23 @@
+//! The tools that reorganise the cave: `move_note` (rename, move or both;
+//! links to the note are rewritten), `delete_note`, `create_folder`,
+//! `move_folder` and `delete_folder`. All are mutating, so Ask mode has
+//! none of them. The two deletes wait for the user's approval before they
+//! run (`agent::approval`); the tools themselves do not ask.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
+use super::{model_error, on_cave, IndexUpdates, SharedCave};
 use crate::cave::CaveError;
 
 /// A folder argument as a cave path: `None` when it was not given, an empty
 /// path (the cave root) for `""` or `/`, else the path without surrounding
 /// `/`.
-fn folder_arg(folder: Option<&str>) -> Option<&Path> {
-    folder.map(|f| Path::new(f.trim().trim_matches('/')))
+fn folder_arg(folder: Option<&str>) -> Option<PathBuf> {
+    folder.map(|f| PathBuf::from(f.trim().trim_matches('/')))
 }
 
 // ── move_note ──────────────────────────────────────────────────────
@@ -35,11 +41,11 @@ pub struct MoveNoteOutput {
     relative_path: String,
 }
 
-pub struct MoveNoteTool {
-    pub cave: SharedCave,
+pub(super) struct MoveNoteTool {
+    pub(super) cave: SharedCave,
     /// Told about a renamed note (its old and new slug) and the notes whose
     /// links to it were rewritten.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for MoveNoteTool {
@@ -89,7 +95,8 @@ impl Tool for MoveNoteTool {
             .new_name
             .as_deref()
             .map(str::trim)
-            .filter(|n| !n.is_empty());
+            .filter(|n| !n.is_empty())
+            .map(str::to_string);
         let folder = folder_arg(args.folder.as_deref());
         if new_name.is_none() && folder.is_none() {
             return Err(CaveError::InvalidArguments(
@@ -98,11 +105,11 @@ impl Tool for MoveNoteTool {
                     .to_string(),
             ));
         }
-        let (output, rewritten) = with_shared_cave(&self.cave, |cave| {
+        let (output, rewritten) = on_cave(&self.cave, move |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             // A rename rewrites the links to the note in these notes.
             let linking = cave.backlink_slugs(&slug).unwrap_or_default();
-            let meta = cave.relocate_note(&slug, new_name, folder)?;
+            let meta = cave.relocate_note(&slug, new_name.as_deref(), folder.as_deref())?;
             Ok((
                 MoveNoteOutput {
                     old_slug: slug,
@@ -111,7 +118,8 @@ impl Tool for MoveNoteTool {
                 },
                 linking,
             ))
-        })?;
+        })
+        .await?;
         // A move keeps the slug and the file, which is all the index knows
         // of a note; a rename re-keys it.
         if output.slug != output.old_slug {
@@ -136,10 +144,10 @@ pub struct DeleteNoteOutput {
     deleted: String,
 }
 
-pub struct DeleteNoteTool {
-    pub cave: SharedCave,
+pub(super) struct DeleteNoteTool {
+    pub(super) cave: SharedCave,
     /// Told about the deleted note.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for DeleteNoteTool {
@@ -174,11 +182,12 @@ impl Tool for DeleteNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let output = with_shared_cave(&self.cave, |cave| {
+        let output = on_cave(&self.cave, move |cave| {
             let slug = cave.resolve_slug(&args.slug)?;
             cave.delete_note(&slug)?;
             Ok(DeleteNoteOutput { deleted: slug })
-        })?;
+        })
+        .await?;
         self.index.removed([output.deleted.as_str()]);
         Ok(output)
     }
@@ -197,8 +206,8 @@ pub struct CreateFolderOutput {
     created: String,
 }
 
-pub struct CreateFolderTool {
-    pub cave: SharedCave,
+pub(super) struct CreateFolderTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for CreateFolderTool {
@@ -233,12 +242,11 @@ impl Tool for CreateFolderTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        with_shared_cave(&self.cave, |cave| {
-            cave.create_folder(std::path::Path::new(&args.path))?;
-            Ok(CreateFolderOutput {
-                created: args.path.clone(),
-            })
+        on_cave(&self.cave, move |cave| {
+            cave.create_folder(Path::new(&args.path))?;
+            Ok(CreateFolderOutput { created: args.path })
         })
+        .await
     }
 }
 
@@ -262,8 +270,8 @@ pub struct MoveFolderOutput {
     new_path: String,
 }
 
-pub struct MoveFolderTool {
-    pub cave: SharedCave,
+pub(super) struct MoveFolderTool {
+    pub(super) cave: SharedCave,
 }
 
 impl Tool for MoveFolderTool {
@@ -313,7 +321,8 @@ impl Tool for MoveFolderTool {
             .new_name
             .as_deref()
             .map(str::trim)
-            .filter(|n| !n.is_empty());
+            .filter(|n| !n.is_empty())
+            .map(str::to_string);
         let parent = folder_arg(args.parent.as_deref());
         if new_name.is_none() && parent.is_none() {
             return Err(CaveError::InvalidArguments(
@@ -323,13 +332,12 @@ impl Tool for MoveFolderTool {
             ));
         }
         let old_path = args.path.trim().trim_matches('/').to_string();
-        with_shared_cave(&self.cave, |cave| {
-            let new_path = cave.relocate_folder(Path::new(&old_path), new_name, parent)?;
-            Ok(MoveFolderOutput {
-                old_path: old_path.clone(),
-                new_path,
-            })
+        on_cave(&self.cave, move |cave| {
+            let new_path =
+                cave.relocate_folder(Path::new(&old_path), new_name.as_deref(), parent.as_deref())?;
+            Ok(MoveFolderOutput { old_path, new_path })
         })
+        .await
     }
 }
 
@@ -346,10 +354,10 @@ pub struct DeleteFolderOutput {
     deleted: String,
 }
 
-pub struct DeleteFolderTool {
-    pub cave: SharedCave,
+pub(super) struct DeleteFolderTool {
+    pub(super) cave: SharedCave,
     /// Told about the notes deleted with the folder.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for DeleteFolderTool {
@@ -384,20 +392,16 @@ impl Tool for DeleteFolderTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let (output, removed) = with_shared_cave(&self.cave, |cave| {
+        let (output, removed) = on_cave(&self.cave, move |cave| {
             let before: HashSet<String> = cave.note_paths().keys().cloned().collect();
-            cave.delete_folder(std::path::Path::new(&args.path))?;
+            cave.delete_folder(Path::new(&args.path))?;
             let removed: Vec<String> = before
                 .into_iter()
                 .filter(|slug| !cave.note_paths().contains_key(slug))
                 .collect();
-            Ok((
-                DeleteFolderOutput {
-                    deleted: args.path.clone(),
-                },
-                removed,
-            ))
-        })?;
+            Ok((DeleteFolderOutput { deleted: args.path }, removed))
+        })
+        .await?;
         self.index.removed(removed);
         Ok(output)
     }
@@ -406,6 +410,7 @@ impl Tool for DeleteFolderTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::with_shared_cave;
     use parking_lot::Mutex;
     use std::sync::Arc;
 

@@ -1,8 +1,21 @@
+//! The tools that write notes: `create_note`, `update_note` (the whole
+//! body and the header fields), `edit_note` (find and replace),
+//! `append_note` and `open_daily_note`. All are mutating, so Ask mode has
+//! none of them.
+//!
+//! Header fields (tags, favorite, icon, presentation) are written at once.
+//! A body change of `update_note`, `edit_note` and `append_note` is staged
+//! for the user's review instead while the tool's `ReviewPolicy` says so
+//! (`Cave::stages_agent_edit`): `edit_note` and `append_note` then work on
+//! the staged body. A tool whose call changed a file names the note to the
+//! RAG index (`IndexUpdates`) after the cave lock is released; a staged
+//! body is not indexed until it is kept.
+
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use super::{model_error, with_shared_cave, IndexUpdates, SharedCave};
+use super::{model_error, on_cave, IndexUpdates, SharedCave};
 use crate::cave::{append_to_body, Cave, CaveError, HeaderEdit, ReviewPolicy};
 
 /// The frontmatter fields a note tool sets. They are written at once, never
@@ -52,23 +65,6 @@ impl HeaderFields {
     }
 }
 
-/// The note's tags and favorite flag on disk, for a tool's output.
-fn header_state(cave: &Cave, slug: &str) -> Result<(Vec<String>, bool), CaveError> {
-    let header = cave.note_header(slug)?;
-    Ok((header.tags, header.favorite))
-}
-
-/// The slug a tool's optional `slug` names, else the note open in the
-/// editor.
-fn slug_or_active(cave: &Cave, slug: Option<&str>) -> Result<String, CaveError> {
-    match slug {
-        Some(s) => cave.resolve_slug(s),
-        None => cave.active_slug().map(str::to_string).ok_or_else(|| {
-            CaveError::NotFound("no note is currently open in the editor".to_string())
-        }),
-    }
-}
-
 const TAGS_DESCRIPTION: &str = "Optional full list of the note's frontmatter tags (replaces the existing ones; stored trimmed, lowercased and without duplicates). An empty list removes every frontmatter tag. #tags written in the body are tags too but are not part of this list: change them by editing the text. Omit to keep the tags.";
 const FAVORITE_DESCRIPTION: &str =
     "Optional: true marks the note as a favorite, false unmarks it. Omit to keep it as it is.";
@@ -106,10 +102,10 @@ pub struct CreateNoteOutput {
     favorite: bool,
 }
 
-pub struct CreateNoteTool {
-    pub cave: SharedCave,
+pub(super) struct CreateNoteTool {
+    pub(super) cave: SharedCave,
     /// Told about the created note.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for CreateNoteTool {
@@ -169,35 +165,48 @@ impl Tool for CreateNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let mut created = None;
-        let result = with_shared_cave(&self.cave, |cave| {
-            let fields = HeaderFields {
-                tags: args.tags,
-                favorite: args.favorite,
-                icon: args.icon,
-                presentation: args.presentation,
-            };
-            // An unknown presentation template refuses the call before the
-            // note is created.
-            fields.validate(cave)?;
-            let meta = cave.create_note(
-                &args.name,
-                args.folder.as_deref().map(std::path::Path::new),
-                args.template.as_deref(),
-            )?;
-            // The note exists from here on, even if a header field fails.
-            created = Some(meta.slug.clone());
-            fields.apply(cave, &meta.slug)?;
-            let (tags, favorite) = header_state(cave, &meta.slug)?;
-            Ok(CreateNoteOutput {
-                slug: meta.slug,
-                relative_path: meta.relative_path,
-                tags,
-                favorite,
-            })
-        });
+        let (result, created) = on_cave(&self.cave, move |cave| {
+            let mut created = None;
+            let result = args.create(cave, &mut created);
+            Ok((result, created))
+        })
+        .await?;
         self.index.changed(created);
         result
+    }
+}
+
+impl CreateNoteArgs {
+    /// Creates the note in `cave`. `created` names it as soon as it exists,
+    /// even when a header field fails after that.
+    fn create(
+        self,
+        cave: &mut Cave,
+        created: &mut Option<String>,
+    ) -> Result<CreateNoteOutput, CaveError> {
+        let fields = HeaderFields {
+            tags: self.tags,
+            favorite: self.favorite,
+            icon: self.icon,
+            presentation: self.presentation,
+        };
+        // An unknown presentation template refuses the call before the
+        // note is created.
+        fields.validate(cave)?;
+        let meta = cave.create_note(
+            &self.name,
+            self.folder.as_deref().map(std::path::Path::new),
+            self.template.as_deref(),
+        )?;
+        *created = Some(meta.slug.clone());
+        fields.apply(cave, &meta.slug)?;
+        let header = cave.note_header(&meta.slug)?;
+        Ok(CreateNoteOutput {
+            slug: meta.slug,
+            relative_path: meta.relative_path,
+            tags: header.tags,
+            favorite: header.favorite,
+        })
     }
 }
 
@@ -237,13 +246,13 @@ pub struct UpdateNoteOutput {
     favorite: bool,
 }
 
-pub struct UpdateNoteTool {
-    pub cave: SharedCave,
+pub(super) struct UpdateNoteTool {
+    pub(super) cave: SharedCave,
     /// Which new bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
-    pub review: ReviewPolicy,
+    pub(super) review: ReviewPolicy,
     /// Told about a note this tool wrote (not a staged body).
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 /// What the edit tools' descriptions add while edits are reviewed.
@@ -322,54 +331,70 @@ impl Tool for UpdateNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let mut written = None;
-        let result = with_shared_cave(&self.cave, |cave| {
-            let slug = cave.resolve_slug(&args.slug)?;
-            let fields = HeaderFields {
-                tags: args.tags,
-                favorite: args.favorite,
-                icon: args.icon,
-                presentation: args.presentation,
-            };
-            if args.content.is_none() && fields.is_empty() {
-                return Err(CaveError::InvalidArguments(
-                    "nothing to change: pass content (the new body), tags, favorite, icon or presentation".to_string(),
-                ));
-            }
-            fields.validate(cave)?;
-            // The frontmatter changes are not reviewed: they are written
-            // now, around the body on disk, before the body is written or
-            // staged. The file changed, so the index reads it again (its
-            // passages come from the body on disk, which a staged body does
-            // not change).
-            if !fields.is_empty() {
-                written = Some(slug.clone());
-            }
-            fields.apply(cave, &slug)?;
-            let staged = match &args.content {
-                None => false,
-                Some(content) if cave.stages_agent_edit(&slug, &self.review)? => {
-                    cave.stage_note_body(&slug, content)?;
-                    cave.pending_edits().lock().contains(&slug)
-                }
-                Some(content) => {
-                    written = Some(slug.clone());
-                    cave.save_note(&slug, content)?;
-                    false
-                }
-            };
-            let meta = cave.read_note(&slug)?.meta;
-            let (tags, favorite) = header_state(cave, &slug)?;
-            Ok(UpdateNoteOutput {
-                slug: meta.slug,
-                relative_path: meta.relative_path,
-                staged,
-                tags,
-                favorite,
-            })
-        });
+        let review = self.review.clone();
+        let (result, written) = on_cave(&self.cave, move |cave| {
+            let mut written = None;
+            let result = args.update(cave, &review, &mut written);
+            Ok((result, written))
+        })
+        .await?;
         self.index.changed(written);
         result
+    }
+}
+
+impl UpdateNoteArgs {
+    /// Writes the header fields to the note in `cave` and writes or stages
+    /// (per `review`) its new body. `written` names the note once its file
+    /// changed.
+    fn update(
+        self,
+        cave: &mut Cave,
+        review: &ReviewPolicy,
+        written: &mut Option<String>,
+    ) -> Result<UpdateNoteOutput, CaveError> {
+        let slug = cave.resolve_slug(&self.slug)?;
+        let fields = HeaderFields {
+            tags: self.tags,
+            favorite: self.favorite,
+            icon: self.icon,
+            presentation: self.presentation,
+        };
+        if self.content.is_none() && fields.is_empty() {
+            return Err(CaveError::InvalidArguments(
+                "nothing to change: pass content (the new body), tags, favorite, icon or presentation".to_string(),
+            ));
+        }
+        fields.validate(cave)?;
+        // The frontmatter changes are not reviewed: they are written now,
+        // around the body on disk, before the body is written or staged. The
+        // file changed, so the index reads it again (its passages come from
+        // the body on disk, which a staged body does not change).
+        if !fields.is_empty() {
+            *written = Some(slug.clone());
+        }
+        fields.apply(cave, &slug)?;
+        let staged = match &self.content {
+            None => false,
+            Some(content) if cave.stages_agent_edit(&slug, review)? => {
+                cave.stage_note_body(&slug, content)?;
+                cave.pending_edits().lock().contains(&slug)
+            }
+            Some(content) => {
+                *written = Some(slug.clone());
+                cave.save_note(&slug, content)?;
+                false
+            }
+        };
+        let meta = cave.read_note(&slug)?.meta;
+        let header = cave.note_header(&slug)?;
+        Ok(UpdateNoteOutput {
+            slug: meta.slug,
+            relative_path: meta.relative_path,
+            staged,
+            tags: header.tags,
+            favorite: header.favorite,
+        })
     }
 }
 
@@ -391,13 +416,13 @@ pub struct AppendNoteOutput {
     staged: bool,
 }
 
-pub struct AppendNoteTool {
-    pub cave: SharedCave,
+pub(super) struct AppendNoteTool {
+    pub(super) cave: SharedCave,
     /// Which extended bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
-    pub review: ReviewPolicy,
+    pub(super) review: ReviewPolicy,
     /// Told about a note this tool wrote (not a staged body).
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for AppendNoteTool {
@@ -441,34 +466,50 @@ impl Tool for AppendNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let mut written = None;
-        let result = with_shared_cave(&self.cave, |cave| {
-            let slug = slug_or_active(cave, args.slug.as_deref())?;
-            if args.text.trim().is_empty() {
-                return Err(CaveError::InvalidArguments(
-                    "nothing to append: text is empty".to_string(),
-                ));
-            }
-            if !cave.stages_agent_edit(&slug, &self.review)? {
-                let meta = cave.append_note(&slug, &args.text)?;
-                written = Some(meta.slug.clone());
-                return Ok(AppendNoteOutput {
-                    slug: meta.slug,
-                    relative_path: meta.relative_path,
-                    staged: false,
-                });
-            }
-            let body = cave.staged_or_disk_body(&slug)?;
-            cave.stage_note_body(&slug, &append_to_body(&body, &args.text))?;
-            let meta = cave.read_note(&slug)?.meta;
-            Ok(AppendNoteOutput {
-                staged: cave.pending_edits().lock().contains(&slug),
-                slug: meta.slug,
-                relative_path: meta.relative_path,
-            })
-        });
+        let review = self.review.clone();
+        let (result, written) = on_cave(&self.cave, move |cave| {
+            let mut written = None;
+            let result = args.append(cave, &review, &mut written);
+            Ok((result, written))
+        })
+        .await?;
         self.index.changed(written);
         result
+    }
+}
+
+impl AppendNoteArgs {
+    /// Appends the text to the note in `cave`, written or staged per
+    /// `review`. `written` names the note once its file changed.
+    fn append(
+        self,
+        cave: &mut Cave,
+        review: &ReviewPolicy,
+        written: &mut Option<String>,
+    ) -> Result<AppendNoteOutput, CaveError> {
+        let slug = cave.resolve_slug_or_active(self.slug.as_deref())?;
+        if self.text.trim().is_empty() {
+            return Err(CaveError::InvalidArguments(
+                "nothing to append: text is empty".to_string(),
+            ));
+        }
+        if !cave.stages_agent_edit(&slug, review)? {
+            let meta = cave.append_note(&slug, &self.text)?;
+            *written = Some(meta.slug.clone());
+            return Ok(AppendNoteOutput {
+                slug: meta.slug,
+                relative_path: meta.relative_path,
+                staged: false,
+            });
+        }
+        let body = cave.staged_or_disk_body(&slug)?;
+        cave.stage_note_body(&slug, &append_to_body(&body, &self.text))?;
+        let meta = cave.read_note(&slug)?.meta;
+        Ok(AppendNoteOutput {
+            staged: cave.pending_edits().lock().contains(&slug),
+            slug: meta.slug,
+            relative_path: meta.relative_path,
+        })
     }
 }
 
@@ -492,13 +533,13 @@ pub struct EditNoteOutput {
     staged: bool,
 }
 
-pub struct EditNoteTool {
-    pub cave: SharedCave,
+pub(super) struct EditNoteTool {
+    pub(super) cave: SharedCave,
     /// Which edited bodies are staged for review (`agent.review_edits`,
     /// `agent.brain_folder`) instead of written.
-    pub review: ReviewPolicy,
+    pub(super) review: ReviewPolicy,
     /// Told about a note this tool wrote (not a staged body).
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for EditNoteTool {
@@ -546,32 +587,48 @@ impl Tool for EditNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let mut written = None;
-        let result = with_shared_cave(&self.cave, |cave| {
-            let slug = slug_or_active(cave, args.slug.as_deref())?;
-            if !cave.stages_agent_edit(&slug, &self.review)? {
-                let meta = cave.edit_note(&slug, &args.old_text, &args.new_text)?;
-                written = Some(meta.slug.clone());
-                return Ok(EditNoteOutput {
-                    slug: meta.slug,
-                    relative_path: meta.relative_path,
-                    staged: false,
-                });
-            }
-            let body = cave.staged_or_disk_body(&slug)?;
-            if !body.contains(&args.old_text) {
-                return Err(CaveError::EditNotFound);
-            }
-            cave.stage_note_body(&slug, &body.replacen(&args.old_text, &args.new_text, 1))?;
-            let meta = cave.read_note(&slug)?.meta;
-            Ok(EditNoteOutput {
-                staged: cave.pending_edits().lock().contains(&slug),
-                slug: meta.slug,
-                relative_path: meta.relative_path,
-            })
-        });
+        let review = self.review.clone();
+        let (result, written) = on_cave(&self.cave, move |cave| {
+            let mut written = None;
+            let result = args.edit(cave, &review, &mut written);
+            Ok((result, written))
+        })
+        .await?;
         self.index.changed(written);
         result
+    }
+}
+
+impl EditNoteArgs {
+    /// Replaces the text in the note in `cave`, written or staged per
+    /// `review`. `written` names the note once its file changed.
+    fn edit(
+        self,
+        cave: &mut Cave,
+        review: &ReviewPolicy,
+        written: &mut Option<String>,
+    ) -> Result<EditNoteOutput, CaveError> {
+        let slug = cave.resolve_slug_or_active(self.slug.as_deref())?;
+        if !cave.stages_agent_edit(&slug, review)? {
+            let meta = cave.edit_note(&slug, &self.old_text, &self.new_text)?;
+            *written = Some(meta.slug.clone());
+            return Ok(EditNoteOutput {
+                slug: meta.slug,
+                relative_path: meta.relative_path,
+                staged: false,
+            });
+        }
+        let body = cave.staged_or_disk_body(&slug)?;
+        if !body.contains(&self.old_text) {
+            return Err(CaveError::EditNotFound);
+        }
+        cave.stage_note_body(&slug, &body.replacen(&self.old_text, &self.new_text, 1))?;
+        let meta = cave.read_note(&slug)?.meta;
+        Ok(EditNoteOutput {
+            staged: cave.pending_edits().lock().contains(&slug),
+            slug: meta.slug,
+            relative_path: meta.relative_path,
+        })
     }
 }
 
@@ -590,10 +647,10 @@ pub struct OpenDailyNoteOutput {
     content: String,
 }
 
-pub struct OpenDailyNoteTool {
-    pub cave: SharedCave,
+pub(super) struct OpenDailyNoteTool {
+    pub(super) cave: SharedCave,
     /// Told about a daily note this tool created.
-    pub index: IndexUpdates,
+    pub(super) index: IndexUpdates,
 }
 
 impl Tool for OpenDailyNoteTool {
@@ -629,8 +686,7 @@ impl Tool for OpenDailyNoteTool {
         _context: &mut ToolContext,
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
-        let mut created = None;
-        let result = with_shared_cave(&self.cave, |cave| {
+        let (output, created) = on_cave(&self.cave, move |cave| {
             let config = cave.load_config()?;
             let notes_before = cave.note_paths().len();
             let note = match args.date.as_deref() {
@@ -644,17 +700,17 @@ impl Tool for OpenDailyNoteTool {
                     config.daily_note_template_slug.as_deref(),
                 )?,
             };
-            if cave.note_paths().len() > notes_before {
-                created = Some(note.meta.slug.clone());
-            }
-            Ok(OpenDailyNoteOutput {
+            let created = (cave.note_paths().len() > notes_before).then(|| note.meta.slug.clone());
+            let output = OpenDailyNoteOutput {
                 slug: note.meta.slug,
                 relative_path: note.meta.relative_path,
                 content: note.content,
-            })
-        });
+            };
+            Ok((output, created))
+        })
+        .await?;
         self.index.changed(created);
-        result
+        Ok(output)
     }
 }
 
