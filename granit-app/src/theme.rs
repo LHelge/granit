@@ -51,6 +51,10 @@ pub fn dark_theme_name(flavour: DarkFlavour) -> &'static str {
 }
 
 /// The embedded theme named `name`.
+#[expect(
+    clippy::expect_used,
+    reason = "themes.json is compiled in and holds every theme named here; the theme tests load each"
+)]
 fn embedded_theme(name: &str) -> ThemeConfig {
     let set: ThemeSet = serde_json::from_str(THEMES).expect("embedded themes.json is valid");
     set.themes
@@ -146,11 +150,9 @@ const TINT_ALPHA_HEX: &str = "29";
 
 /// `accent`'s colour in `flavour`, as `0xrrggbb`.
 pub fn accent_rgb(accent: Accent, flavour: Flavour) -> u32 {
-    let index = Accent::ALL
-        .iter()
-        .position(|candidate| *candidate == accent)
-        .expect("Accent::ALL has every accent");
-    flavour.accents()[index]
+    // `Accent` declares its variants in `Accent::ALL`'s order, so the
+    // discriminant is the index (a test checks).
+    flavour.accents()[accent as usize]
 }
 
 /// The colours a miniature of a flavour is drawn with, from `themes.json`.
@@ -501,6 +503,13 @@ mod tests {
             accent_rgb(Accent::Lavender, Flavour::Dark(DarkFlavour::Mocha)),
             0xb4befe
         );
+    }
+
+    #[test]
+    fn an_accent_indexes_the_palette_in_its_listed_order() {
+        for (index, accent) in Accent::ALL.into_iter().enumerate() {
+            assert_eq!(accent as usize, index, "{accent:?}");
+        }
     }
 
     #[test]

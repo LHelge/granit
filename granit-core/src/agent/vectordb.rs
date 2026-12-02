@@ -775,11 +775,10 @@ fn decode_cache(bytes: &[u8]) -> Result<EmbeddingCache, String> {
         .get(..CACHE_HEADER_LEN)
         .filter(|header| header.starts_with(CACHE_MAGIC))
         .ok_or("it predates the passage index")?;
-    let version = u32::from_le_bytes(
-        header[CACHE_MAGIC.len()..]
-            .try_into()
-            .expect("the header ends with four version bytes"),
-    );
+    let version = header[CACHE_MAGIC.len()..]
+        .try_into()
+        .map(u32::from_le_bytes)
+        .map_err(|_| "its header is cut short")?;
     if version != CACHE_VERSION {
         return Err(format!(
             "its format version is {version}, not {CACHE_VERSION}"
@@ -1200,81 +1199,6 @@ mod tests {
         index.update_note("pasta").await;
         let cache = std::fs::read(dir.path().join(".granit/embeddings.bin")).unwrap();
         assert_eq!(decode_cache(&cache).unwrap().notes.len(), 3);
-    }
-
-    /// Measurements for choosing sizes and thresholds, not a check: run with
-    /// `cargo test -p granit-core --release measure_passage_index -- --ignored --nocapture`,
-    /// and `GRANIT_MEASURE_CAVE=<a copy of a cave>` to measure that cave too
-    /// (its `.granit/embeddings.bin` is rewritten).
-    #[tokio::test(flavor = "multi_thread")]
-    #[ignore]
-    async fn measure_passage_index() {
-        let fixture = tempfile::tempdir().unwrap();
-        write_fixture(fixture.path());
-        let index = open_index(fixture.path());
-
-        // What the model reads: fastembed truncates at the tokenizer's limit.
-        {
-            let model = index.inner.model.lock();
-            let long = vec!["word"; 2000].join(" ");
-            let read = model.tokenizer.encode(long.as_str(), true).unwrap().len();
-            println!("tokens the model reads of a long text: {read}");
-            let prose = format!("Garden journal > Week 1\n\n{}", GARDEN.join(" ").repeat(2));
-            let words = prose.split_whitespace().count();
-            let tokens = model.tokenizer.encode(prose.as_str(), true).unwrap().len();
-            println!("prose: {words} words -> {tokens} tokens");
-        }
-
-        index.rebuild().await.unwrap();
-        let probes = [
-            ("when were the brake pads on the car replaced", true),
-            ("how do I keep slugs off the lettuce", true),
-            ("cooking spaghetti with garlic", true),
-            ("when is the release", true),
-            ("quantum chromodynamics lattice simulation", false),
-            ("tax return deadline for freelancers", false),
-            ("the history of the Roman empire", false),
-        ];
-        for (query, related) in probes {
-            let found = index.search_passages(query, 3, 2, None).await.unwrap();
-            let scores: Vec<String> = found
-                .iter()
-                .map(|m| format!("{}:{:.3}", m.slug, m.score))
-                .collect();
-            println!(
-                "fixture [{}] {query}: {}",
-                if related { "related" } else { "unrelated" },
-                scores.join(", ")
-            );
-        }
-
-        let Ok(cave) = std::env::var("GRANIT_MEASURE_CAVE") else {
-            return;
-        };
-        let cave = PathBuf::from(cave);
-        let _ = std::fs::remove_file(cave.join(".granit/embeddings.bin"));
-        let index = open_index(&cave);
-        let started = Instant::now();
-        index.rebuild().await.unwrap();
-        let (notes, passages) = index.counts().await;
-        let size = std::fs::metadata(cave.join(".granit/embeddings.bin"))
-            .map(|m| m.len())
-            .unwrap_or(0);
-        println!(
-            "{}: {notes} notes, {passages} passages, rebuilt in {:.1?}, cache {size} bytes",
-            cave.display(),
-            started.elapsed()
-        );
-        let started = Instant::now();
-        index.rebuild().await.unwrap();
-        println!("second rebuild (all cached): {:.1?}", started.elapsed());
-        if let Ok(queries) = std::env::var("GRANIT_MEASURE_QUERIES") {
-            for query in queries.split('|') {
-                let found = index.search_passages(query, 5, 2, None).await.unwrap();
-                let scores: Vec<String> = found.iter().map(|m| format!("{:.3}", m.score)).collect();
-                println!("{query}: {}", scores.join(", "));
-            }
-        }
     }
 
     #[test]

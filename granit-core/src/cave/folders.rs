@@ -352,10 +352,9 @@ impl Cave {
         let updates: Vec<(String, std::path::PathBuf)> = self
             .notes
             .iter()
-            .filter(|(_, abs)| abs.starts_with(old_prefix))
-            .map(|(slug, abs)| {
-                let suffix = abs.strip_prefix(old_prefix).unwrap();
-                (slug.clone(), new_prefix.join(suffix))
+            .filter_map(|(slug, abs)| {
+                let suffix = abs.strip_prefix(old_prefix).ok()?;
+                Some((slug.clone(), new_prefix.join(suffix)))
             })
             .collect();
         for (slug, new_path) in updates {

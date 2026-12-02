@@ -826,8 +826,13 @@ pub fn theme_cards(
                     .debug_selector(|| "flavour-card-latte".into())
                     .into_any_element(),
                 theme::Flavour::Dark(dark) => {
+                    // `choice_focus` made one handle per dark flavour, so
+                    // there is always one; without it the card is not a
+                    // choice.
+                    let Some(focus) = focus.next() else {
+                        return card.into_any_element();
+                    };
                     let set = set.clone();
-                    let focus = focus.next().expect("one focus handle per dark flavour");
                     choice(
                         card.rounded(ui::RADIUS_CARD + px(4.))
                             .focus_visible(move |card| card.bg(keyboard.opacity(0.12))),

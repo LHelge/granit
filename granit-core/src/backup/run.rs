@@ -335,7 +335,8 @@ pub async fn restore_with<A: BackupApi>(
             })
         }
         RestoreTarget::CurrentCave => {
-            let cave_path = cave_path.expect("checked above");
+            // Checked before the download too, so that it fails early.
+            let cave_path = cave_path.ok_or(BackupError::NoCave)?;
             {
                 // The host may have opened another cave while the snapshot
                 // downloaded: never close (or replace) a cave other than the

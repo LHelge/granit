@@ -5,6 +5,10 @@ use crate::auth::generate_api_key;
 use crate::error::ServerError;
 
 /// `create-key`: mint a new API key and print the token exactly once.
+#[expect(
+    clippy::print_stdout,
+    reason = "the CLI's output: the operator reads the new token in the terminal"
+)]
 pub async fn create_key(pool: &PgPool, name: &str) -> Result<(), ServerError> {
     let (token, hash) = generate_api_key();
     let row = sqlx::query!(
@@ -24,6 +28,10 @@ pub async fn create_key(pool: &PgPool, name: &str) -> Result<(), ServerError> {
 }
 
 /// `list-keys`: print all keys with their status.
+#[expect(
+    clippy::print_stdout,
+    reason = "the CLI's output: the operator reads the key list in the terminal"
+)]
 pub async fn list_keys(pool: &PgPool) -> Result<(), ServerError> {
     let rows =
         sqlx::query!("SELECT id, name, created_at, revoked_at FROM api_keys ORDER BY created_at")
@@ -67,6 +75,10 @@ async fn rotate_key(pool: &PgPool, id: Uuid) -> Result<(String, String), ServerE
 
 /// `revoke-key`: invalidate the old token and print its replacement once.
 /// Keeping the ownership id also preserves pending uploads and object paths.
+#[expect(
+    clippy::print_stdout,
+    reason = "the CLI's output: the operator reads the replacement token in the terminal"
+)]
 pub async fn revoke_key(pool: &PgPool, id: Uuid) -> Result<(), ServerError> {
     let (name, token) = rotate_key(pool, id).await?;
     println!("Revoked old token and created replacement for API key '{name}' ({id})");

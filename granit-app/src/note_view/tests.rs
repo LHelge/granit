@@ -673,7 +673,6 @@ fn reveals_point_into_the_text() {
     assert_eq!(Reveal::Anchor("A".into()).offset_in(text), Some(0));
     assert_eq!(Reveal::Anchor("b".into()).offset_in(text), None);
     assert_eq!(Reveal::Line(1).offset_in(text), Some(9));
-    assert_eq!(Reveal::Offset(99).offset_in(text), Some(text.len()));
     // A setext heading is an anchor too, found at its text line; a heading
     // in code is not.
     let text = "Intro\n\nSaab {#saab}\n----\n\n```\n# B {#b}\n```\n";

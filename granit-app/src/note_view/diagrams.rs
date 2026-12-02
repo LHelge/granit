@@ -238,63 +238,6 @@ mod tests {
         assert_eq!(cache.ready(), 0);
     }
 
-    /// Writes every ` ```mermaid ` block of the note `GRANIT_DIAGRAM_NOTE`
-    /// as PNGs into `GRANIT_DIAGRAM_DIR`, rasterized as the app does and
-    /// laid on the page colour, in a dark and the light flavour, to look at
-    /// what the theme and the fonts give:
-    /// `GRANIT_DIAGRAM_NOTE=… GRANIT_DIAGRAM_DIR=… cargo test -p granit-app dump_diagrams -- --ignored`.
-    #[test]
-    #[ignore]
-    fn dump_diagrams() {
-        let note = std::env::var("GRANIT_DIAGRAM_NOTE").expect("GRANIT_DIAGRAM_NOTE");
-        let dir = std::path::PathBuf::from(std::env::var("GRANIT_DIAGRAM_DIR").expect("dir"));
-        let text = std::fs::read_to_string(note).expect("the note");
-        let svg = SvgRenderer::new(Arc::new(()));
-        let themes = [
-            ("dark", crate::theme::dark_theme(Default::default())),
-            ("light", crate::theme::light_theme()),
-        ];
-        for (name, config) in themes {
-            let mut kit = gpui_kit::component::Theme::default();
-            kit.apply_config(&Rc::new(config));
-            let theme = super::super::style::mermaid_theme(&kit);
-            for (i, source) in zorite_editor::mermaid_sources(&text).iter().enumerate() {
-                let started = std::time::Instant::now();
-                let diagram = match render_diagram(source, &theme, &svg) {
-                    Ok(diagram) => diagram,
-                    Err(err) => {
-                        println!("{name} {i}: {err}");
-                        continue;
-                    }
-                };
-                println!(
-                    "{name} {i}: {}x{} in {:?}",
-                    diagram.width,
-                    diagram.height,
-                    started.elapsed()
-                );
-                let size = diagram.image.size(0);
-                let (w, h) = (i32::from(size.width) as u32, i32::from(size.height) as u32);
-                let bytes = diagram.image.as_bytes(0).expect("a frame");
-                let page = gpui::Rgba::from(kit.background);
-                let mut out = image::RgbImage::new(w, h);
-                for (pixel, bgra) in out.pixels_mut().zip(bytes.as_chunks::<4>().0) {
-                    let alpha = bgra[3] as f32 / 255.;
-                    let over = |value: u8, page: f32| {
-                        (value as f32 + page * 255. * (1. - alpha)).round() as u8
-                    };
-                    *pixel = image::Rgb([
-                        over(bgra[2], page.r),
-                        over(bgra[1], page.g),
-                        over(bgra[0], page.b),
-                    ]);
-                }
-                out.save(dir.join(format!("{name}-{i:02}.png")))
-                    .expect("written");
-            }
-        }
-    }
-
     #[test]
     fn a_theme_change_drops_the_diagrams_and_late_results() {
         let cache = DiagramCache::new(theme("#cdd6f4"));

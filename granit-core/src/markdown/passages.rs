@@ -123,7 +123,10 @@ impl<'a> Splitter<'a> {
     /// The section tree of the body's top-level blocks.
     fn sections(&self) -> Section {
         let headings = Markdown::headings(self.body);
-        let mut stack = vec![Section::default()];
+        // The sections under headings still open, innermost last; text
+        // before the first heading belongs to `root`.
+        let mut root = Section::default();
+        let mut open: Vec<Section> = Vec::new();
         let mut covered_until = 0;
         for (event, range) in Parser::new_ext(self.body, link_options()).into_offset_iter() {
             // A top-level block's start event spans the whole block, so the
@@ -141,31 +144,29 @@ impl<'a> Splitter<'a> {
             // Every other block, a code block included, is whole while it
             // fits (`block_units`).
             if let Some(heading) = heading {
-                while stack.len() > 1 && stack.last().is_some_and(|s| s.level >= heading.level) {
-                    let done = stack.pop().expect("stack has a parent");
-                    stack.last_mut().expect("root stays").children.push(done);
+                while let Some(done) = open.pop_if(|s| s.level >= heading.level) {
+                    open.last_mut().unwrap_or(&mut root).children.push(done);
                 }
-                let mut path = stack.last().expect("root stays").path.clone();
+                let mut path = open.last().unwrap_or(&root).path.clone();
                 path.push(heading.text.clone());
                 let mut units = Vec::new();
                 self.block_units(range, &path, true, &mut units);
-                stack.push(Section {
+                open.push(Section {
                     level: heading.level,
                     path,
                     units,
                     children: Vec::new(),
                 });
             } else {
-                let current = stack.last_mut().expect("root stays");
+                let current = open.last_mut().unwrap_or(&mut root);
                 let path = current.path.clone();
                 self.block_units(range, &path, false, &mut current.units);
             }
         }
-        while stack.len() > 1 {
-            let done = stack.pop().expect("stack has a parent");
-            stack.last_mut().expect("root stays").children.push(done);
+        while let Some(done) = open.pop() {
+            open.last_mut().unwrap_or(&mut root).children.push(done);
         }
-        stack.pop().expect("root stays")
+        root
     }
 
     /// One block as units: whole when it fits, else cut on line boundaries
@@ -212,7 +213,9 @@ impl<'a> Splitter<'a> {
                     *words += line_words;
                     continue;
                 }
-                let (bytes, words) = piece.take().expect("piece is open");
+            }
+            // The open piece, if any, is full: close it.
+            if let Some((bytes, words)) = piece.take() {
                 out.push(unit(bytes, words));
             }
             if line_words <= PASSAGE_WORDS {

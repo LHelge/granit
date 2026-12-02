@@ -14,6 +14,10 @@ fn main() {
 /// Embeds the app icon in the Windows executable as resource 1: the icon
 /// Explorer and the taskbar show, and the one GPUI loads for its windows.
 #[cfg(windows)]
+#[expect(
+    clippy::expect_used,
+    reason = "a build script reports failure by panicking: the build stops with the message"
+)]
 fn embed_windows_icon() {
     const ICON: &str = "icons/icon.ico";
     println!("cargo:rerun-if-changed={ICON}");

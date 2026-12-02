@@ -26,6 +26,10 @@ use tokio::task::JoinHandle;
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 /// The process-wide tokio runtime, started on first use.
+#[expect(
+    clippy::expect_used,
+    reason = "the core's async work needs the runtime: the app stops if the OS will not start its threads"
+)]
 pub fn handle() -> Handle {
     RUNTIME
         .get_or_init(|| {

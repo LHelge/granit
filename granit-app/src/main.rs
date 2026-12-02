@@ -100,6 +100,10 @@ fn main() {
             .detach();
 
             let startup = startup_cave(cave_arg, cx);
+            #[expect(
+                clippy::expect_used,
+                reason = "without its main window the app has nothing to show: stop at start-up"
+            )]
             let (window, _) =
                 workspace::open_main_window(startup, cx).expect("failed to open the main window");
             cx.activate(true);

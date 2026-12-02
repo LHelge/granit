@@ -746,16 +746,9 @@ mod tests {
     }
 
     #[test]
-    fn a_large_body_is_scanned_per_edit_fast() {
+    fn a_large_body_finds_every_link_code_span_and_anchor() {
         let body = large_body();
-        let start = std::time::Instant::now();
         let spans = Markdown::link_spans(&body);
-        let elapsed = start.elapsed();
-        eprintln!(
-            "link_spans: {} lines, {} bytes in {elapsed:?}",
-            body.lines().count(),
-            body.len()
-        );
         let sections = spans.anchors.len();
         assert_eq!(spans.links.len(), sections * 4);
         assert_eq!(spans.code.len(), sections * 2);

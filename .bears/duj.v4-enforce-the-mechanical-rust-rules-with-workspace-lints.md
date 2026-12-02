@@ -1,14 +1,15 @@
 ---
 id: duj.v4
 title: Enforce the mechanical Rust rules with workspace lints
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.035636642Z"
-updated: "2026-12-02T20:16:06.035636642Z"
+updated: "2026-12-02T20:33:58.889095297Z"
 tags:
   - ci
   - backend
   - frontend
+attempts: 1
 ---
 
 ## Summary

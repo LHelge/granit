@@ -258,18 +258,25 @@ fn parse_container(container: &[u8]) -> Result<ParsedContainer<'_>, BackupError>
     if container[4] != FORMAT_VERSION {
         return Err(BackupError::Decrypt);
     }
+    // In bounds after the length check above; a slice of the wrong length
+    // reads as a container that does not decrypt.
     let read_u32 = |offset: usize| {
-        u32::from_le_bytes(container[offset..offset + 4].try_into().expect("in bounds"))
+        container[offset..offset + 4]
+            .try_into()
+            .map(u32::from_le_bytes)
+            .map_err(|_| BackupError::Decrypt)
     };
     let params = KdfParams {
-        m_kib: read_u32(5),
-        t: read_u32(9),
-        p: read_u32(13),
+        m_kib: read_u32(5)?,
+        t: read_u32(9)?,
+        p: read_u32(13)?,
     };
     params.checked()?;
     Ok(ParsedContainer {
         params,
-        salt: container[17..17 + SALT_LEN].try_into().expect("in bounds"),
+        salt: container[17..17 + SALT_LEN]
+            .try_into()
+            .map_err(|_| BackupError::Decrypt)?,
         nonce: &container[17 + SALT_LEN..HEADER_LEN],
         header: &container[..HEADER_LEN],
         ciphertext: &container[HEADER_LEN..],
