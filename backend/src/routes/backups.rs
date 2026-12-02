@@ -1,3 +1,11 @@
+//! The `/api/v1/backups` handlers: create, complete, download, delete, list.
+//!
+//! A backup is a catalog row owned by one API key plus an encrypted archive in
+//! object storage. Creating one records a pending row and returns a presigned
+//! upload bound to the announced size and SHA-256; completing it checks that
+//! the store holds exactly that object before marking the row complete. Every
+//! query is scoped to the caller's key, so another key's backup is "not found".
+
 use axum::extract::{Path, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
@@ -10,7 +18,6 @@ use uuid::Uuid;
 use crate::auth::AuthedKey;
 use crate::error::ServerError;
 use crate::routes::AppCtx;
-use crate::storage::{checksum_sha256, StoredObject};
 
 /// The desktop packs archives in memory; reject oversized uploads up front.
 const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
@@ -55,19 +62,20 @@ pub async fn create(
             "size_bytes must be between 1 byte and 1 GiB".into(),
         ));
     }
-    let checksum = checksum_sha256(&req.sha256_hex)?;
     let size_bytes = i64::try_from(req.size_bytes)
         .map_err(|_| ServerError::BadRequest("size_bytes out of range".to_string()))?;
-    if req.cave_name.is_empty() {
-        return Err(ServerError::BadRequest("cave_name is empty".to_string()));
-    }
 
     let id = Uuid::new_v4();
     let object_key = format!("backups/{}/{}.grnt", auth.api_key_id, id);
+    // Signing only computes; it refuses a malformed digest before the cave
+    // name is checked, as the API always has.
     let upload = ctx
         .storage
-        .presign_put(&object_key, size_bytes, &checksum)
+        .presign_put(&object_key, size_bytes, &req.sha256_hex)
         .await?;
+    if req.cave_name.is_empty() {
+        return Err(ServerError::BadRequest("cave_name is empty".to_string()));
+    }
 
     let row = sqlx::query_as!(
         BackupRow,
@@ -109,12 +117,11 @@ pub async fn complete(
     .ok_or(ServerError::NotFound)?;
 
     if row.state != "complete" {
-        let stored = ctx.storage.head_object(&row.object_key).await?;
-        let expected = StoredObject {
-            size_bytes: row.size_bytes.max(0) as u64,
-            checksum_sha256: Some(checksum_sha256(&row.sha256_hex)?),
-        };
-        if stored != Some(expected) {
+        let uploaded = ctx
+            .storage
+            .holds(&row.object_key, row.size_bytes, &row.sha256_hex)
+            .await?;
+        if !uploaded {
             return Err(ServerError::Conflict(
                 "uploaded object is missing or its size or checksum does not match".to_string(),
             ));
@@ -159,11 +166,11 @@ pub async fn download(
         ));
     }
 
-    let (download_url, download_expires_at) = ctx.storage.presign_get(&row.object_key).await?;
+    let download = ctx.storage.presign_get(&row.object_key).await?;
 
     Ok(Json(DownloadBackupResponse {
-        download_url,
-        download_expires_at,
+        download_url: download.url,
+        download_expires_at: download.expires_at,
     }))
 }
 
@@ -268,39 +275,46 @@ mod tests {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    #[sqlx::test]
-    async fn rejects_missing_invalid_and_revoked_keys(pool: PgPool) {
-        let ctx = test_ctx(pool.clone());
+    fn list_request(token: &str) -> Request<Body> {
+        Request::builder()
+            .method("GET")
+            .uri("/api/v1/backups")
+            .header(AUTHORIZATION, format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap()
+    }
 
+    #[sqlx::test]
+    async fn a_request_without_a_key_is_unauthorized(pool: PgPool) {
         let no_auth = Request::builder()
             .method("GET")
             .uri("/api/v1/backups")
             .body(Body::empty())
             .unwrap();
-        let response = router(ctx.clone()).oneshot(no_auth).await.unwrap();
+        let response = router(test_ctx(pool)).oneshot(no_auth).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
-        let bad = Request::builder()
-            .method("GET")
-            .uri("/api/v1/backups")
-            .header(AUTHORIZATION, "Bearer grnt_not-a-real-token")
-            .body(Body::empty())
+    #[sqlx::test]
+    async fn an_unknown_key_is_unauthorized(pool: PgPool) {
+        let response = router(test_ctx(pool))
+            .oneshot(list_request("grnt_not-a-real-token"))
+            .await
             .unwrap();
-        let response = router(ctx.clone()).oneshot(bad).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
 
+    #[sqlx::test]
+    async fn a_revoked_key_is_unauthorized(pool: PgPool) {
         let (token, id) = insert_key(&pool, "revoked").await;
         sqlx::query!("UPDATE api_keys SET revoked_at = now() WHERE id = $1", id)
             .execute(&pool)
             .await
             .unwrap();
-        let revoked = Request::builder()
-            .method("GET")
-            .uri("/api/v1/backups")
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
+        let response = router(test_ctx(pool))
+            .oneshot(list_request(&token))
+            .await
             .unwrap();
-        let response = router(ctx).oneshot(revoked).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
@@ -354,10 +368,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
         // Wrong size → conflict.
-        ctx.storage.stub_set_object(Some(StoredObject {
-            size_bytes: 999,
-            checksum_sha256: Some(checksum_sha256(&"ab".repeat(32)).unwrap()),
-        }));
+        ctx.storage.stub_store(999, Some(&"ab".repeat(32)));
         let response = router(ctx.clone())
             .oneshot(complete_request())
             .await
@@ -365,21 +376,15 @@ mod tests {
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
         // Matching size alone must not accept missing or incorrect checksums.
-        for checksum in [None, Some(checksum_sha256(&"cd".repeat(32)).unwrap())] {
-            ctx.storage.stub_set_object(Some(StoredObject {
-                size_bytes: 1234,
-                checksum_sha256: checksum,
-            }));
+        for checksum in [None, Some("cd".repeat(32))] {
+            ctx.storage.stub_store(1234, checksum.as_deref());
             let response = router(ctx.clone())
                 .oneshot(complete_request())
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::CONFLICT);
         }
-        ctx.storage.stub_set_object(Some(StoredObject {
-            size_bytes: 1234,
-            checksum_sha256: Some(checksum_sha256(&"ab".repeat(32)).unwrap()),
-        }));
+        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
         let response = router(ctx.clone())
             .oneshot(complete_request())
             .await
@@ -390,7 +395,7 @@ mod tests {
         assert!(info.completed_at.is_some());
 
         // Second complete is idempotent even if the object vanished.
-        ctx.storage.stub_set_object(None);
+        ctx.storage.stub_clear();
         let response = router(ctx.clone())
             .oneshot(complete_request())
             .await
@@ -460,10 +465,7 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
-        ctx.storage.stub_set_object(Some(StoredObject {
-            size_bytes: 1234,
-            checksum_sha256: Some(checksum_sha256(&"ab".repeat(32)).unwrap()),
-        }));
+        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
         let complete = Request::builder()
             .method("POST")
             .uri(format!("/api/v1/backups/{}/complete", created.backup.id))

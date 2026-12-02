@@ -1,14 +1,15 @@
 ---
 id: duj.bj
 title: "Tidy the backup server: storage errors, a storage API that hides S3's encoding, module docs"
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:13.720141035Z"
-updated: "2026-12-02T20:17:13.720141035Z"
+updated: "2026-12-02T20:50:00.275637174Z"
 tags:
   - backend
 depends_on:
   - duj.v4
+attempts: 1
 ---
 
 ## Summary

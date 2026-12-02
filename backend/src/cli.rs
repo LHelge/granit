@@ -1,3 +1,7 @@
+//! The operator's key-management subcommands: `create-key`, `list-keys`,
+//! `revoke-key`. Each runs against the database and prints its result on
+//! stdout; a new token is printed once and never stored in the clear.
+
 use sqlx::PgPool;
 use uuid::Uuid;
 

@@ -1,3 +1,5 @@
+//! The server's configuration, read once from environment variables at start.
+
 use crate::error::ServerError;
 
 /// Server configuration, read from environment variables.
@@ -30,6 +32,10 @@ fn require(name: &str) -> Result<String, ServerError> {
 }
 
 impl ServerConfig {
+    /// Read the configuration from the environment: `S3_ENDPOINT`,
+    /// `S3_PUBLIC_ENDPOINT`, `S3_ACCESS_KEY` and `S3_SECRET_KEY` are required
+    /// (a missing one is [`ServerError::Config`]); `BIND_ADDR` defaults to
+    /// `0.0.0.0:8080` and `S3_BUCKET` to `granit-backups`.
     pub fn from_env() -> Result<Self, ServerError> {
         Ok(Self {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
