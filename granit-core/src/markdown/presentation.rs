@@ -63,8 +63,12 @@
 //! `tok-function`, `tok-type`, `tok-constant` and `tok-punctuation`
 //! (punctuation and operators), the rest bare; an unknown or missing
 //! language, and a block over 32 KiB, stay plain escaped code. A fenced
-//! `mermaid` block is such an ordinary code block: slides draw no diagrams,
-//! and the page loads no script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
+//! `mermaid` block is drawn on the server (`super::mermaid`'s slide
+//! variant) as `<div class="mermaid">` holding an inline SVG whose colours
+//! are the slide's custom properties and whose ids are scoped by a
+//! per-deck diagram id (`mermaid-<hash of the source>`, `-2` … for a
+//! repeat); one that does not render stays the plain code block. The page
+//! loads no script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
 //! reader's markup: `<div class="markdown-alert markdown-alert-<type>">`
 //! starting with `<p class="markdown-alert-title">` (an inline SVG icon and
 //! the type's name), then the alert's content; plain blockquotes stay
@@ -83,7 +87,10 @@
 //! mixed from it and the label in it; the icon is hidden), the code token
 //! colours (`--code-<token>` for each `tok-<token>` class, defaulting to the
 //! muted colour for comments, the box colours for the coloured tokens and
-//! the text colour for punctuation) and the layout
+//! the text colour for punctuation), diagrams (`.mermaid`: centred, the SVG
+//! scaled down to the box's width and, as a block of the slide, which then
+//! becomes a flex column, to the height left; inside another block at most
+//! half the canvas high) and the layout
 //! classes of a slide's first heading: `title`, `section`, `center`,
 //! `split` (text left; the first paragraph holding an image fills the
 //! right half, else the last block moves there unless it is the only one,
@@ -166,6 +173,7 @@ use pulldown_cmark::{
 use sha2::{Digest, Sha256};
 
 use super::highlight;
+use super::mermaid::render_slide_mermaid;
 use super::render::{
     alert_open_html, base_options, escape_html, rewrite_image_src, sanitize_html_event_vec,
     ImageBase,
@@ -219,16 +227,27 @@ impl Markdown<'_> {
 
         let mut slides = Vec::new();
         let mut chapter: Option<String> = None;
+        let mut diagrams = DiagramIds::default();
         let mut current: Vec<Event> = Vec::new();
         for (event, range) in Parser::new_ext(body, options).into_offset_iter() {
             if matches!(event, Event::Rule) {
                 let events = std::mem::take(&mut current);
-                push_slide(&mut slides, events, range.end, image_base, &mut chapter);
+                let deck = Deck {
+                    image_base,
+                    chapter: &mut chapter,
+                    diagrams: &mut diagrams,
+                };
+                push_slide(&mut slides, events, range.end, deck);
             } else {
                 current.push(event);
             }
         }
-        push_slide(&mut slides, current, body.len(), image_base, &mut chapter);
+        let deck = Deck {
+            image_base,
+            chapter: &mut chapter,
+            diagrams: &mut diagrams,
+        };
+        push_slide(&mut slides, current, body.len(), deck);
         // Empty slides after the last kept one belong to it.
         if let Some(last) = slides.last_mut() {
             last.end = body.len();
@@ -396,18 +415,42 @@ impl Slide {
     }
 }
 
+/// What rendering a slide needs from the deck around it.
+struct Deck<'a> {
+    image_base: Option<ImageBase<'a>>,
+    /// The running chapter (latest level-1 heading) across slides.
+    chapter: &'a mut Option<String>,
+    diagrams: &'a mut DiagramIds,
+}
+
+/// The ids of the deck's diagrams so far. A diagram's id is
+/// `mermaid-<hash of its source>`, `-2`, `-3` … for a repeat of the same
+/// source: unique on the page, since each diagram's `<style>` block and
+/// marker ids are scoped by it, and unchanged when other slides change, so
+/// an unchanged slide keeps its hash.
+#[derive(Default)]
+struct DiagramIds {
+    seen: std::collections::HashMap<String, usize>,
+}
+
+impl DiagramIds {
+    fn id_for(&mut self, source: &str) -> String {
+        let id = format!("mermaid-{}", hex::encode(&Sha256::digest(source)[..6]));
+        let count = self.seen.entry(id.clone()).or_default();
+        *count += 1;
+        match *count {
+            1 => id,
+            n => format!("{id}-{n}"),
+        }
+    }
+}
+
 /// Render one slide's events and append it unless it is empty, tracking the
 /// running chapter (latest level-1 heading) across slides.
-fn push_slide(
-    slides: &mut Vec<Slide>,
-    events: Vec<Event>,
-    end: usize,
-    image_base: Option<ImageBase>,
-    chapter: &mut Option<String>,
-) {
+fn push_slide(slides: &mut Vec<Slide>, events: Vec<Event>, end: usize, deck: Deck) {
     let headings = heading_texts(&events);
     let classes = slide_classes(&events);
-    let html = render_slide(events, image_base);
+    let html = render_slide(events, deck.image_base, deck.diagrams);
     if html.trim().is_empty() {
         return;
     }
@@ -416,12 +459,12 @@ fn push_slide(
         .rev()
         .find(|(level, _)| *level == HeadingLevel::H1)
     {
-        *chapter = Some(text.clone());
+        *deck.chapter = Some(text.clone());
     }
     slides.push(Slide {
         html,
         heading: headings.into_iter().next().map(|(_, text)| text),
-        chapter: chapter.clone(),
+        chapter: deck.chapter.clone(),
         classes,
         end,
     });
@@ -499,14 +542,47 @@ fn css_string(text: &str) -> String {
 }
 
 /// Render one slide's event stream, applying the presentation content rules.
-fn render_slide(events: Vec<Event>, image_base: Option<ImageBase>) -> String {
+fn render_slide(
+    events: Vec<Event>,
+    image_base: Option<ImageBase>,
+    diagrams: &mut DiagramIds,
+) -> String {
     let mut in_wiki_link = false;
     // One entry per open blockquote: whether it is an alert, so a plain
     // quote nested in an alert (or the reverse) closes with its own tag.
     let mut quotes: Vec<bool> = Vec::new();
     // The language and text of a fenced block being highlighted.
     let mut code: Option<(String, String)> = None;
+    // The info string and source of a fenced `mermaid` block.
+    let mut diagram: Option<(String, String)> = None;
     let events = events.into_iter().flat_map(|event| match event {
+        // A fenced `mermaid` block is collected and drawn as an inline SVG
+        // at its end; one that does not render stays the code block.
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
+            if info_language(info) == "mermaid" =>
+        {
+            diagram = Some((info.to_string(), String::new()));
+            vec![]
+        }
+        Event::Text(text) if diagram.is_some() => {
+            if let Some((_, source)) = diagram.as_mut() {
+                source.push_str(&text);
+            }
+            vec![]
+        }
+        Event::End(TagEnd::CodeBlock) if diagram.is_some() => {
+            let (info, source) = diagram.take().unwrap_or_default();
+            match render_slide_mermaid(&source, &diagrams.id_for(&source)) {
+                Ok(svg) => vec![Event::Html(
+                    format!("<div class=\"mermaid\">{}</div>\n", svg.trim()).into(),
+                )],
+                Err(_) => vec![
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info.into()))),
+                    Event::Text(source.into()),
+                    Event::End(TagEnd::CodeBlock),
+                ],
+            }
+        }
         // A fenced block in a known language is collected and written as
         // highlighted HTML at its end; any other code block renders as is.
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
@@ -1208,23 +1284,183 @@ mod tests {
         println!("50 code slides: first render {cold:?} (loads the syntaxes), then {warm:?}; unhighlighted {plain:?}");
     }
 
+    // ── Diagrams ──────────────────────────────────────────────────────
+
     #[test]
-    fn test_mermaid_block_is_a_plain_code_block() {
-        let md = "# One\n\n```mermaid\ngraph TD\n  A --> B\n```\n\n---\n\n# Two\n";
+    fn test_mermaid_block_is_an_inline_svg_in_the_slides_colours() {
+        let md = "# One\n\n```mermaid\nflowchart LR\n  A[Write] --> B{Review?}\n```\n\nafter\n";
         let doc = Markdown::new(md);
-        let slides = doc.render_slides();
+        let html = &doc.render_slides()[0].html;
+        let (before, rest) = html
+            .split_once("<div class=\"mermaid\"><svg ")
+            .unwrap_or_else(|| panic!("got: {html}"));
+        assert_eq!(before, "<h1>One</h1>\n");
+        let (svg, after) = rest.split_once("</svg></div>\n").expect("closed");
+        assert_eq!(after, "<p>after</p>\n");
+        // Scoped by the diagram's own id, sized by its layout size.
+        assert!(svg.starts_with("id=\"mermaid-"), "{svg}");
         assert!(
-            slides[0].html.contains(
-                "<pre><code class=\"language-mermaid\">graph TD\n  A --&gt; B\n</code></pre>"
-            ),
-            "got: {}",
-            slides[0].html
+            svg.contains(" width=\"") && svg.contains(" height=\""),
+            "{svg}"
+        );
+        assert!(!svg.contains("width=\"100%\""), "{svg}");
+        assert!(svg.contains(">Write</tspan>"), "{svg}");
+        // Coloured by the slide's custom properties, nothing of the marker
+        // colours left.
+        for property in [
+            "--slide-fg",
+            "--surface",
+            "--accent",
+            "--muted",
+            "--slide-bg",
+        ] {
+            assert!(
+                svg.contains(&format!("var({property})")),
+                "{property}: {svg}"
+            );
+        }
+        assert!(
+            !svg.contains("#1d1d1e") && !svg.contains("#b4b4b5"),
+            "{svg}"
+        );
+        // Nothing that runs or embeds HTML; the page loads no other script.
+        assert!(
+            !svg.contains("<script") && !svg.contains("foreignObject"),
+            "{svg}"
         );
         let page = doc.render_presentation("talk", "t.css");
-        assert!(!page.contains("class=\"mermaid\""), "got: {page}");
+        assert_eq!(page.matches("<script").count(), 1, "the page's own");
         assert!(!page.contains("<script src="), "got: {page}");
         assert!(!page.contains("granit://"), "got: {page}");
-        assert!(!page.contains("__TAURI__"), "got: {page}");
+        // The note reader and the clipboard export are unchanged.
+        assert!(!doc.render_html().contains("<svg"));
+        assert!(!doc.render_for_export().contains("<svg"));
+    }
+
+    #[test]
+    fn test_an_invalid_diagram_stays_the_code_block() {
+        for (md, block) in [
+            (
+                "```mermaid\nflowchart TD\n  A[unclosed --> B\n```\n",
+                "<pre><code class=\"language-mermaid\">flowchart TD\n  A[unclosed --&gt; B\n</code></pre>\n",
+            ),
+            (
+                "```mermaid title=\"x\"\nnot a <diagram>\n```\n",
+                "<pre><code class=\"language-mermaid\">not a &lt;diagram&gt;\n</code></pre>\n",
+            ),
+        ] {
+            let html = &Markdown::new(md).render_slides()[0].html;
+            assert_eq!(html, block, "{md}");
+        }
+    }
+
+    #[test]
+    fn test_a_diagram_label_is_escaped() {
+        let md = "```mermaid\nflowchart TD\n  A[\"a < b & c\"] --> B[\"<script>alert(1)</script>\"]\n```\n";
+        let html = &Markdown::new(md).render_slides()[0].html;
+        assert!(
+            html.starts_with("<div class=\"mermaid\"><svg"),
+            "got: {html}"
+        );
+        assert!(html.contains("&lt;"), "got: {html}");
+        assert!(html.contains("&amp;"), "got: {html}");
+        assert!(!html.contains("a < b"), "got: {html}");
+        assert!(!html.contains("<script"), "got: {html}");
+    }
+
+    #[test]
+    fn test_diagram_ids_are_unique_and_the_hash_covers_the_svg() {
+        let diagram = "```mermaid\nflowchart LR\n  A --> B\n```\n";
+        let md = format!("# One\n\n{diagram}\n---\n\n# Two\n\n{diagram}");
+        let deck = Markdown::new(&md).render_deck("t", None);
+        let id = |html: &str| {
+            let at = html.find("<svg id=\"").expect("an svg") + 9;
+            html[at..at + html[at..].find('"').unwrap()].to_string()
+        };
+        let (first, second) = (id(&deck.slides[0].html), id(&deck.slides[1].html));
+        assert_ne!(first, second);
+        assert_eq!(second, format!("{first}-2"));
+        // The same diagram gets the same id when another slide changes, so
+        // its slide keeps its hash.
+        let moved =
+            Markdown::new(&format!("# Zero\n\n---\n\n# One\n\n{diagram}")).render_deck("t", None);
+        assert_eq!(moved.slides[1].hash(), deck.slides[0].hash());
+        // A changed diagram changes the slide's hash.
+        let changed = Markdown::new("# One\n\n```mermaid\nflowchart LR\n  A --> C\n```\n")
+            .render_deck("t", None);
+        assert_ne!(changed.slides[0].hash(), deck.slides[0].hash());
+    }
+
+    #[test]
+    fn test_diagrams_in_split_and_steps_slides() {
+        let md = "## Flow {.split .steps}\n\n- One\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```\n\n- Two\n\n---\n\n## Right {.split}\n\ntext\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
+        let deck = Markdown::new(md).render_deck("t", None);
+        let html = &deck.slides[0].html;
+        // In the first item, which the page script reveals as a step.
+        let svg_at = html.find("<div class=\"mermaid\">").expect("a diagram");
+        assert!(svg_at < html.find("</li>").unwrap(), "got: {html}");
+        // The last block of a split slide, which goes to the right half.
+        assert!(deck.slides[1].html.ends_with("</svg></div>\n"));
+    }
+
+    #[test]
+    fn test_components_layer_sizes_diagrams() {
+        let layer = components_layer();
+        assert!(layer.contains(".slide:has(> .mermaid) {"));
+        assert!(layer.contains(".slide .mermaid > svg {"));
+        assert!(layer.contains("max-width: 100%;"));
+        assert!(layer.contains("max-height: 100%;"));
+    }
+
+    /// Times rendering a deck with ten diagrams, as a live update renders
+    /// it: `cargo test -p granit-core --release measure_slide_diagrams --
+    /// --ignored --nocapture`.
+    #[test]
+    #[ignore = "a measurement, not a check"]
+    fn measure_slide_diagrams() {
+        let diagrams = [
+            "flowchart TD\n  A[Open a cave] --> B{Config?}\n  B -->|yes| C[Load it]\n  B -->|no| D[Write a default]\n  C --> E[(Index)]\n  D --> E\n",
+            "sequenceDiagram\n  User->>Editor: types\n  Editor->>Server: update\n  Server-->>Browser: change\n  Browser->>Server: GET /slides\n",
+            "classDiagram\n  class Cave {\n    +read_note(slug) Document\n  }\n  Cave --> Note\n  Note <|-- Template\n",
+            "stateDiagram-v2\n  [*] --> Idle\n  Idle --> Busy : go\n  Busy --> Idle : done\n  Busy --> [*]\n",
+            "erDiagram\n  CAVE ||--o{ NOTE : holds\n  NOTE }o--o{ TAG : carries\n",
+            "gantt\n  dateFormat YYYY-MM-DD\n  section Images\n  Folder :a1, 2026-12-01, 2d\n  Paste :after a1, 3d\n",
+            "pie title Notes\n  \"Daily\" : 412\n  \"Projects\" : 97\n  \"Brain\" : 53\n",
+            "mindmap\n  root((Granit))\n    Notes\n      Live preview\n    Agent\n      Tools\n",
+            "timeline\n  title Granit\n  2025 : Tauri\n  2026 : GPUI : Slides\n",
+            "gitGraph\n  commit\n  branch feat\n  commit\n  checkout main\n  merge feat\n",
+        ];
+        let deck = |run: usize| -> String {
+            diagrams
+                .iter()
+                .enumerate()
+                .map(|(i, d)| {
+                    format!("## Slide {i}\n\n```mermaid\n{d}%% run {run}\n```\n\n---\n\n")
+                })
+                .collect()
+        };
+        let runs = 10;
+        let start = std::time::Instant::now();
+        for run in 0..runs {
+            // A new comment per run: every diagram misses the cache.
+            Markdown::new(&deck(run)).render_deck("t", None);
+        }
+        let uncached = start.elapsed() / runs as u32;
+        let cached_deck = deck(0);
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            Markdown::new(&cached_deck).render_deck("t", None);
+        }
+        let cached = start.elapsed() / runs as u32;
+        let plain = cached_deck.replace("```mermaid", "```x");
+        let start = std::time::Instant::now();
+        for _ in 0..runs {
+            Markdown::new(&plain).render_deck("t", None);
+        }
+        let without = start.elapsed() / runs as u32;
+        let rendered = Markdown::new(&cached_deck).render_deck("t", None);
+        assert!(rendered.slides.iter().all(|s| s.html.contains("<svg")));
+        println!("10 diagram slides: {uncached:?} rendering every diagram, {cached:?} from the cache; as code blocks {without:?}");
     }
 
     #[test]

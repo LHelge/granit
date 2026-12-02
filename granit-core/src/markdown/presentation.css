@@ -4,7 +4,8 @@
  * active-slide toggle, the fixed logical canvas and its scaling, overflow
  * clipping and cursor hiding. Visual defaults (transitions, steps) are in
  * the `granit-base` cascade layer, the components (shared custom
- * properties, type, code tokens, alert boxes and the layout classes) in
+ * properties, type, code tokens, alert boxes, diagrams and the layout
+ * classes) in
  * `granit-components`, so any unlayered template rule wins over both
  * whatever its specificity.
  */
@@ -200,7 +201,7 @@ body.cursor-hidden * {
     font-size: 30px;
   }
 
-  .slide :is(p, ul, ol, pre, blockquote, table, .markdown-alert) {
+  .slide :is(p, ul, ol, pre, blockquote, table, .markdown-alert, .mermaid) {
     margin: 0 0 0.6em;
   }
   .slide :is(ul, ol) {
@@ -329,6 +330,43 @@ body.cursor-hidden * {
     display: none;
   }
 
+  /* ── Diagrams ───────────────────────────────────────────────────
+   * A fenced `mermaid` block is drawn on the server as an inline SVG in a
+   * `<div class="mermaid">`, coloured by the properties above (its fills,
+   * lines and text are `var(--…)`s). The SVG carries its own size as
+   * `width` and `height`; it is centred and scaled down, never up, to the
+   * width of its box and, as a block of the slide, to the height left
+   * under the blocks above it (the slide becomes a flex column for that).
+   * Inside another block (a list item, a box) it is at most half the
+   * canvas high. */
+  .slide:has(> .mermaid) {
+    display: flex;
+    flex-direction: column;
+  }
+  .slide .mermaid {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-width: 0;
+    min-height: 0;
+    /* Mermaid draws chart axes and grid lines in `currentColor`. */
+    color: var(--line);
+  }
+  .slide > .mermaid {
+    flex: 0 1 auto;
+  }
+  .slide .mermaid > svg {
+    display: block;
+    width: auto;
+    height: auto;
+    max-width: 100%;
+    max-height: 100%;
+    margin-inline: auto;
+  }
+  .slide * > .mermaid > svg {
+    max-height: calc(var(--slide-height) / 2);
+  }
+
   /* ── Layouts ────────────────────────────────────────────────────
    * Picked with `{.class}` on a slide's first heading. */
 
@@ -416,6 +454,10 @@ body.cursor-hidden * {
     margin: 0;
     transform: translateY(-50%);
     box-sizing: border-box;
+  }
+  /* A diagram there gets the half's height to scale down to. */
+  .slide.split:not(:has(> p > img)) > .mermaid:last-child:not(:first-child) {
+    height: calc(100% - 2 * var(--slide-padding-y));
   }
 
   /* {.quote}: one large blockquote, its attribution (the paragraph after
