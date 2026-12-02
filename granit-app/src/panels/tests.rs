@@ -1209,3 +1209,47 @@ fn notes_waiting_for_review_are_marked_in_the_sidebar(cx: &mut TestAppContext) {
     show(&app, SidebarTab::Notes, cx);
     assert!(!drawn(&app, "review-dot-note:b", cx));
 }
+
+#[test]
+fn an_unread_panel_reads_when_first_shown_and_not_again() {
+    let mut freshness = super::Freshness::unread();
+    assert!(!freshness.show(false), "hidden, it waits");
+    assert!(freshness.show(true), "shown, it reads");
+    assert!(!freshness.show(true), "shown again, nothing new to read");
+}
+
+#[test]
+fn a_change_while_shown_reads_at_once() {
+    let mut freshness = super::Freshness::default();
+    freshness.show(true);
+    assert!(freshness.changed());
+    freshness.show(false);
+    assert!(
+        !freshness.show(true),
+        "the change was read when it happened"
+    );
+}
+
+#[test]
+fn a_change_while_hidden_reads_once_shown() {
+    let mut freshness = super::Freshness::default();
+    assert!(!freshness.show(true), "nothing to read yet");
+    freshness.show(false);
+    assert!(!freshness.changed(), "hidden, it does not read");
+    assert!(freshness.show(true), "shown, it reads the change");
+    assert!(!freshness.show(true));
+}
+
+#[test]
+fn a_failed_operation_fills_the_error_line_and_a_success_clears_it() {
+    let mut error = None;
+    let failed: Result<(), _> = Err(granit_core::cave::CaveError::NoCaveOpen);
+    assert_eq!(super::report(&mut error, "Renaming the note", failed), None);
+    let shown = error.clone().expect("the failure is shown");
+    assert!(shown.starts_with("Renaming the note failed: "), "{shown}");
+    assert_eq!(
+        super::report(&mut error, "Renaming the note", Ok(7)),
+        Some(7)
+    );
+    assert_eq!(error, None);
+}

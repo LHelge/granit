@@ -376,7 +376,7 @@ fn type_and_commit(app: &App, name: &str, cx: &mut TestAppContext) {
             .rename
             .as_ref()
             .expect("a rename is open")
-            .input
+            .input()
             .clone();
         input.update(cx, |input, cx| input.set_value(name, window, cx));
         explorer.commit_rename(cx);

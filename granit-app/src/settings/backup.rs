@@ -13,8 +13,7 @@
 
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, Entity,
-    IntoElement, ParentElement as _, PathPromptOptions, PromptLevel, SharedString, Styled as _,
-    Subscription, Window,
+    IntoElement, ParentElement as _, PromptLevel, SharedString, Styled as _, Subscription, Window,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
@@ -25,7 +24,6 @@ use gpui_kit::component::{
 };
 use granit_core::backup::{BackupInfo, BackupState, RestoreRequest};
 use granit_types::{BackupConfig, RestoreTarget, Secret};
-use log::warn;
 
 use super::fields::{text_field, TextFieldOptions};
 use super::{getter, SettingsCtx};
@@ -423,21 +421,9 @@ impl BackupPanel {
         if std::mem::replace(&mut self.picking_folder, true) {
             return;
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Restore here".into()),
-        });
+        let picked = crate::host::pick_folder("Restore here", cx);
         cx.spawn(async move |this, cx| {
-            let picked = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(err)) => {
-                    warn!("The folder picker failed: {err}");
-                    None
-                }
-            };
+            let picked = picked.await;
             this.update(cx, |this, cx| {
                 this.picking_folder = false;
                 if let Some(path) = picked {

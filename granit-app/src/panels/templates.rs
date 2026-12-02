@@ -11,19 +11,15 @@
 //! which announces them as `CaveEvent::Template*`.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, AppContext as _, Context, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window,
 };
-use gpui_kit::component::{
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex, ActiveTheme, Icon, IconName, Sizable,
-};
+use gpui_kit::component::{h_flex, input::Input, v_flex, ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent};
+use super::{empty_message, error_line, report, InlineRename, PanelEvent};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
 use crate::events::{CaveEvent, CaveEvents};
@@ -44,18 +40,12 @@ const DAILY_PARAMETERS: [&str; 8] = [
     "{{ weekday_short }}",
 ];
 
-/// The template being renamed inline, with its text input.
-struct Rename {
-    slug: String,
-    input: Entity<InputState>,
-    _events: Subscription,
-}
-
 pub struct TemplatesPanel {
     templates: Vec<DocumentMeta>,
     /// The template open in the editor.
     active: Option<String>,
-    rename: Option<Rename>,
+    /// The template being renamed inline, by slug.
+    rename: Option<InlineRename<String>>,
     /// Whether the template parameters are folded out.
     show_parameters: bool,
     error: Option<SharedString>,
@@ -119,7 +109,7 @@ impl TemplatesPanel {
     #[cfg(test)]
     pub fn renaming(&self, cx: &gpui::App) -> Option<(String, SharedString)> {
         let rename = self.rename.as_ref()?;
-        Some((rename.slug.clone(), rename.input.read(cx).value()))
+        Some((rename.key().clone(), rename.input().read(cx).value()))
     }
 
     /// Type `name` into the open rename input and press Enter, for tests.
@@ -128,25 +118,10 @@ impl TemplatesPanel {
         if let Some(rename) = &self.rename {
             let name = name.to_string();
             rename
-                .input
+                .input()
                 .update(cx, |input, cx| input.set_value(name, window, cx));
         }
         self.commit_rename(cx);
-    }
-
-    /// Show the result of an operation in the error line.
-    fn report<T>(&mut self, action: &str, result: Result<T, CaveError>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.error = None;
-                Some(value)
-            }
-            Err(err) => {
-                warn!("{action} failed: {err}");
-                self.error = Some(format!("{action} failed: {err}").into());
-                None
-            }
-        }
     }
 
     /// Ask the workspace to open the template `slug`.
@@ -157,7 +132,7 @@ impl TemplatesPanel {
     /// Create a template, open it and start renaming it.
     pub fn new_template(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let result = cave_ops::create_template(cx);
-        if let Some(meta) = self.report("Creating the template", result) {
+        if let Some(meta) = report(&mut self.error, "Creating the template", result) {
             cx.emit(PanelEvent::OpenTemplate(meta.slug.clone()));
             self.start_rename(meta.slug, window, cx);
         }
@@ -167,21 +142,14 @@ impl TemplatesPanel {
     /// Replace the row of `slug` with a text input holding its name. Enter
     /// or leaving the input renames it, Escape cancels.
     pub fn start_rename(&mut self, slug: String, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(slug.clone()));
-        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_rename(cx);
-            }
-        });
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        self.rename = Some(Rename {
+        let name = slug.clone();
+        self.rename = Some(InlineRename::start(
             slug,
-            input,
-            _events: events,
-        });
+            name,
+            Self::commit_rename,
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -197,19 +165,18 @@ impl TemplatesPanel {
         let Some(rename) = self.rename.take() else {
             return;
         };
-        let new_name = rename.input.read(cx).value().trim().to_string();
         cx.notify();
-        if new_name.is_empty() || new_name == rename.slug {
+        let Some(new_name) = rename.take_new_name(cx) else {
             return;
-        }
-        let result = cave_ops::rename_template(&rename.slug, &new_name, cx);
-        self.report("Renaming the template", result);
+        };
+        let result = cave_ops::rename_template(rename.key(), &new_name, cx);
+        report(&mut self.error, "Renaming the template", result);
     }
 
     /// Delete the template `slug`.
     pub fn delete(&mut self, slug: &str, cx: &mut Context<Self>) {
         let result = cave_ops::delete_template(slug, cx);
-        self.report("Deleting the template", result);
+        report(&mut self.error, "Deleting the template", result);
         cx.notify();
     }
 
@@ -232,8 +199,8 @@ impl TemplatesPanel {
         let rename_input = self
             .rename
             .as_ref()
-            .filter(|rename| rename.slug == slug)
-            .map(|rename| rename.input.clone());
+            .filter(|rename| *rename.key() == slug)
+            .map(|rename| rename.input().clone());
         let icon = Icon::default()
             .path(note_icon_path(meta.icon.as_deref()))
             .with_size(ui::row_icon_size())

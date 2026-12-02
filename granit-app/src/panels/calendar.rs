@@ -33,7 +33,7 @@ use granit_core::calendar::{today_slug, Month, Week, WEEKDAYS};
 use granit_core::cave::CaveError;
 use log::warn;
 
-use super::{error_line, PanelEvent};
+use super::{error_line, Freshness, PanelEvent};
 use crate::cave_ops;
 use crate::config_ops;
 use crate::events::{CaveEvent, CaveEvents};
@@ -64,8 +64,9 @@ pub struct CalendarPanel {
     unfolded: bool,
     /// Whether the sidebar shows the calendar.
     visible: bool,
-    /// The cave changed while the grid was not shown.
-    stale: bool,
+    /// Whether the grid is shown (unfolded, in a shown sidebar), and
+    /// whether the cave changed while it was not.
+    freshness: Freshness,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -78,8 +79,15 @@ impl CalendarPanel {
                 this.month = Month::current();
                 this.error = None;
                 this.unfolded = Host::core(cx).lock_config().sidebar.calendar_visible;
+                // The setting may have folded or unfolded the grid; the
+                // cave change below decides whether to read.
+                this.grid_shown();
             }
-            this.cave_changed(cx);
+            if this.freshness.changed() {
+                this.refresh(cx);
+            } else {
+                cx.notify();
+            }
         })];
         Self {
             month: Month::current(),
@@ -89,31 +97,23 @@ impl CalendarPanel {
             unfolded: true,
             // The workspace tells it once a cave is open.
             visible: false,
-            stale: true,
+            freshness: Freshness::unread(),
             _subscriptions: subscriptions,
         }
     }
 
-    /// Whether the daily notes are read: the grid is unfolded and the
-    /// sidebar is shown.
-    fn querying(&self) -> bool {
-        self.visible && self.unfolded
-    }
-
-    fn cave_changed(&mut self, cx: &mut Context<Self>) {
-        if self.querying() {
-            self.refresh(cx);
-        } else {
-            self.stale = true;
-            cx.notify();
-        }
+    /// Tell the freshness whether the grid, and so the daily notes, is
+    /// shown now: the grid is unfolded and the sidebar is shown. True when
+    /// the daily notes must be read now ([`Freshness::show`]).
+    fn grid_shown(&mut self) -> bool {
+        self.freshness.show(self.visible && self.unfolded)
     }
 
     /// Whether the sidebar shows the calendar; shown again after a cave
     /// change, it rereads the daily notes.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         self.visible = visible;
-        if self.querying() && self.stale {
+        if self.grid_shown() {
             self.refresh(cx);
         }
     }
@@ -128,7 +128,7 @@ impl CalendarPanel {
         {
             warn!("Could not remember the calendar: {err}");
         }
-        if self.querying() && self.stale {
+        if self.grid_shown() {
             self.refresh(cx);
         }
         cx.notify();
@@ -142,7 +142,6 @@ impl CalendarPanel {
 
     /// Re-read which days have a note.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stale = false;
         self.notes = match cave_ops::daily_note_slugs(cx) {
             Ok(notes) => {
                 self.error = None;

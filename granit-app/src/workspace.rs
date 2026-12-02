@@ -37,8 +37,8 @@ use std::path::PathBuf;
 use gpui::PromptLevel;
 use gpui::{
     div, prelude::FluentBuilder as _, px, App, AppContext as _, Context, Entity, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement, PathPromptOptions,
-    Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
+    Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement, Render,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, WeakEntity, Window,
 };
 use gpui_kit::component::{
     button::{Button, ButtonVariants},
@@ -801,12 +801,8 @@ impl Workspace {
     /// restored in place.
     fn save_before_switch(&mut self, cx: &mut Context<Self>) -> Result<(), LeaveError> {
         chat_ops::flush(cx);
-        match &self.settings {
-            Some((settings, _)) => settings.update(cx, |settings, cx| settings.flush(cx)),
-            None => config_ops::flush_all(cx),
-        }?;
-        self.note_view
-            .update(cx, |view, cx| view.save_before_leaving(cx))
+        let settings = self.settings.as_ref().map(|(settings, _)| settings);
+        save_pending_edits(settings, &self.note_view.downgrade(), cx)
     }
 
     /// Open the cave at `path`, replacing the open one when it succeeds.
@@ -862,7 +858,7 @@ impl Workspace {
         if std::mem::replace(&mut self.asking_about_pending, true) {
             return;
         }
-        let notes = review_ops::pending_summary(cx).len();
+        let notes = review_ops::pending_count(cx);
         let detail = format!(
             "The agent changed {} that you have neither kept nor rejected. Unreviewed changes \
              are not saved: keep them all, or discard them.",
@@ -960,10 +956,9 @@ impl Workspace {
         let note_view = self.note_view.downgrade();
         let chat = self.chat.downgrade();
         let before_install = move |cx: &mut App| {
-            config_ops::flush_all(cx)?;
-            note_view
-                .update(cx, |view, cx| view.save_before_leaving(cx))
-                .unwrap_or(Ok(()))?;
+            // What `config_ops` holds; the hook does not reach the settings
+            // view.
+            save_pending_edits(None, &note_view, cx)?;
             chat.update(cx, |chat, cx| chat.stop_reply(cx)).ok();
             // The presented notes are this cave's: their pages end.
             present_ops::close_all(cx);
@@ -1110,21 +1105,9 @@ impl Workspace {
         if std::mem::replace(&mut self.picking_cave, true) {
             return;
         }
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some("Open cave".into()),
-        });
+        let picked = crate::host::pick_folder("Open cave", cx);
         cx.spawn(async move |this, cx| {
-            let picked = match paths.await {
-                Ok(Ok(Some(paths))) => paths.into_iter().next(),
-                Ok(Ok(None)) | Err(_) => None,
-                Ok(Err(err)) => {
-                    warn!("The folder picker failed: {err}");
-                    None
-                }
-            };
+            let picked = picked.await;
             this.update(cx, |this, cx| {
                 this.picking_cave = false;
                 if let Some(path) = picked {
@@ -1247,7 +1230,7 @@ impl Workspace {
     fn on_cave_event(&mut self, event: &CaveEvent, cx: &mut Context<Self>) {
         // Every cave event may change the notes the footer counts.
         let note_count = cave_ops::note_count(cx).unwrap_or(0);
-        let review_count = review_ops::pending_summary(cx).len();
+        let review_count = review_ops::pending_count(cx);
         if note_count != self.note_count || review_count != self.review_count {
             self.note_count = note_count;
             self.review_count = review_count;
@@ -1738,6 +1721,27 @@ impl Focusable for Workspace {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
+}
+
+/// Write the open cave's pending edits before another cave replaces it:
+/// the settings' (through the settings view when given, which also holds a
+/// system prompt still being typed; else what [`config_ops`] keeps), then
+/// the open note's. The first failure is returned and the switch refused.
+///
+/// A free function, not a `Workspace` method, because the cave switch's
+/// `before_install` hook runs it with only the app and a weak note view.
+fn save_pending_edits(
+    settings: Option<&Entity<SettingsView>>,
+    note_view: &WeakEntity<NoteView>,
+    cx: &mut App,
+) -> Result<(), LeaveError> {
+    match settings {
+        Some(settings) => settings.update(cx, |settings, cx| settings.flush(cx)),
+        None => config_ops::flush_all(cx),
+    }?;
+    note_view
+        .update(cx, |view, cx| view.save_before_leaving(cx))
+        .unwrap_or(Ok(()))
 }
 
 /// A button of the icon rail: an icon with a tooltip, drawn with the accent
