@@ -399,7 +399,7 @@ impl ProviderEntry {
 
 /// Why an agent config cannot start the agent. The messages are shown in
 /// the settings and never hold a key's value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConfigError {
     #[error("At least one provider must be configured")]
     NoProviders,
