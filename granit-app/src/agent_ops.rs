@@ -121,9 +121,8 @@ pub fn selected_provider(cx: &App) -> Option<ProviderConfig> {
     let config = core.lock_config();
     config
         .agent
-        .providers
-        .get(config.agent.selected_provider)
-        .map(|entry| entry.provider.clone())
+        .selected_model()
+        .map(|(provider, _)| provider.clone())
 }
 
 /// The `/task` prompts of the open cave (none without one).

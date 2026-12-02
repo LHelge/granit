@@ -13,7 +13,7 @@ use std::sync::Arc;
 use granit_types::{AppConfig, RagConfig};
 use log::warn;
 
-use crate::agent::vectordb::{resolve_model_name, CaveVectorIndex};
+use crate::agent::vectordb::CaveVectorIndex;
 use crate::cave::{Cave, CaveError};
 use crate::CoreState;
 
@@ -80,7 +80,7 @@ impl CoreState {
     ) {
         let models_dir = dirs.models_dir.clone();
         let _ = std::fs::create_dir_all(&models_dir);
-        let model_name = resolve_model_name(rag_config.embedding_model.as_deref()).to_string();
+        let model_name = rag_config.embedding_model.clone();
         let bundled_model_dir = dirs
             .bundled_model_dir
             .clone()
@@ -94,7 +94,7 @@ impl CoreState {
             let built = tokio::task::spawn_blocking(move || {
                 CaveVectorIndex::new(
                     shared_cave,
-                    &model_name,
+                    model_name.as_deref(),
                     &models_dir,
                     bundled_model_dir.as_deref(),
                 )

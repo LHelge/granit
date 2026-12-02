@@ -88,14 +88,14 @@ impl CoreState {
         match self.selected_model() {
             Some((provider, model)) => {
                 let probed = self.probed_for(&provider, &model);
-                reasoning::model_reasoning(&provider, &model, probed.as_ref())
+                ModelReasoning::of(&provider, &model, probed.as_ref())
             }
             None => ModelReasoning::Unknown,
         }
     }
 
     /// Whether the Ollama daemon must still be asked about the model in
-    /// use ([`reasoning::probe_reasoning`]): it is one the catalog does not
+    /// use ([`ModelReasoning::probe`]): it is one the catalog does not
     /// describe, and nothing is recorded for it.
     pub fn needs_reasoning_probe(&self) -> Option<(ProviderConfig, String)> {
         let (provider, model) = self.selected_model()?;
@@ -387,7 +387,7 @@ mod tests {
 
         // No answer (no daemon): a host records nothing, so it is still to
         // be asked.
-        assert_eq!(reasoning::probe_reasoning(&provider, &model).await, None);
+        assert_eq!(ModelReasoning::probe(&provider, &model).await, None);
         assert!(core.needs_reasoning_probe().is_some());
 
         // An answer about another model rebuilds nothing.

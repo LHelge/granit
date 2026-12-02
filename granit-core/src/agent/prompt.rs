@@ -8,33 +8,32 @@ use chrono::Datelike;
 use granit_types::{AgentConfig, AgentDocInfo, AgentMode, NOTE_ICONS};
 
 /// Configuration-derived values exposed to the system prompt template.
-pub struct PromptContext {
-    pub mode: AgentMode,
+pub(crate) struct PromptContext {
+    mode: AgentMode,
     /// Names of the tools that will be registered for this agent.
-    pub tools: Vec<String>,
+    tools: Vec<String>,
     /// Skills available in the cave (name + description); the full
     /// instructions are loaded on demand via the `use_skill` tool.
-    pub skills: Vec<AgentDocInfo>,
+    skills: Vec<AgentDocInfo>,
     /// Whether automatic RAG context injection is active for this agent
     /// (Ask mode with the vector index available).
-    pub rag: bool,
+    rag: bool,
     /// Slugs of the cave's presentation templates, so the prompt can tell
     /// the model which values the note tools' `presentation` argument takes.
-    pub presentations: Vec<String>,
+    presentations: Vec<String>,
     /// Whether the agent's note body edits are staged for the user's review
     /// (`agent.review_edits`, Agent mode) instead of written at once.
-    pub review_edits: bool,
+    review_edits: bool,
     /// The agent's own folder, whose notes' edits are written at once
     /// (`agent.brain_folder`, normalized; Agent mode only, since Ask mode
     /// edits nothing).
-    pub brain_folder: Option<String>,
+    brain_folder: Option<String>,
 }
 
 impl PromptContext {
-    /// Derive the template context from the agent configuration. Used both
-    /// when building the agent and when rendering the editor preview, so the
-    /// preview shows exactly what the model will receive.
-    pub fn from_config(
+    /// Derive the template context from the agent configuration, when the
+    /// agent is built, so the `tools` it lists are the ones registered.
+    pub(crate) fn from_config(
         config: &AgentConfig,
         has_vector_index: bool,
         skills: Vec<AgentDocInfo>,
@@ -53,44 +52,44 @@ impl PromptContext {
                 .filter(|_| config.mode == AgentMode::Agent),
         }
     }
-}
 
-/// Render the system prompt template `base` with the standard context
-/// variables: `mode`, `tools`, `icons`, `skills`, `rag`, `presentations`,
-/// `review_edits`, `brain_folder` (`null` while unset), and
-/// the date variables `today`, `year`, `month`, `day`, `weekday`,
-/// `weekday_short`.
-///
-/// A template error falls back to the raw text: a typo in the user's
-/// `system.md` must never prevent the agent from building.
-pub fn assemble_system_prompt(base: &str, ctx: &PromptContext) -> String {
-    let mut context = tera::Context::new();
+    /// Render the system prompt template `base` with the standard context
+    /// variables: `mode`, `tools`, `icons`, `skills`, `rag`,
+    /// `presentations`, `review_edits`, `brain_folder` (`null` while
+    /// unset), and the date variables `today`, `year`, `month`, `day`,
+    /// `weekday`, `weekday_short`.
+    ///
+    /// A template error falls back to the raw text: a typo in the user's
+    /// `system.md` must never prevent the agent from building.
+    pub(crate) fn render(&self, base: &str) -> String {
+        let mut context = tera::Context::new();
 
-    let now = chrono::Local::now();
-    context.insert("today", &now.format("%Y-%m-%d").to_string());
-    context.insert("year", &now.year());
-    context.insert("month", &now.month());
-    context.insert("day", &now.day());
-    context.insert("weekday", &now.format("%A").to_string());
-    context.insert("weekday_short", &now.format("%a").to_string());
+        let now = chrono::Local::now();
+        context.insert("today", &now.format("%Y-%m-%d").to_string());
+        context.insert("year", &now.year());
+        context.insert("month", &now.month());
+        context.insert("day", &now.day());
+        context.insert("weekday", &now.format("%A").to_string());
+        context.insert("weekday_short", &now.format("%a").to_string());
 
-    context.insert("mode", &ctx.mode);
-    context.insert("tools", &ctx.tools);
+        context.insert("mode", &self.mode);
+        context.insert("tools", &self.tools);
 
-    let icons: Vec<&str> = NOTE_ICONS.iter().map(|e| e.id).collect();
-    context.insert("icons", &icons);
+        let icons: Vec<&str> = NOTE_ICONS.iter().map(|e| e.id).collect();
+        context.insert("icons", &icons);
 
-    context.insert("skills", &ctx.skills);
-    context.insert("rag", &ctx.rag);
-    context.insert("presentations", &ctx.presentations);
-    context.insert("review_edits", &ctx.review_edits);
-    context.insert("brain_folder", &ctx.brain_folder);
+        context.insert("skills", &self.skills);
+        context.insert("rag", &self.rag);
+        context.insert("presentations", &self.presentations);
+        context.insert("review_edits", &self.review_edits);
+        context.insert("brain_folder", &self.brain_folder);
 
-    match tera::Tera::one_off(base, &context, false) {
-        Ok(rendered) => rendered,
-        Err(e) => {
-            log::warn!("system prompt template failed to render, using it as plain text: {e}");
-            base.to_string()
+        match tera::Tera::one_off(base, &context, false) {
+            Ok(rendered) => rendered,
+            Err(e) => {
+                log::warn!("system prompt template failed to render, using it as plain text: {e}");
+                base.to_string()
+            }
         }
     }
 }
@@ -99,6 +98,11 @@ pub fn assemble_system_prompt(base: &str, ctx: &PromptContext) -> String {
 mod tests {
     use super::*;
     use granit_types::DEFAULT_SYSTEM_PROMPT_TEMPLATE;
+
+    /// `base` rendered with `ctx`.
+    fn rendered(base: &str, ctx: &PromptContext) -> String {
+        ctx.render(base)
+    }
 
     fn ctx(mode: AgentMode) -> PromptContext {
         PromptContext {
@@ -114,12 +118,12 @@ mod tests {
 
     #[test]
     fn default_template_tells_of_the_brain_folder_only_when_set() {
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
         assert!(!prompt.contains("knowledge base"), "got: {prompt}");
 
         let mut context = ctx(AgentMode::Agent);
         context.brain_folder = Some("Brain".to_string());
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(
             prompt.contains("The folder \"Brain\" is your own knowledge base"),
             "got: {prompt}"
@@ -131,7 +135,7 @@ mod tests {
 
         // With the review on, it says that edits elsewhere are still proposed.
         context.review_edits = true;
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(
             prompt.contains("anywhere else are still proposed"),
             "got: {prompt}"
@@ -154,7 +158,7 @@ mod tests {
             ..config
         };
         assert_eq!(from(&ask), None);
-        let prompt = assemble_system_prompt(
+        let prompt = rendered(
             DEFAULT_SYSTEM_PROMPT_TEMPLATE,
             &PromptContext::from_config(&ask, false, Vec::new(), Vec::new()),
         );
@@ -164,12 +168,12 @@ mod tests {
 
     #[test]
     fn default_template_says_edits_are_reviewed_only_when_they_are() {
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
         assert!(!prompt.contains("proposed"), "got: {prompt}");
 
         let mut context = ctx(AgentMode::Agent);
         context.review_edits = true;
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(
             prompt.contains("Your edits to the text of a note are proposed"),
             "got: {prompt}"
@@ -189,7 +193,7 @@ mod tests {
 
     #[test]
     fn default_template_renders_agent_mode() {
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
 
         assert!(prompt.contains("Agent mode"), "got: {prompt}");
         assert!(!prompt.contains("Ask mode"), "got: {prompt}");
@@ -216,7 +220,7 @@ mod tests {
     fn default_template_lists_presentation_templates_in_agent_mode() {
         let mut context = ctx(AgentMode::Agent);
         context.presentations = vec!["default-dark".to_string(), "corporate".to_string()];
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(
             prompt.contains("presentation templates are: default-dark, corporate"),
             "got: {prompt}"
@@ -225,13 +229,13 @@ mod tests {
         // Ask mode is read-only: no presentation authoring guidance.
         let mut context = ctx(AgentMode::Ask);
         context.presentations = vec!["default-dark".to_string()];
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(!prompt.contains("default-dark"), "got: {prompt}");
     }
 
     #[test]
     fn default_template_renders_ask_mode() {
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Ask));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Ask));
 
         assert!(prompt.contains("Ask mode"), "got: {prompt}");
         assert!(!prompt.contains("Agent mode"), "got: {prompt}");
@@ -241,13 +245,13 @@ mod tests {
     #[test]
     fn default_template_mentions_semantic_search_only_when_available() {
         // Tool absent (RAG disabled): no retrieval guidance.
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Agent));
         assert!(!prompt.contains("semantic_search"), "got: {prompt}");
 
         // Tool present: Agent mode points at semantic_search.
         let mut context = ctx(AgentMode::Agent);
         context.tools.push("semantic_search".to_string());
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(prompt.contains("semantic_search"), "got: {prompt}");
         assert!(
             prompt.contains("not added automatically in Agent mode"),
@@ -258,7 +262,7 @@ mod tests {
     #[test]
     fn default_template_documents_auto_context_in_ask_mode() {
         // rag off: no auto-context sentence.
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Ask));
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &ctx(AgentMode::Ask));
         assert!(!prompt.contains("included automatically"), "got: {prompt}");
 
         // rag on with the tool: both the auto-context sentence and the
@@ -266,7 +270,7 @@ mod tests {
         let mut context = ctx(AgentMode::Ask);
         context.rag = true;
         context.tools.push("semantic_search".to_string());
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(prompt.contains("included automatically"), "got: {prompt}");
         assert!(prompt.contains("semantic_search"), "got: {prompt}");
         assert!(!prompt.contains("{%"), "got: {prompt}");
@@ -279,7 +283,7 @@ mod tests {
             name: "research-summary".to_string(),
             description: "Write research summaries in my preferred style.".to_string(),
         }];
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
 
         assert!(
             prompt.contains("research-summary: Write research summaries"),
@@ -300,7 +304,7 @@ mod tests {
             name: "a-skill".to_string(),
             description: "Does things.".to_string(),
         }];
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
 
         // Each section ends its paragraph with a blank line.
         assert!(prompt.contains("with your tools.\n\n"), "got: {prompt}");
@@ -320,7 +324,7 @@ mod tests {
         // Ask mode: the auto-context sentence is its own paragraph.
         let mut context = ctx(AgentMode::Ask);
         context.rag = true;
-        let prompt = assemble_system_prompt(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
+        let prompt = rendered(DEFAULT_SYSTEM_PROMPT_TEMPLATE, &context);
         assert!(prompt.contains("modify notes.\n\n"), "got: {prompt}");
         assert!(
             prompt.contains("\nPassages of the user's notes"),
@@ -331,7 +335,7 @@ mod tests {
 
     #[test]
     fn custom_template_can_use_context_variables() {
-        let prompt = assemble_system_prompt(
+        let prompt = rendered(
             "Mode: {{ mode }}. Tools: {{ tools | join(sep=\", \") }}.",
             &ctx(AgentMode::Ask),
         );
@@ -341,7 +345,7 @@ mod tests {
     #[test]
     fn template_error_falls_back_to_raw_text() {
         let broken = "Hello {{ nonexistent_variable }} world {% if %}";
-        let prompt = assemble_system_prompt(broken, &ctx(AgentMode::Agent));
+        let prompt = rendered(broken, &ctx(AgentMode::Agent));
         assert_eq!(prompt, broken);
     }
 }

@@ -595,7 +595,7 @@ fn a_hosted_search_shows_in_the_status_and_ends_once() {
     let mut activity = ReplyActivity::default();
     let mut follow = |items: Vec<AgentStreamItem>| {
         for item in &items {
-            activity.update(item);
+            activity.follow(item, std::time::Instant::now());
         }
         (items, activity.label())
     };

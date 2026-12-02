@@ -281,16 +281,15 @@ pub fn web_search_backend(config: &AgentConfig) -> Option<WebSearchSource> {
 /// ([`super::hosted_web_search`]), whether or not it is switched on.
 pub(crate) fn selected_provider_searches(config: &AgentConfig) -> bool {
     config
-        .providers
-        .get(config.selected_provider)
-        .is_some_and(|entry| super::hosted_web_search(&entry.provider).is_some())
+        .selected_model()
+        .is_some_and(|(provider, _)| super::hosted_web_search(provider).is_some())
 }
 
 /// The search the agent gets: [`web_search_backend`], unless `web_search`
 /// is in `disabled_tools`, which switches either off. Both are read-only, so
 /// Ask mode has it too.
 pub(crate) fn web_search_source(config: &AgentConfig) -> Option<WebSearchSource> {
-    if config.disabled_tools.iter().any(|d| d == "web_search") {
+    if !config.tool_enabled("web_search") {
         return None;
     }
     web_search_backend(config)
@@ -342,9 +341,7 @@ pub(crate) fn enabled_tool_names(config: &AgentConfig, has_vector_index: bool) -
                 "web_search" => has_web_search,
                 _ => true,
             };
-            available
-                && !config.disabled_tools.iter().any(|d| d == name)
-                && !(ask_mode && MUTATING_TOOLS.contains(name))
+            available && config.tool_enabled(name) && !(ask_mode && MUTATING_TOOLS.contains(name))
         })
         .map(str::to_string)
         .collect()

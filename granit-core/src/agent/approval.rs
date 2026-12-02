@@ -17,7 +17,7 @@
 //! of the approver is dropped or [`Approver::deny_all`] is called (the reply
 //! was stopped, the window closed).
 //!
-//! What is asked is decided by [`check_delete`]: a call whose target does
+//! What is asked is decided by `DeleteApproval::check`: a call whose target does
 //! not exist (or whose arguments the tool rejects) is not asked about, the
 //! tool runs and its own error ("Note not found: …") goes back to the model;
 //! a target that cannot be read is refused without asking, since what it
@@ -33,10 +33,12 @@ use rig_agent::agent::{AgentHook, DispatchAction, DispatchEvent, HookContext, St
 use rig_core::error::{ErrorKind, ErrorReport};
 use tokio::sync::{mpsc, oneshot, Notify};
 
-use crate::state::{with_shared_cave, SharedCave};
+use super::tools::on_cave;
+use crate::cave::{Cave, CaveError};
+use crate::state::SharedCave;
 
 /// What the model is told when the user declines a delete.
-pub const DENIED_MESSAGE: &str = "The user declined this deletion, so nothing was deleted. Do \
+const DENIED_MESSAGE: &str = "The user declined this deletion, so nothing was deleted. Do \
      not try to delete it again unless the user asks you to.";
 
 /// What a delete would remove, read from the cave when the call is about
@@ -128,9 +130,10 @@ fn listed(parts: &[String]) -> String {
     }
 }
 
-/// What to do about the call `tool(args)` before it runs ([`check_delete`]).
+/// What to do about the call `tool(args)` before it runs
+/// ([`DeleteApproval::check`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum DeleteCheck {
+enum DeleteCheck {
     /// Not a delete, or one the tool rejects on its own (its target does
     /// not exist, its arguments are wrong): run it without asking.
     Proceed,
@@ -139,60 +142,6 @@ pub enum DeleteCheck {
     /// A delete whose target could not be read, so what it would remove is
     /// unknown: refused without asking, the model told why.
     Refuse(String),
-}
-
-/// What to do about the call `tool(args)`: see [`DeleteCheck`]. A note or
-/// folder that is not found, and a path the cave refuses, proceed (the tool
-/// fails the same way); any other error reading the cave refuses the call.
-pub fn check_delete(cave: &SharedCave, tool: &str, args: &str) -> DeleteCheck {
-    use crate::cave::CaveError;
-
-    if tool != "delete_note" && tool != "delete_folder" {
-        return DeleteCheck::Proceed;
-    }
-    // Arguments the tool cannot parse fail it on their own.
-    let Ok(args) = serde_json::from_str::<serde_json::Value>(args) else {
-        return DeleteCheck::Proceed;
-    };
-    let key = if tool == "delete_note" {
-        "slug"
-    } else {
-        "path"
-    };
-    let Some(target) = args.get(key).and_then(|target| target.as_str()) else {
-        return DeleteCheck::Proceed;
-    };
-    let subject = if tool == "delete_note" {
-        with_shared_cave(cave, |cave| cave.resolve_slug(target))
-            .map(|slug| DeleteSubject::Note { slug })
-    } else {
-        // The tool deletes the path as given, so it is counted as given.
-        with_shared_cave(cave, |cave| cave.folder_contents(Path::new(target))).map(|contents| {
-            DeleteSubject::Folder {
-                path: target.trim().trim_matches('/').to_string(),
-                notes: contents.notes,
-                files: contents.files,
-                folders: contents.folders,
-            }
-        })
-    };
-    match subject {
-        Ok(subject) => DeleteCheck::Ask(subject),
-        Err(CaveError::NotFound(_) | CaveError::FolderNotFound(_) | CaveError::InvalidName(_)) => {
-            DeleteCheck::Proceed
-        }
-        Err(error) => {
-            let what = if tool == "delete_note" {
-                "note"
-            } else {
-                "folder"
-            };
-            DeleteCheck::Refuse(format!(
-                "The {what} {target} could not be read ({error}), so it was not deleted and \
-                 the user was not asked. Tell the user."
-            ))
-        }
-    }
 }
 
 /// A delete waiting for the user, as the stream hands it to the host
@@ -379,6 +328,68 @@ pub(crate) struct DeleteApproval {
     pub(crate) approvals: Arc<Approvals>,
 }
 
+impl DeleteApproval {
+    /// Whether calls of `tool` wait for the user: the two deletes.
+    fn asks(tool: &str) -> bool {
+        tool == "delete_note" || tool == "delete_folder"
+    }
+
+    /// What to do about the call `tool(args)` on `cave`: see
+    /// [`DeleteCheck`]. A note or folder that is not found, and a path the
+    /// cave refuses, proceed (the tool fails the same way); any other error
+    /// reading the cave refuses the call.
+    ///
+    /// An associated function rather than a method on the hook, since it
+    /// runs inside `on_cave` with the cave already locked.
+    fn check(cave: &Cave, tool: &str, args: &str) -> DeleteCheck {
+        if !Self::asks(tool) {
+            return DeleteCheck::Proceed;
+        }
+        // Arguments the tool cannot parse fail it on their own.
+        let Ok(args) = serde_json::from_str::<serde_json::Value>(args) else {
+            return DeleteCheck::Proceed;
+        };
+        let key = if tool == "delete_note" {
+            "slug"
+        } else {
+            "path"
+        };
+        let Some(target) = args.get(key).and_then(|target| target.as_str()) else {
+            return DeleteCheck::Proceed;
+        };
+        let subject = if tool == "delete_note" {
+            cave.resolve_slug(target)
+                .map(|slug| DeleteSubject::Note { slug })
+        } else {
+            // The tool deletes the path as given, so it is counted as given.
+            cave.folder_contents(Path::new(target))
+                .map(|contents| DeleteSubject::Folder {
+                    path: target.trim().trim_matches('/').to_string(),
+                    notes: contents.notes,
+                    files: contents.files,
+                    folders: contents.folders,
+                })
+        };
+        match subject {
+            Ok(subject) => DeleteCheck::Ask(subject),
+            Err(
+                CaveError::NotFound(_) | CaveError::FolderNotFound(_) | CaveError::InvalidName(_),
+            ) => DeleteCheck::Proceed,
+            Err(error) => {
+                let what = if tool == "delete_note" {
+                    "note"
+                } else {
+                    "folder"
+                };
+                DeleteCheck::Refuse(format!(
+                    "The {what} {target} could not be read ({error}), so it was not deleted and \
+                     the user was not asked. Tell the user."
+                ))
+            }
+        }
+    }
+}
+
 impl AgentHook for DeleteApproval {
     fn observes(&self, kind: StepEventKind) -> bool {
         kind == StepEventKind::ToolDispatch
@@ -388,13 +399,15 @@ impl AgentHook for DeleteApproval {
         let (Some(tool), Some(args)) = (event.tool_name(), event.tool_args()) else {
             return DispatchAction::Proceed;
         };
+        // Only the deletes are checked: any other call runs without
+        // touching the cave here, open or not.
+        if !Self::asks(tool) {
+            return DispatchAction::Proceed;
+        }
         // Counting a folder's contents walks its tree, and the cave lock may
-        // be held by other work: off the async runtime.
-        let check = {
-            let cave = self.cave.clone();
-            let (tool, args) = (tool.to_string(), args.to_string());
-            tokio::task::spawn_blocking(move || check_delete(&cave, &tool, &args)).await
-        };
+        // be held by other work: off the async runtime, as the tools.
+        let (tool, args) = (tool.to_string(), args.to_string());
+        let check = on_cave(&self.cave, move |cave| Ok(Self::check(cave, &tool, &args))).await;
         let check = match check {
             Ok(check) => check,
             Err(error) => {
@@ -423,6 +436,12 @@ impl AgentHook for DeleteApproval {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::state::with_shared_cave;
+
+    /// [`DeleteApproval::check`] of `tool(args)` on the open `cave`.
+    fn checked(cave: &SharedCave, tool: &str, args: &str) -> DeleteCheck {
+        with_shared_cave(cave, |cave| Ok(DeleteApproval::check(cave, tool, args))).unwrap()
+    }
 
     #[test]
     fn the_question_says_what_goes() {
@@ -493,7 +512,7 @@ mod tests {
         let cave: SharedCave = Arc::new(Mutex::new(Some(
             crate::cave::Cave::open(dir.path().to_path_buf()).unwrap(),
         )));
-        let check = |tool, args| check_delete(&cave, tool, args);
+        let check = |tool, args| checked(&cave, tool, args);
 
         assert_eq!(
             check("delete_note", r#"{"slug":"volvo"}"#),
@@ -572,7 +591,7 @@ mod tests {
         let locked = dir.path().join("old/locked");
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
         let readable = std::fs::read_dir(&locked).is_ok();
-        let checked = check_delete(&cave, "delete_folder", r#"{"path":"old"}"#);
+        let checked = checked(&cave, "delete_folder", r#"{"path":"old"}"#);
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
         if readable {
             // Running as root: permissions do not stop the read.
@@ -740,6 +759,22 @@ mod tests {
         assert_eq!(ended, [(true, true)]);
         assert!(dir.path().join("Volvo.md").exists());
         assert!(model_was_told(&model, DENIED_MESSAGE));
+    }
+
+    #[tokio::test]
+    async fn a_call_that_deletes_nothing_runs_without_a_cave_open() {
+        let cave: SharedCave = Arc::new(Mutex::new(None));
+        let model = model_calling(&[("read_note", serde_json::json!({ "slug": "Volvo" }))]);
+        let mut stream = stream_of(&model, &cave).await;
+        let (asked, ended) = drain(&mut stream, |_| true).await;
+        assert!(asked.is_empty());
+        assert_eq!(ended, [(true, false)], "the tool's own failure");
+        // The hook let it through: the tool ran and found no cave.
+        assert!(!model_was_told(
+            &model,
+            "Checking what this call would delete"
+        ));
+        assert!(model_was_told(&model, "No cave is currently open"));
     }
 
     #[tokio::test]
