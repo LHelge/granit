@@ -1,12 +1,13 @@
 ---
 id: duj.g4
 title: Refuse a note whose name differs from another only by case
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.060012209Z"
-updated: "2026-12-02T20:16:06.060012209Z"
+updated: "2026-12-02T20:30:12.685378921Z"
 tags:
   - backend
+attempts: 1
 ---
 
 ## Summary

@@ -397,7 +397,8 @@ impl Cave {
         }
         let renamed = new_name.filter(|name| *name != slug);
         if let Some(name) = renamed {
-            if self.notes.contains_key(name) {
+            // A name differing only in case is this note's own (case-only rename).
+            if self.slug_taken(name) && name.to_lowercase() != slug.to_lowercase() {
                 return Err(CaveError::AlreadyExists(ensure_md_extension(name)));
             }
         }
@@ -478,8 +479,9 @@ impl Cave {
             .unwrap_or(Path::new(""))
             .join(&new_filename);
 
-        // Global uniqueness check.
-        if self.notes.contains_key(new_name) {
+        // Global uniqueness check, ignoring case; a name differing only in
+        // case is this note's own (case-only rename).
+        if self.slug_taken(new_name) && new_name.to_lowercase() != old_slug.to_lowercase() {
             return Err(CaveError::AlreadyExists(new_filename));
         }
 
@@ -849,6 +851,30 @@ mod tests {
             .create_note("foo", Some(Path::new("sub")), None)
             .unwrap_err();
         assert!(matches!(err, CaveError::AlreadyExists(_)));
+    }
+
+    #[test]
+    fn create_note_differing_only_by_case_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+
+        cave.create_note("volvo", None, None).unwrap();
+        let err = cave
+            .create_note("Volvo", Some(Path::new("sub")), None)
+            .unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)), "{err:?}");
+        assert!(!dir.path().join("sub/Volvo.md").exists());
+    }
+
+    #[test]
+    fn untitled_numbering_skips_a_name_taken_in_another_case() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("Untitled.md"), "").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave.create_note("untitled", None, None).unwrap();
+        assert_eq!(meta.slug, "untitled-2");
     }
 
     #[test]
@@ -1378,6 +1404,22 @@ mod tests {
     }
 
     #[test]
+    fn relocate_onto_a_name_differing_only_by_case_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("dest")).unwrap();
+        std::fs::write(dir.path().join("volvo.md"), "x").unwrap();
+        std::fs::write(dir.path().join("note.md"), "y").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave
+            .relocate_note("note", Some("Volvo"), Some(Path::new("dest")))
+            .unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)), "{err:?}");
+        assert!(dir.path().join("note.md").exists());
+        assert!(!dir.path().join("dest/Volvo.md").exists());
+    }
+
+    #[test]
     fn test_relocate_note_without_a_change_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "x").unwrap();
@@ -1466,6 +1508,33 @@ mod tests {
 
         let err = cave.rename_note("a", "b").unwrap_err();
         assert!(matches!(err, CaveError::AlreadyExists(_)));
+    }
+
+    #[test]
+    fn rename_onto_a_name_differing_only_by_case_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("a.md"), "# A\n").unwrap();
+        std::fs::write(dir.path().join("sub/volvo.md"), "# V\n").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave.rename_note("a", "Volvo").unwrap_err();
+        assert!(matches!(err, CaveError::AlreadyExists(_)), "{err:?}");
+        assert!(dir.path().join("a.md").exists());
+        assert!(!dir.path().join("Volvo.md").exists());
+    }
+
+    #[test]
+    fn rename_changing_only_the_case_of_the_name_works() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("volvo.md"), "x").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave.rename_note("volvo", "Volvo").unwrap();
+        assert_eq!(meta.slug, "Volvo");
+        assert_eq!(meta.relative_path, "Volvo.md");
+        assert_eq!(cave.lookup_slug("volvo"), Some("Volvo"));
+        assert!(dir.path().join("Volvo.md").exists());
     }
 
     #[test]

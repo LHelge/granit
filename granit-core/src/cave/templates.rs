@@ -409,7 +409,7 @@ impl Cave {
         }
 
         // Create the note if it doesn't exist yet, rendering the configured template if possible.
-        if !self.notes.contains_key(date) {
+        if !self.slug_taken(date) {
             let body = template_slug
                 .and_then(|slug| self.render_note_template(slug, date).ok())
                 .unwrap_or_default();

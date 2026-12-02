@@ -275,82 +275,61 @@ impl Cave {
     /// Recursively scan `dir` for `.md` files and return a slug → absolute-path map.
     ///
     /// Subdirectories starting with `.` (hidden) are skipped, as is `.granit/`.
-    /// Returns an error if two files share the same slug.
+    /// Returns an error if two files share the same slug, ignoring case
+    /// (`Volvo.md` and `volvo.md` collide), naming both files.
     pub fn scan_recursive(
         cave_root: &Path,
         dir: &Path,
     ) -> Result<HashMap<String, PathBuf>, CaveError> {
-        let mut notes: HashMap<String, PathBuf> = HashMap::new();
+        let mut found: HashMap<String, (String, PathBuf)> = HashMap::new();
+        Self::scan_notes_into(cave_root, dir, &mut found)?;
+        Ok(found.into_values().collect())
+    }
+
+    /// Add the notes under `dir` to `found`, keyed by lowercased stem with
+    /// the stem as written and the absolute path as value.
+    fn scan_notes_into(
+        cave_root: &Path,
+        dir: &Path,
+        found: &mut HashMap<String, (String, PathBuf)>,
+    ) -> Result<(), CaveError> {
         for entry in std::fs::read_dir(dir)? {
             let entry = entry?;
             let p = entry.path();
             let name = entry.file_name();
-            let name_str = name.to_string_lossy();
 
             if p.is_dir() {
-                // Skip hidden dirs and the cave config dir.
-                if name_str.starts_with('.') || name_str == ".granit" {
+                // Skip hidden dirs, which include the cave config dir.
+                if name.to_string_lossy().starts_with('.') {
                     continue;
                 }
-                let sub = Self::scan_recursive(cave_root, &p)?;
-                for (slug, abs_path) in sub {
-                    match notes.entry(slug) {
-                        std::collections::hash_map::Entry::Occupied(e) => {
-                            let existing_rel = e
-                                .get()
-                                .strip_prefix(cave_root)
-                                .unwrap_or(e.get())
+                Self::scan_notes_into(cave_root, &p, found)?;
+            } else if p.is_file() && p.extension().is_some_and(|ext| ext == "md") {
+                let slug = p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                match found.entry(slug.to_lowercase()) {
+                    std::collections::hash_map::Entry::Occupied(e) => {
+                        let relative = |abs: &Path| {
+                            abs.strip_prefix(cave_root)
+                                .unwrap_or(abs)
                                 .to_string_lossy()
-                                .into_owned();
-                            let new_rel = abs_path
-                                .strip_prefix(cave_root)
-                                .unwrap_or(&abs_path)
-                                .to_string_lossy()
-                                .into_owned();
-                            return Err(CaveError::DuplicateSlug {
-                                slug: e.key().clone(),
-                                paths: vec![existing_rel, new_rel],
-                            });
-                        }
-                        std::collections::hash_map::Entry::Vacant(v) => {
-                            v.insert(abs_path);
-                        }
+                                .into_owned()
+                        };
+                        let (existing_slug, existing_path) = e.get();
+                        return Err(CaveError::DuplicateSlug {
+                            slug: existing_slug.clone(),
+                            paths: vec![relative(existing_path), relative(&p)],
+                        });
                     }
-                }
-            } else if p.is_file() {
-                if let Some(ext) = p.extension() {
-                    if ext == "md" {
-                        let slug = p
-                            .file_stem()
-                            .map(|s| s.to_string_lossy().into_owned())
-                            .unwrap_or_default();
-                        match notes.entry(slug) {
-                            std::collections::hash_map::Entry::Occupied(e) => {
-                                let existing_rel = e
-                                    .get()
-                                    .strip_prefix(cave_root)
-                                    .unwrap_or(e.get())
-                                    .to_string_lossy()
-                                    .into_owned();
-                                let new_rel = p
-                                    .strip_prefix(cave_root)
-                                    .unwrap_or(&p)
-                                    .to_string_lossy()
-                                    .into_owned();
-                                return Err(CaveError::DuplicateSlug {
-                                    slug: e.key().clone(),
-                                    paths: vec![existing_rel, new_rel],
-                                });
-                            }
-                            std::collections::hash_map::Entry::Vacant(v) => {
-                                v.insert(p);
-                            }
-                        }
+                    std::collections::hash_map::Entry::Vacant(v) => {
+                        v.insert((slug, p));
                     }
                 }
             }
         }
-        Ok(notes)
+        Ok(())
     }
 
     /// Scan the flat `.granit/templates` directory for markdown template files.
@@ -436,6 +415,12 @@ impl Cave {
     /// as a closure to `markdown::resolve_wiki_links`.
     pub fn lookup_slug(&self, name: &str) -> Option<&str> {
         Self::lookup_slug_in_notes(&self.notes, name)
+    }
+
+    /// Whether a note named `name` exists, ignoring case: a slug is unique
+    /// across the cave case-insensitively, so `Volvo` is taken by `volvo`.
+    fn slug_taken(&self, name: &str) -> bool {
+        self.lookup_slug(name).is_some()
     }
 
     fn lookup_slug_in_notes<'a>(
@@ -533,18 +518,18 @@ impl Cave {
     /// Resolve the filename and slug for a new note, handling `"untitled"` auto-numbering.
     fn resolve_new_slug(&self, name: &str) -> Result<(String, String), CaveError> {
         let base_filename = ensure_md_extension(name);
-        if name == "untitled" && self.notes.contains_key("untitled") {
+        if name == "untitled" && self.slug_taken("untitled") {
             let mut n = 2u32;
             loop {
                 let candidate_slug = format!("untitled-{n}");
-                if !self.notes.contains_key(&candidate_slug) {
+                if !self.slug_taken(&candidate_slug) {
                     return Ok((format!("{candidate_slug}.md"), candidate_slug));
                 }
                 n = n
                     .checked_add(1)
                     .ok_or_else(|| CaveError::SlugExhausted("untitled".into()))?;
             }
-        } else if self.notes.contains_key(name) {
+        } else if self.slug_taken(name) {
             Err(CaveError::AlreadyExists(base_filename))
         } else {
             Ok((base_filename, name.to_string()))
@@ -770,6 +755,40 @@ mod tests {
             matches!(err, CaveError::DuplicateSlug { ref slug, .. } if slug == "dup"),
             "expected DuplicateSlug error, got: {err:?}"
         );
+    }
+
+    #[test]
+    fn open_refuses_two_notes_whose_names_differ_only_by_case() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("Volvo.md"), "root").unwrap();
+        std::fs::write(dir.path().join("sub/volvo.md"), "sub").unwrap();
+
+        let err = Cave::open(dir.path().to_path_buf()).unwrap_err();
+        let CaveError::DuplicateSlug { slug, mut paths } = err else {
+            panic!("expected DuplicateSlug error, got: {err:?}");
+        };
+        assert_eq!(slug.to_lowercase(), "volvo");
+        paths.sort();
+        let sub_path = Path::new("sub").join("volvo.md");
+        assert_eq!(
+            paths,
+            vec![
+                "Volvo.md".to_string(),
+                sub_path.to_string_lossy().into_owned()
+            ]
+        );
+    }
+
+    #[test]
+    fn duplicate_slug_message_names_both_files() {
+        let err = CaveError::DuplicateSlug {
+            slug: "volvo".into(),
+            paths: vec!["Volvo.md".into(), "sub/volvo.md".into()],
+        };
+        let message = err.to_string();
+        assert!(message.contains("Volvo.md"), "{message}");
+        assert!(message.contains("sub/volvo.md"), "{message}");
     }
 
     #[test]

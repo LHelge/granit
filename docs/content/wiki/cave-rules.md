@@ -21,6 +21,10 @@ Because the title comes from the filename, **frontmatter does not override the d
 > [!IMPORTANT]
 > Filenames are globally unique across the entire cave. Two notes in different subfolders **cannot** share the same filename. Because the filename stem is the note's slug, a duplicate would make link resolution ambiguous, so Granit treats the whole cave as one flat namespace of names even though notes can be nested in folders.
 
+Names are compared **ignoring case**: `Volvo` and `volvo` are the same name, and `[[volvo]]` links to a note named `Volvo`. Granit refuses to create a note, or to rename or move one, onto a name that another note already has in any case. Changing only the case of a note's own name (`volvo` to `Volvo`) is a plain rename and works.
+
+If a cave already holds two notes whose names differ only by case, for example `Volvo.md` and `projects/volvo.md`, Granit refuses to open it and names both files. Rename one of them outside Granit and open the cave again.
+
 This is why [[wiki-links]] of the form `[[note]]` resolve by filename across the whole cave rather than by relative path: there is only ever one note with a given name, no matter where it sits in the folder tree.
 
 # What is excluded from scans
