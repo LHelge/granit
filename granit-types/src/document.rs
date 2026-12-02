@@ -24,32 +24,6 @@ pub struct Frontmatter {
     pub presentation: Option<String>,
 }
 
-/// Result of rendering a markdown document: rendered HTML plus extracted metadata.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct RenderedDocument {
-    /// Title derived from the document's filename (slug), for display as a page header.
-    pub title: String,
-    /// HTML rendered from the markdown body (frontmatter stripped).
-    pub html: String,
-    /// Parsed frontmatter, if present.
-    pub frontmatter: Option<Frontmatter>,
-    /// Slugs of outgoing wiki-links (`[[note-name]]`) found in the document.
-    pub outgoing_links: Vec<String>,
-    /// Documents that link to this one via resolved wiki-links.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub backlinks: Vec<DocumentMeta>,
-    /// Formatted created_at in local time (e.g. "2026-03-27 14:05:00"), if present.
-    pub created_display: Option<String>,
-    /// Formatted modified_at in local time (e.g. "2026-03-27 14:05:00"), if present.
-    pub modified_display: Option<String>,
-    /// Number of words in the plain-text body (markdown syntax and frontmatter stripped).
-    #[serde(default)]
-    pub word_count: usize,
-    /// Estimated reading time in whole minutes (~200 wpm, rounded up; 0 for an empty body).
-    #[serde(default)]
-    pub reading_minutes: usize,
-}
-
 /// Metadata for a document (note or template) in the cave.
 ///
 /// Intentionally kept separate from [`Document`] (full content). `list_notes`
@@ -58,8 +32,7 @@ pub struct RenderedDocument {
 /// grows linearly with cave size. Frontmatter is parsed (just the
 /// small header block) to populate fields like `icon`; the body is discarded.
 ///
-/// Use [`Document`] when the editor needs the body, or [`RenderedDocument`]
-/// when the renderer needs HTML + full frontmatter.
+/// Use [`Document`] when the editor needs the body.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DocumentMeta {
     /// Filename without extension (e.g., "my-note").

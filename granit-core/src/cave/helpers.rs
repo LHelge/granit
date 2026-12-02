@@ -2,7 +2,7 @@ use std::path::{Component, Path};
 
 use super::CaveError;
 
-pub use granit_types::{Document, DocumentMeta, RenderedDocument};
+pub use granit_types::{Document, DocumentMeta};
 
 /// Whether `a` and `b` name the same existing file or folder, as on a
 /// case-insensitive file system (APFS, NTFS) `volvo.md` and `Volvo.md` do.

@@ -21,7 +21,7 @@ use granit_types::AppConfig;
 pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
 use helpers::{ensure_md_extension, validate_folder_path};
-pub use helpers::{Document, DocumentMeta, RenderedDocument};
+pub use helpers::{Document, DocumentMeta};
 pub use images::{ImageCopy, NewImage, PendingCopy, SavedImage};
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
 pub use notes::{append_to_body, BrokenLink};
@@ -458,11 +458,6 @@ impl Cave {
             .map(|(anchor_id, note_slug)| format!("{note_slug}#{anchor_id}"))
     }
 
-    /// All heading anchor ids declared across the cave, for link completion.
-    pub fn list_anchors(&self) -> Vec<String> {
-        self.anchors.keys().cloned().collect()
-    }
-
     /// Every heading anchor id with the slug of the note declaring it, in no
     /// particular order. Reads the index directly, unlike a
     /// [`Cave::resolve_link`] per anchor, which scans every note and anchor.
@@ -873,10 +868,6 @@ mod tests {
             Some("Car brands#saab".to_string())
         );
         assert!(cave.resolve_link("Ford").is_none());
-
-        let mut anchors = cave.list_anchors();
-        anchors.sort();
-        assert_eq!(anchors, vec!["saab".to_string(), "volvo".to_string()]);
 
         let mut owned: Vec<(&str, &str)> = cave.anchor_notes().collect();
         owned.sort();

@@ -239,12 +239,8 @@ impl Tool for WriteAgentDocTool {
                 .or(existing.meta.description)
                 .unwrap_or_default();
             let meta = match args.kind {
-                AgentDocKind::Skill => {
-                    cave.update_skill(&args.name, &args.name, &body, &description)?
-                }
-                AgentDocKind::Task => {
-                    cave.update_task(&args.name, &args.name, &body, &description)?
-                }
+                AgentDocKind::Skill => cave.update_skill(&args.name, &body, &description)?,
+                AgentDocKind::Task => cave.update_task(&args.name, &body, &description)?,
             };
             Ok(AgentDocOutput {
                 name: meta.slug,

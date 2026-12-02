@@ -1,8 +1,5 @@
 use chrono::{Local, Utc};
-use granit_types::RenderedDocument;
-use pulldown_cmark::{
-    html, BlockQuoteKind, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd,
-};
+use pulldown_cmark::{html, BlockQuoteKind, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
 use super::links::link_options;
@@ -59,7 +56,7 @@ fn reading_minutes(word_count: usize) -> usize {
     word_count.div_ceil(200)
 }
 
-/// A frontmatter timestamp as the reader shows it: local time,
+/// A frontmatter timestamp as the note header shows it: local time,
 /// `YYYY-MM-DD HH:MM:SS`.
 fn display_timestamp(at: chrono::DateTime<Utc>) -> String {
     at.with_timezone(&Local)
@@ -67,7 +64,7 @@ fn display_timestamp(at: chrono::DateTime<Utc>) -> String {
         .to_string()
 }
 
-/// What the reader shows under a document's title besides its tags: the
+/// What the note header shows besides its tags: the
 /// dates from its frontmatter, its word count and reading time.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentStats {
@@ -101,15 +98,12 @@ impl Markdown<'_> {
 
 impl Markdown<'_> {
     /// Source line numbers (1-based, counted in the full raw document
-    /// including frontmatter) of each rendered task-list checkbox, in
-    /// render order.
+    /// including frontmatter) of each task-list checkbox, in document order.
     ///
-    /// The Nth entry is the line of the checkbox the renderer tagged
-    /// `data-index="N"`, because both walk the same pulldown-cmark event
-    /// stream. The reader's toggle-by-index path must map indexes to lines
-    /// through this — counting raw `- [ ]` lines instead also counts text
-    /// inside fenced code blocks (and misses ordered-list and blockquote
-    /// checkboxes), silently toggling the wrong line.
+    /// The Nth entry is the line of the Nth checkbox pulldown-cmark parses,
+    /// so a checkbox index maps to its line through this. Counting raw
+    /// `- [ ]` lines instead also counts text inside fenced code blocks (and
+    /// misses ordered-list and blockquote checkboxes), giving the wrong line.
     pub fn checkbox_source_lines(&self) -> Vec<usize> {
         let body = self.body();
         // `body` is a tail slice of the raw document.
@@ -124,51 +118,7 @@ impl Markdown<'_> {
     }
 }
 
-impl<'a> Markdown<'a> {
-    /// Render this markdown document to a [`RenderedDocument`].
-    ///
-    /// `title` is the note's slug (filename without `.md`).
-    /// `lookup` resolves wiki-link targets to canonical slugs.
-    ///
-    /// Pipeline:
-    /// 1. Strip and parse YAML frontmatter (between `---` fences)
-    /// 2. Render body through pulldown-cmark with `ENABLE_WIKILINKS`, resolving
-    ///    wiki-links during event processing against `lookup`
-    pub fn render(
-        &self,
-        title: &str,
-        resolve: impl Fn(&str) -> Option<String>,
-    ) -> RenderedDocument {
-        let frontmatter = self.frontmatter().cloned();
-        let (html, outgoing_links) =
-            render_core(self.body(), Some(&resolve), true, self.image_base(), true);
-        let stats = self.stats();
-        RenderedDocument {
-            title: title.to_string(),
-            html,
-            frontmatter,
-            outgoing_links,
-            backlinks: Vec::new(),
-            created_display: stats.created_display,
-            modified_display: stats.modified_display,
-            word_count: stats.word_count,
-            reading_minutes: stats.reading_minutes,
-        }
-    }
-
-    /// Render markdown to standalone HTML (no wiki-link resolution).
-    pub fn render_html(&self) -> String {
-        render_core(self.body(), None, false, self.image_base(), false).0
-    }
-
-    /// Render markdown to HTML with wiki-link resolution.
-    ///
-    /// Used for agent chat messages where wiki-links should be clickable
-    /// but checkboxes are non-interactive.
-    pub fn render_with_links(&self, resolve: impl Fn(&str) -> Option<String>) -> String {
-        render_core(self.body(), Some(&resolve), false, self.image_base(), false).0
-    }
-
+impl Markdown<'_> {
     /// Render markdown to standalone HTML for use outside the app (clipboard
     /// export). Wiki-links flatten to their label text — in-app hrefs are
     /// meaningless elsewhere — task checkboxes become text symbols (rich-text
@@ -281,8 +231,7 @@ pub(super) fn info_language(info: &str) -> &str {
     info.split_whitespace().next().unwrap_or_default()
 }
 
-/// The HTML of a task checkbox that cannot be toggled (agent replies,
-/// slides).
+/// The HTML of a task checkbox that cannot be toggled (slides).
 pub(super) fn disabled_checkbox_html(checked: bool) -> &'static str {
     if checked {
         r#"<input type="checkbox" class="checkbox checkbox-sm" checked disabled>"#
@@ -325,169 +274,11 @@ pub(super) fn base_options() -> Options {
     options.insert(Options::ENABLE_TASKLISTS);
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_GFM);
-    // Parse pandoc-style `# Heading {#id}` attributes. The `{#id}` both renders
-    // as `<h1 id="id">` (the scroll anchor) and marks the heading as a wiki-link
-    // target; plain headings without an attribute are not link targets.
+    // Parse pandoc-style `# Heading {#id}` attributes. The `{#id}` marks the
+    // heading as a wiki-link target (and `{.class}` gives a slide its layout
+    // classes); plain headings without an attribute are not link targets.
     options.insert(Options::ENABLE_HEADING_ATTRIBUTES);
     options
-}
-
-/// Lookup function that resolves a wiki-link target name to an owned slug.
-type Lookup<'a> = &'a dyn Fn(&str) -> Option<String>;
-
-/// Core render pipeline used by all three public methods.
-///
-/// - `lookup`: when `Some`, enables `ENABLE_WIKILINKS` and resolves links via
-///   the closure. When `None`, wiki-link syntax is left as-is (literal text).
-/// - `interactive_checkboxes`: if `true`, emits checkboxes without `disabled`.
-/// - `image_base`: when `Some`, relative image sources are resolved against
-///   its cave-relative directory and rewritten to its route
-///   ([`rewrite_image_src`]).
-/// - `mermaid`: if `true`, fenced `mermaid` blocks become diagram containers
-///   (see [`mermaid_blocks`]); only the note reader runs the mermaid script,
-///   so agent chat keeps them as plain code blocks.
-///
-/// Returns `(html, outgoing_links)`.
-fn render_core(
-    markdown: &str,
-    lookup: Option<Lookup>,
-    interactive_checkboxes: bool,
-    image_base: Option<ImageBase>,
-    mermaid: bool,
-) -> (String, Vec<String>) {
-    let mut options = base_options();
-    if lookup.is_some() {
-        options.insert(Options::ENABLE_WIKILINKS);
-    }
-
-    let parser = Parser::new_ext(markdown, options);
-    let mut outgoing_links = Vec::new();
-    let mut in_broken_link = false;
-    let mut alert_kind: Option<BlockQuoteKind> = None;
-    // Stable per-checkbox index emitted as `data-index` so the frontend can
-    // identify the toggled todo without relying on DOM-order counting
-    // (which breaks when the renderer emits disabled or nested checkboxes).
-    let mut checkbox_index: usize = 0;
-
-    let events = parser.flat_map(|event| match event {
-        // ── Blockquote alerts ────────────────────────────────────────
-        Event::Start(Tag::BlockQuote(Some(kind))) => {
-            alert_kind = Some(kind);
-            vec![Event::InlineHtml(alert_open_html(kind).into())]
-        }
-        Event::End(TagEnd::BlockQuote(_)) if alert_kind.is_some() => {
-            alert_kind = None;
-            vec![Event::InlineHtml("</div>".into())]
-        }
-        // Resolve wiki-links against the cave
-        Event::Start(Tag::Link {
-            link_type: link_type @ LinkType::WikiLink { .. },
-            dest_url,
-            title,
-            id,
-        }) => {
-            // Wiki-links are parsed only with a lookup, so this passes
-            // nothing through in practice.
-            let Some(lookup) = lookup else {
-                return vec![Event::Start(Tag::Link {
-                    link_type,
-                    dest_url,
-                    title,
-                    id,
-                })];
-            };
-            if let Some(href) = lookup(&dest_url) {
-                // The href may carry a `#anchor` fragment; the backlink graph is
-                // note-level, so record only the note slug.
-                let note_slug = href.split_once('#').map_or(href.as_str(), |(n, _)| n);
-                outgoing_links.push(note_slug.to_string());
-                vec![Event::Start(Tag::Link {
-                    link_type: LinkType::Inline,
-                    dest_url: href.clone().into(),
-                    title: "".into(),
-                    id,
-                })]
-            } else {
-                in_broken_link = true;
-                let escaped = dest_url.replace('&', "&amp;").replace('"', "&quot;");
-                vec![Event::InlineHtml(
-                    format!(r#"<a href="{escaped}" class="broken-link">"#).into(),
-                )]
-            }
-        }
-        // Close the manually-opened broken-link <a> tag.
-        Event::End(TagEnd::Link) if in_broken_link => {
-            in_broken_link = false;
-            vec![Event::InlineHtml("</a>".into())]
-        }
-        // Emit styled checkboxes; interactive in the note reader, disabled in
-        // agent responses where toggling todos is not supported.
-        Event::TaskListMarker(checked) => {
-            let idx = checkbox_index;
-            checkbox_index += 1;
-            vec![Event::InlineHtml(match (interactive_checkboxes, checked) {
-                (true, true) => format!(
-                    r#"<input type="checkbox" class="checkbox checkbox-sm" data-index="{idx}" checked>"#
-                )
-                .into(),
-                (true, false) => format!(
-                    r#"<input type="checkbox" class="checkbox checkbox-sm" data-index="{idx}">"#
-                )
-                .into(),
-                (false, checked) => disabled_checkbox_html(checked).into(),
-            })]
-        }
-        // Point relative image sources at the cave file route.
-        Event::Start(image @ Tag::Image { .. }) => {
-            vec![Event::Start(rewrite_image_tag(image, image_base))]
-        }
-        // Sanitize raw HTML
-        Event::Html(raw) | Event::InlineHtml(raw) => sanitize_html_event_vec(raw),
-        other => vec![other],
-    });
-    // After sanitizing: the diagram container is trusted HTML of our own.
-    let events = mermaid_blocks(events, mermaid);
-
-    let mut html_output = String::new();
-    html::push_html(&mut html_output, events);
-    (html_output, outgoing_links)
-}
-
-/// Turn fenced ```mermaid blocks into `<div class="mermaid">` elements
-/// holding the escaped diagram source, which the bundled mermaid script
-/// renders into an inline SVG in the webview. A `<div>`, not a `<pre>`, so
-/// no code-block styling (reader typography, presentation templates) paints
-/// a background behind the diagram. Any other word after the language
-/// (```mermaid title) is ignored. With `enabled` false the events pass
-/// through unchanged and the block stays a regular code block.
-///
-/// Must run after raw-HTML sanitizing: the emitted event is HTML.
-pub(super) fn mermaid_blocks<'a>(
-    events: impl Iterator<Item = Event<'a>>,
-    enabled: bool,
-) -> impl Iterator<Item = Event<'a>> {
-    let mut source: Option<String> = None;
-    events.flat_map(move |event| match event {
-        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
-            if enabled && info_language(&info) == "mermaid" =>
-        {
-            source = Some(String::new());
-            vec![]
-        }
-        Event::Text(text) if source.is_some() => {
-            if let Some(source) = source.as_mut() {
-                source.push_str(&text);
-            }
-            vec![]
-        }
-        Event::End(TagEnd::CodeBlock) if source.is_some() => {
-            let source = source.take().unwrap_or_default();
-            vec![Event::Html(
-                format!("<div class=\"mermaid\">{}</div>\n", escape_html(&source)).into(),
-            )]
-        }
-        other => vec![other],
-    })
 }
 
 /// Escape text for use in HTML content or a double-quoted attribute.
@@ -519,7 +310,7 @@ pub(super) struct ImageBase<'a> {
 /// Rewrite a relative image source to its cave file URL, following
 /// [`cave_image_path`]: the `granit://` cave route, or `url_prefix` followed
 /// by the percent-encoded cave-relative path.
-pub(super) fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
+fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
     cave_image_path(base.dir, src).map(|path| match base.url_prefix {
         Some(prefix) => format!("{prefix}{}", crate::urls::encode_path(&path)),
         None => crate::urls::cave_file_url(&path),
@@ -631,28 +422,11 @@ fn alert_meta(kind: BlockQuoteKind) -> (&'static str, &'static str, &'static str
 mod tests {
     use crate::markdown::Markdown;
 
-    // ── render_html (core markdown rendering) ────────────────────────────────
-
-    #[test]
-    fn test_heading() {
-        let html = Markdown::new("# Hello").render_html();
-        assert!(html.contains("<h1>Hello</h1>"), "got: {html}");
-    }
-
     // ── Heading anchors ───────────────────────────────────────────────
 
     #[test]
-    fn test_marked_heading_renders_id() {
-        let html = Markdown::new("# Volvo {#volvo}").render_html();
-        assert!(html.contains(r#"<h1 id="volvo">Volvo</h1>"#), "got: {html}");
-    }
-
-    #[test]
-    fn test_plain_heading_has_no_id_and_no_anchor() {
-        let md = Markdown::new("# Volvo");
-        let html = md.render_html();
-        assert!(html.contains("<h1>Volvo</h1>"), "got: {html}");
-        assert!(md.anchor_ids().is_empty());
+    fn test_plain_heading_has_no_anchor() {
+        assert!(Markdown::new("# Volvo").anchor_ids().is_empty());
     }
 
     #[test]
@@ -665,135 +439,13 @@ mod tests {
     }
 
     #[test]
-    fn test_wiki_link_to_anchor_resolves_with_fragment() {
-        // A resolver that maps the anchor name to a `note#anchor` href.
-        let note = Markdown::new("See [[Volvo]].").render("t", |s| {
-            (s.eq_ignore_ascii_case("volvo")).then(|| "car-brands#volvo".to_string())
-        });
+    fn test_mermaid_block_stays_code_in_export() {
+        let html = Markdown::new("```mermaid\ngraph TD\n  A --> B\n```").render_for_export();
         assert!(
-            note.html
-                .contains(r#"<a href="car-brands#volvo">Volvo</a>"#),
-            "got: {}",
-            note.html
-        );
-        // The backlink graph stays note-level: the fragment is stripped.
-        assert_eq!(note.outgoing_links, ["car-brands"]);
-    }
-
-    #[test]
-    fn test_bold_italic() {
-        let html = Markdown::new("**bold** and *italic*").render_html();
-        assert!(html.contains("<strong>bold</strong>"));
-        assert!(html.contains("<em>italic</em>"));
-    }
-
-    #[test]
-    fn test_unordered_list() {
-        let html = Markdown::new("- one\n- two\n- three").render_html();
-        assert!(html.contains("<ul>") || html.contains("<li>"));
-    }
-
-    #[test]
-    fn test_ordered_list() {
-        let html = Markdown::new("1. first\n2. second").render_html();
-        assert!(html.contains("<ol>") || html.contains("<li>"));
-    }
-
-    #[test]
-    fn test_code_block() {
-        let html = Markdown::new("```rust\nfn main() {}\n```").render_html();
-        assert!(html.contains("<code"));
-        assert!(html.contains("fn main()"));
-    }
-
-    #[test]
-    fn test_inline_code() {
-        let html = Markdown::new("use `foo` here").render_html();
-        assert!(html.contains("<code>foo</code>"));
-    }
-
-    #[test]
-    fn test_mermaid_block_renders_diagram_container_in_reader() {
-        let md = "Before\n\n```mermaid\ngraph TD\n  A --> B\n```\n\nAfter";
-        let html = Markdown::new(md).render("note", |_| None).html;
-        assert!(
-            html.contains("<div class=\"mermaid\">graph TD\n  A --&gt; B\n</div>"),
+            html.contains(r#"<pre><code class="language-mermaid">"#),
             "got: {html}"
         );
-        assert!(!html.contains("language-mermaid"), "got: {html}");
-        assert!(html.contains("<p>Before</p>") && html.contains("<p>After</p>"));
-    }
-
-    #[test]
-    fn test_mermaid_info_string_extra_words_and_escaping() {
-        let md = "```mermaid title=\"x\"\nflowchart LR\n  a[\"<b>&\"] --> b\n```";
-        let html = Markdown::new(md).render("note", |_| None).html;
-        assert!(
-            html.contains("<div class=\"mermaid\">flowchart LR\n  a[&quot;&lt;b&gt;&amp;&quot;] --&gt; b\n</div>"),
-            "got: {html}"
-        );
-    }
-
-    #[test]
-    fn test_mermaid_block_stays_code_outside_reader() {
-        let md = "```mermaid\ngraph TD\n  A --> B\n```";
-        for html in [
-            Markdown::new(md).render_html(),
-            Markdown::new(md).render_with_links(|_| None),
-            Markdown::new(md).render_for_export(),
-        ] {
-            assert!(
-                html.contains(r#"<pre><code class="language-mermaid">"#),
-                "got: {html}"
-            );
-            assert!(!html.contains(r#"class="mermaid""#), "got: {html}");
-        }
-        // Other languages are untouched in the reader too.
-        let html = Markdown::new("```mermaidish\nx\n```")
-            .render("note", |_| None)
-            .html;
-        assert!(
-            html.contains(r#"<code class="language-mermaidish">"#),
-            "got: {html}"
-        );
-    }
-
-    #[test]
-    fn test_link() {
-        let html = Markdown::new("[Granit](https://example.com)").render_html();
-        assert!(html.contains(r#"href="https://example.com""#));
-        assert!(html.contains("Granit"));
-    }
-
-    #[test]
-    fn test_table() {
-        let html = Markdown::new("| A | B |\n|---|---|\n| 1 | 2 |").render_html();
-        assert!(html.contains("<table>"));
-        assert!(html.contains("<th>"));
-    }
-
-    #[test]
-    fn test_strikethrough() {
-        let html = Markdown::new("~~gone~~").render_html();
-        assert!(html.contains("<del>gone</del>"));
-    }
-
-    #[test]
-    fn test_task_list() {
-        let note = Markdown::new("- [x] done\n- [ ] todo").render("test", |_| None);
-        assert!(!note.html.contains("disabled"), "got: {}", note.html);
-        assert!(
-            note.html.contains(r#"class="checkbox checkbox-sm""#),
-            "got: {}",
-            note.html
-        );
-        assert!(note.html.contains("checked"), "got: {}", note.html);
-    }
-
-    #[test]
-    fn test_empty_string() {
-        let html = Markdown::new("").render_html();
-        assert!(html.is_empty());
+        assert!(!html.contains(r#"class="mermaid""#), "got: {html}");
     }
 
     // ── word_count / reading_minutes ─────────────────────────────────
@@ -843,10 +495,10 @@ mod tests {
     }
 
     #[test]
-    fn test_render_populates_word_count() {
-        let result = Markdown::new("five words in this note").render("t", |_| None);
-        assert_eq!(result.word_count, 5);
-        assert_eq!(result.reading_minutes, 1);
+    fn test_stats_carry_word_count_and_reading_time() {
+        let stats = Markdown::new("five words in this note").stats();
+        assert_eq!(stats.word_count, 5);
+        assert_eq!(stats.reading_minutes, 1);
     }
 
     // ── wiki_link_targets ────────────────────────────────────────────
@@ -864,13 +516,36 @@ mod tests {
         assert_eq!(targets, vec!["Target".to_string(), "Other".to_string()]);
     }
 
-    // ── Image sources ────────────────────────────────────────────────
+    #[test]
+    fn test_wiki_link_targets_ignore_fenced_and_tilde_code_blocks() {
+        let md = "```\n[[fenced]]\n```\n\n~~~\n[[tilde]]\n~~~\n\nafter [[real]]";
+        assert_eq!(Markdown::new(md).wiki_link_targets(), ["real"]);
+    }
+
+    #[test]
+    fn test_wiki_link_targets_ignore_double_backtick_code() {
+        let md = "See ``[[not-a-link]]`` here";
+        assert!(Markdown::new(md).wiki_link_targets().is_empty());
+    }
+
+    #[test]
+    fn test_empty_wiki_link_brackets_are_no_link() {
+        assert!(Markdown::new("[[]] is not a link.")
+            .wiki_link_targets()
+            .is_empty());
+        let html = Markdown::new("[[]] is not a link.").render_for_export();
+        assert!(html.contains("[[]]"), "got: {html}");
+    }
+
+    // ── Image sources (through the slides, the one HTML path with a base) ──
 
     #[test]
     fn test_relative_image_resolves_against_note_directory() {
         let html = Markdown::new("![logo](img/logo.png)")
             .with_image_base("projects/alpha")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         let expected = crate::urls::cave_file_url("projects/alpha/img/logo.png");
         assert!(
             html.contains(&format!(r#"src="{expected}""#)),
@@ -883,7 +558,9 @@ mod tests {
     fn test_image_at_cave_root_and_leading_slash() {
         let root = Markdown::new("![](logo.png)")
             .with_image_base("")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         assert!(
             root.contains(&crate::urls::cave_file_url("logo.png")),
             "got: {root}"
@@ -891,7 +568,9 @@ mod tests {
 
         let absolute = Markdown::new("![](/assets/logo.png)")
             .with_image_base("deep/folder")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         assert!(
             absolute.contains(&crate::urls::cave_file_url("assets/logo.png")),
             "got: {absolute}"
@@ -902,7 +581,9 @@ mod tests {
     fn test_image_parent_segments_fold_and_cannot_escape_root() {
         let html = Markdown::new("![](../shared/a.png)")
             .with_image_base("sub")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         assert!(
             html.contains(&crate::urls::cave_file_url("shared/a.png")),
             "got: {html}"
@@ -912,7 +593,9 @@ mod tests {
         // than mapped onto some unrelated cave file.
         let escaped = Markdown::new("![](../../etc/passwd)")
             .with_image_base("sub")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         assert!(
             escaped.contains(r#"src="../../etc/passwd""#),
             "got: {escaped}"
@@ -923,7 +606,9 @@ mod tests {
     fn test_image_with_encoded_name_is_encoded_once() {
         let html = Markdown::new("![](my%20img.png) ![](<my img.png>)")
             .with_image_base("")
-            .render_html();
+            .render_slides()
+            .remove(0)
+            .html;
         let expected = crate::urls::cave_file_url("my img.png");
         assert_eq!(html.matches(&expected).count(), 2, "got: {html}");
         assert!(!html.contains("%2520"), "got: {html}");
@@ -932,7 +617,11 @@ mod tests {
     #[test]
     fn test_absolute_and_data_image_sources_untouched() {
         let md = "![](https://example.com/a.png) ![](http://x/b.png) ![](data:image/png;base64,AAAA) ![](//cdn/c.png)";
-        let html = Markdown::new(md).with_image_base("sub").render_html();
+        let html = Markdown::new(md)
+            .with_image_base("sub")
+            .render_slides()
+            .remove(0)
+            .html;
         assert!(
             html.contains(r#"src="https://example.com/a.png""#),
             "got: {html}"
@@ -965,7 +654,7 @@ mod tests {
 
     #[test]
     fn test_images_untouched_without_image_base() {
-        let html = Markdown::new("![](img.png)").render_html();
+        let html = Markdown::new("![](img.png)").render_slides().remove(0).html;
         assert!(html.contains(r#"src="img.png""#), "got: {html}");
     }
 
@@ -1008,223 +697,6 @@ mod tests {
         assert!(html.contains("☐ open"), "got: {html}");
         assert!(html.contains("☑ done"), "got: {html}");
         assert!(!html.contains("<input"), "got: {html}");
-    }
-
-    // ── wiki-link resolution ──────────────────────────────────────────
-
-    #[test]
-    fn test_wiki_link_no_links() {
-        let note = Markdown::new("Just plain text.").render("t", |_| None);
-        assert!(note.html.contains("Just plain text."), "got: {}", note.html);
-        assert!(note.outgoing_links.is_empty());
-    }
-
-    #[test]
-    fn test_wiki_link_resolved() {
-        let note = Markdown::new("See [[my-note]] for details.").render("t", |s| {
-            ["my-note"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            note.html.contains("<a href=\"my-note\">my-note</a>"),
-            "got: {}",
-            note.html
-        );
-        assert_eq!(note.outgoing_links, ["my-note"]);
-    }
-
-    #[test]
-    fn test_wiki_link_resolved_case_insensitive() {
-        let note = Markdown::new("See [[My-Note]] for details.").render("t", |s| {
-            ["my-note"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(note.html.contains("href=\"my-note\""), "got: {}", note.html);
-        assert!(note.html.contains("My-Note"), "got: {}", note.html);
-        assert_eq!(note.outgoing_links, ["my-note"]);
-    }
-
-    #[test]
-    fn test_wiki_link_unresolved() {
-        let note = Markdown::new("See [[ghost]] here.").render("t", |s| {
-            ["real-note"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(note.html.contains("broken-link"), "got: {}", note.html);
-        assert!(note.html.contains("ghost"), "got: {}", note.html);
-        assert!(note.outgoing_links.is_empty());
-    }
-
-    #[test]
-    fn test_wiki_link_multiple() {
-        let notes = ["alpha", "gamma"];
-        let note = Markdown::new("[[alpha]] and [[beta]] and [[gamma]].").render("t", |s| {
-            notes
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            note.html.contains("<a href=\"alpha\">alpha</a>"),
-            "got: {}",
-            note.html
-        );
-        assert!(
-            note.html.contains("broken-link") && note.html.contains("beta"),
-            "got: {}",
-            note.html
-        );
-        assert!(
-            note.html.contains("<a href=\"gamma\">gamma</a>"),
-            "got: {}",
-            note.html
-        );
-        assert_eq!(note.outgoing_links, ["alpha", "gamma"]);
-    }
-
-    #[test]
-    fn test_wiki_link_in_render_populates_outgoing() {
-        let notes = ["other-note"];
-        let result = Markdown::new("Check [[other-note]] out.").render("my-note", |s| {
-            notes
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert_eq!(result.outgoing_links, ["other-note"]);
-        assert!(result.html.contains("<a href=\"other-note\">"));
-    }
-
-    #[test]
-    fn test_wiki_link_empty_brackets_passthrough() {
-        let note = Markdown::new("[[]] is not a link.").render("t", |_| None);
-        assert!(note.html.contains("[[]]"), "got: {}", note.html);
-        assert!(note.outgoing_links.is_empty());
-    }
-
-    #[test]
-    fn test_wiki_link_in_fenced_code_block() {
-        let input = "before\n```\n[[not-a-link]]\n```\nafter [[real]]";
-        let note = Markdown::new(input).render("t", |s| {
-            ["not-a-link", "real"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            !note.html.contains("<a href=\"not-a-link\">"),
-            "got: {}",
-            note.html
-        );
-        assert!(
-            note.html.contains("<a href=\"real\">"),
-            "got: {}",
-            note.html
-        );
-        assert_eq!(note.outgoing_links, ["real"]);
-    }
-
-    #[test]
-    fn test_wiki_link_in_tilde_code_block() {
-        let input = "~~~\n[[not-a-link]]\n~~~\n[[yes]]";
-        let note = Markdown::new(input).render("t", |s| {
-            ["not-a-link", "yes"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            !note.html.contains("<a href=\"not-a-link\">"),
-            "got: {}",
-            note.html
-        );
-        assert!(note.html.contains("<a href=\"yes\">"), "got: {}", note.html);
-        assert_eq!(note.outgoing_links, ["yes"]);
-    }
-
-    #[test]
-    fn test_wiki_link_in_inline_code() {
-        let input = "See `[[not-a-link]]` and [[real]]";
-        let note = Markdown::new(input).render("t", |s| {
-            ["not-a-link", "real"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            !note.html.contains("<a href=\"not-a-link\">"),
-            "got: {}",
-            note.html
-        );
-        assert!(
-            note.html.contains("<a href=\"real\">"),
-            "got: {}",
-            note.html
-        );
-        assert_eq!(note.outgoing_links, ["real"]);
-    }
-
-    #[test]
-    fn test_wiki_link_in_double_backtick_inline_code() {
-        let input = "See ``[[not-a-link]]`` here";
-        let note = Markdown::new(input).render("t", |_| Some("not-a-link".to_string()));
-        assert!(
-            !note.html.contains("<a href=\"not-a-link\">"),
-            "got: {}",
-            note.html
-        );
-        assert!(note.outgoing_links.is_empty());
-    }
-
-    #[test]
-    fn test_wiki_link_piped() {
-        let note = Markdown::new("See [[target|display text]] here.").render("t", |s| {
-            ["target"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(note.html.contains("href=\"target\""), "got: {}", note.html);
-        assert!(note.html.contains("display text"), "got: {}", note.html);
-        assert_eq!(note.outgoing_links, ["target"]);
-    }
-
-    #[test]
-    fn test_wiki_link_in_fenced_code_full_pipeline() {
-        let input = "```\n[[skip-me]]\n```\n\n[[resolve-me]]";
-        let result = Markdown::new(input).render("test", |s| {
-            ["resolve-me"]
-                .iter()
-                .copied()
-                .find(|&k| k.eq_ignore_ascii_case(s))
-                .map(String::from)
-        });
-        assert!(
-            !result.html.contains("<a href=\"skip-me\">"),
-            "got: {}",
-            result.html
-        );
-        assert!(
-            result.html.contains("<a href=\"resolve-me\">"),
-            "got: {}",
-            result.html
-        );
-        assert_eq!(result.outgoing_links, ["resolve-me"]);
     }
 
     // ── rename_wiki_links ─────────────────────────────────────────────
@@ -1300,20 +772,21 @@ mod tests {
         );
     }
 
-    // ── HTML sanitization ─────────────────────────────────────────────────────
+    // ── HTML sanitization (export; the slides have their own tests) ──────────
 
     #[test]
     fn test_raw_html_script_is_escaped() {
-        let html = Markdown::new("<script>alert('xss')</script>").render_html();
+        let html = Markdown::new("<script>alert('xss')</script>").render_for_export();
         assert!(
             !html.contains("<script>"),
             "raw <script> must not pass through: {html}"
         );
+        assert!(html.contains("&lt;script&gt;"), "got: {html}");
     }
 
     #[test]
     fn test_inline_html_is_escaped() {
-        let html = Markdown::new("Hello <b>bold</b> world").render_html();
+        let html = Markdown::new("Hello <b>bold</b> world").render_for_export();
         assert!(
             !html.contains("<b>bold</b>"),
             "inline HTML tags must not pass through: {html}"
@@ -1322,7 +795,7 @@ mod tests {
 
     #[test]
     fn test_img_onerror_is_escaped() {
-        let html = Markdown::new("<img src=x onerror=alert(1)>").render_html();
+        let html = Markdown::new("<img src=x onerror=alert(1)>").render_for_export();
         assert!(
             !html.contains("<img"),
             "raw <img> tags must not pass through: {html}"
@@ -1331,7 +804,7 @@ mod tests {
 
     #[test]
     fn test_raw_html_content_is_visible() {
-        let html = Markdown::new("<div>some content</div>").render_html();
+        let html = Markdown::new("<div>some content</div>").render_for_export();
         assert!(
             html.contains("some content"),
             "text inside raw HTML should still be visible: {html}"
@@ -1339,149 +812,10 @@ mod tests {
     }
 
     #[test]
-    fn test_markdown_formatting_still_works() {
-        let html = Markdown::new("**bold** and `code`").render_html();
-        assert!(html.contains("<strong>bold</strong>"), "got: {html}");
-        assert!(html.contains("<code>code</code>"), "got: {html}");
-    }
-
-    #[test]
-    fn test_broken_wiki_link_renders_without_raw_html() {
-        let result = Markdown::new("See [[nonexistent]].").render("test", |_| None);
-        assert!(
-            result.html.contains("nonexistent"),
-            "broken link text should be visible: {}",
-            result.html
-        );
-        assert!(
-            result.html.contains("broken-link"),
-            "broken-link title should be in the rendered link: {}",
-            result.html
-        );
-    }
-
-    // ── render with frontmatter ───────────────────────────────────────────────
-
-    #[test]
-    fn test_render_with_frontmatter() {
-        let raw = "---\ntags:\n  - rust\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\n# Hello";
-        let result = Markdown::new(raw).render("my-note", |_| None);
-        assert_eq!(result.title, "my-note");
-        let fm = result
-            .frontmatter
-            .as_ref()
-            .expect("frontmatter should parse");
-        assert_eq!(fm.tags, ["rust"]);
-        assert!(fm.created_at.is_some());
-        assert!(result.html.contains("<h1>"));
-        assert!(
-            !result.html.contains("tags:"),
-            "frontmatter must not appear in HTML"
-        );
-    }
-
-    #[test]
-    fn test_render_without_frontmatter() {
-        let raw = "# Plain note";
-        let result = Markdown::new(raw).render("plain-note", |_| None);
-        assert_eq!(result.title, "plain-note");
-        assert!(result.frontmatter.is_none());
-        assert!(result.html.contains("<h1>"));
-    }
-
-    // ── Blockquote alerts ─────────────────────────────────────────────────────
-
-    #[test]
-    fn test_alert_note() {
-        let html = Markdown::new("> [!NOTE]\n> Some useful info.").render_html();
-        assert!(
-            html.contains("markdown-alert-note"),
-            "should have note class: {html}"
-        );
-        assert!(html.contains("Note"), "should have Note label: {html}");
-        assert!(
-            html.contains("Some useful info."),
-            "should have content: {html}"
-        );
-    }
-
-    #[test]
-    fn test_alert_tip() {
-        let html = Markdown::new("> [!TIP]\n> A helpful tip.").render_html();
-        assert!(
-            html.contains("markdown-alert-tip"),
-            "should have tip class: {html}"
-        );
-        assert!(html.contains("Tip"), "should have Tip label: {html}");
-    }
-
-    #[test]
-    fn test_alert_important() {
-        let html = Markdown::new("> [!IMPORTANT]\n> Critical info.").render_html();
-        assert!(
-            html.contains("markdown-alert-important"),
-            "should have important class: {html}"
-        );
-        assert!(
-            html.contains("Important"),
-            "should have Important label: {html}"
-        );
-    }
-
-    #[test]
-    fn test_alert_warning() {
-        let html = Markdown::new("> [!WARNING]\n> Be careful.").render_html();
-        assert!(
-            html.contains("markdown-alert-warning"),
-            "should have warning class: {html}"
-        );
-        assert!(
-            html.contains("Warning"),
-            "should have Warning label: {html}"
-        );
-    }
-
-    #[test]
-    fn test_alert_caution() {
-        let html = Markdown::new("> [!CAUTION]\n> Dangerous action.").render_html();
-        assert!(
-            html.contains("markdown-alert-caution"),
-            "should have caution class: {html}"
-        );
-        assert!(
-            html.contains("Caution"),
-            "should have Caution label: {html}"
-        );
-    }
-
-    #[test]
-    fn test_regular_blockquote_unchanged() {
-        let html = Markdown::new("> Just a regular quote.").render_html();
-        assert!(
-            html.contains("<blockquote>"),
-            "regular blockquote should use <blockquote>: {html}"
-        );
-        assert!(
-            !html.contains("markdown-alert"),
-            "regular blockquote should not have alert class: {html}"
-        );
-    }
-
-    #[test]
-    fn test_alert_with_nested_content() {
-        let input = "> [!NOTE]\n> Some text with **bold** and `code`.\n>\n> - item 1\n> - item 2";
-        let html = Markdown::new(input).render_html();
-        assert!(
-            html.contains("markdown-alert-note"),
-            "should have note class: {html}"
-        );
-        assert!(
-            html.contains("<strong>bold</strong>"),
-            "should render bold inside alert: {html}"
-        );
-        assert!(
-            html.contains("<code>code</code>"),
-            "should render code inside alert: {html}"
-        );
+    fn test_export_leaves_out_frontmatter() {
+        let raw = "---\ntags:\n  - rust\n---\n# Hello";
+        let html = Markdown::new(raw).render_for_export();
+        assert!(html.contains("<h1>Hello</h1>"), "got: {html}");
+        assert!(!html.contains("tags:"), "got: {html}");
     }
 }

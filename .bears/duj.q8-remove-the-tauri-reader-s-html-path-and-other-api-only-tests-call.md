@@ -1,14 +1,15 @@
 ---
 id: duj.q8
 title: Remove the Tauri reader's HTML path and other API only tests call
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:13.683645014Z"
-updated: "2026-12-02T20:17:13.683645014Z"
+updated: "2026-12-02T21:36:42.159803205Z"
 tags:
   - backend
 depends_on:
   - duj.7w
+attempts: 1
 ---
 
 ## Summary

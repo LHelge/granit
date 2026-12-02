@@ -309,62 +309,24 @@ impl Cave {
         ))
     }
 
-    /// Update a skill: optionally rename its directory, then rebuild its
-    /// `SKILL.md` from `body` and `description` (rolling the rename back if
-    /// the write fails).
+    /// Rebuild a skill's `SKILL.md` from `body` and `description`.
     ///
     /// The app owns the `name` (kept in sync with the directory) and
     /// `description` frontmatter keys; all other keys are preserved.
     pub fn update_skill(
-        &mut self,
-        old_name: &str,
-        new_name: &str,
+        &self,
+        name: &str,
         body: &str,
         description: &str,
     ) -> Result<DocumentMeta, CaveError> {
-        validate_skill_name(new_name)?;
-        let old_md = self.skill_md_path(old_name)?.clone();
-
-        let renamed = old_name != new_name;
-        let final_md = if renamed {
-            if self.skills.contains_key(new_name) {
-                return Err(CaveError::SkillAlreadyExists(new_name.to_string()));
-            }
-            let old_dir = self.agent_skills_dir().join(old_name);
-            let new_dir = self.agent_skills_dir().join(new_name);
-            std::fs::rename(&old_dir, &new_dir)?;
-            new_dir.join("SKILL.md")
-        } else {
-            old_md
-        };
-
-        let write_result = std::fs::read_to_string(&final_md)
-            .map_err(CaveError::from)
-            .and_then(|existing_raw| {
-                let updated = rebuild_agent_doc(&existing_raw, body, |map| {
-                    set_frontmatter_key(map, "name", new_name);
-                    set_frontmatter_key(map, "description", description);
-                });
-                write_atomic(&final_md, updated).map_err(CaveError::from)
-            });
-        if let Err(e) = write_result {
-            if renamed {
-                let new_dir = self.agent_skills_dir().join(new_name);
-                let old_dir = self.agent_skills_dir().join(old_name);
-                if let Err(rollback_err) = std::fs::rename(&new_dir, &old_dir) {
-                    return Err(CaveError::Io(format!(
-                        "failed to write skill after rename: {e}; rollback also failed: {rollback_err}"
-                    )));
-                }
-            }
-            return Err(e);
-        }
-
-        if renamed {
-            self.skills.remove(old_name);
-            self.skills.insert(new_name.to_string(), final_md);
-        }
-        Ok(skill_meta(new_name, Some(description.to_string())))
+        let path = self.skill_md_path(name)?;
+        let existing_raw = std::fs::read_to_string(path)?;
+        let updated = rebuild_agent_doc(&existing_raw, body, |map| {
+            set_frontmatter_key(map, "name", name);
+            set_frontmatter_key(map, "description", description);
+        });
+        write_atomic(path, updated)?;
+        Ok(skill_meta(name, Some(description.to_string())))
     }
 
     /// Delete a skill directory and everything in it.
@@ -517,57 +479,21 @@ impl Cave {
         })
     }
 
-    /// Update a task: optionally rename its file, then rebuild it from
-    /// `body` and `description` (rolling the rename back if the write
-    /// fails). The app owns the `description` frontmatter key; all other
-    /// keys are preserved.
+    /// Rebuild a task file from `body` and `description`. The app owns the
+    /// `description` frontmatter key; all other keys are preserved.
     pub fn update_task(
-        &mut self,
-        old_name: &str,
-        new_name: &str,
+        &self,
+        name: &str,
         body: &str,
         description: &str,
     ) -> Result<DocumentMeta, CaveError> {
-        let new_name = normalize_note_name(new_name);
-        validate_name(new_name)?;
-        let old_path = self.task_path(old_name)?.clone();
-
-        let renamed = old_name != new_name;
-        let final_path = if renamed {
-            if self.tasks.contains_key(new_name) {
-                return Err(CaveError::TaskAlreadyExists(new_name.to_string()));
-            }
-            let new_path = self.agent_tasks_dir().join(format!("{new_name}.md"));
-            std::fs::rename(&old_path, &new_path)?;
-            new_path
-        } else {
-            old_path.clone()
-        };
-
-        let write_result = std::fs::read_to_string(&final_path)
-            .map_err(CaveError::from)
-            .and_then(|existing_raw| {
-                let updated = rebuild_agent_doc(&existing_raw, body, |map| {
-                    set_frontmatter_key(map, "description", description);
-                });
-                write_atomic(&final_path, updated).map_err(CaveError::from)
-            });
-        if let Err(e) = write_result {
-            if renamed {
-                if let Err(rollback_err) = std::fs::rename(&final_path, &old_path) {
-                    return Err(CaveError::Io(format!(
-                        "failed to write task after rename: {e}; rollback also failed: {rollback_err}"
-                    )));
-                }
-            }
-            return Err(e);
-        }
-
-        if renamed {
-            self.tasks.remove(old_name);
-            self.tasks.insert(new_name.to_string(), final_path);
-        }
-        Ok(task_meta(new_name, Some(description.to_string())))
+        let path = self.task_path(name)?;
+        let existing_raw = std::fs::read_to_string(path)?;
+        let updated = rebuild_agent_doc(&existing_raw, body, |map| {
+            set_frontmatter_key(map, "description", description);
+        });
+        write_atomic(path, updated)?;
+        Ok(task_meta(name, Some(description.to_string())))
     }
 
     /// Delete a task file.
@@ -698,13 +624,8 @@ mod tests {
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
         cave.create_skill("pdf-processing").unwrap();
-        cave.update_skill(
-            "pdf-processing",
-            "pdf-processing",
-            "Do PDF things.\n",
-            "Handle PDFs.",
-        )
-        .unwrap();
+        cave.update_skill("pdf-processing", "Do PDF things.\n", "Handle PDFs.")
+            .unwrap();
 
         let skills = cave.list_skills().unwrap();
         assert_eq!(skills.len(), 1);
@@ -734,15 +655,10 @@ mod tests {
             "---\nname: spec-skill\ndescription: Old description.\nlicense: MIT\nmetadata:\n  author: example-org\n---\n\nOld body.\n",
         )
         .unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
-        cave.update_skill(
-            "spec-skill",
-            "spec-skill",
-            "New body.\n",
-            "New description.",
-        )
-        .unwrap();
+        cave.update_skill("spec-skill", "New body.\n", "New description.")
+            .unwrap();
 
         let raw = cave.read_skill_raw("spec-skill").unwrap();
         assert!(raw.contains("license: MIT"), "got: {raw}");
@@ -803,29 +719,20 @@ mod tests {
     }
 
     #[test]
-    fn test_update_skill_renames_directory() {
+    fn updating_a_missing_skill_or_task_is_refused_and_creates_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
-        cave.create_skill("old-name").unwrap();
-        let meta = cave
-            .update_skill("old-name", "new-name", "new content", "a description")
-            .unwrap();
-
-        assert_eq!(meta.slug, "new-name");
-        assert!(dir
-            .path()
-            .join(".granit/agent/skills/new-name/SKILL.md")
-            .exists());
-        assert!(!dir.path().join(".granit/agent/skills/old-name").exists());
-        // The frontmatter name field is kept in sync with the directory.
-        let raw = cave.read_skill_raw("new-name").unwrap();
-        assert!(raw.contains("name: new-name"), "got: {raw}");
-        assert_eq!(cave.skill_body("new-name").unwrap(), "new content\n");
         assert!(matches!(
-            cave.read_skill_raw("old-name").unwrap_err(),
+            cave.update_skill("missing", "body", "d").unwrap_err(),
             CaveError::SkillNotFound(_)
         ));
+        assert!(matches!(
+            cave.update_task("missing", "body", "d").unwrap_err(),
+            CaveError::TaskNotFound(_)
+        ));
+        assert!(!dir.path().join(".granit/agent/skills/missing").exists());
+        assert!(!dir.path().join(".granit/agent/tasks/missing.md").exists());
     }
 
     // ── Tasks ──────────────────────────────────────────────────────
@@ -837,7 +744,6 @@ mod tests {
 
         cave.create_task("summarize").unwrap();
         cave.update_task(
-            "summarize",
             "summarize",
             "Summarize: {{ input }}\n",
             "Summarize something.",
@@ -864,7 +770,6 @@ mod tests {
 
         cave.create_task("review").unwrap();
         cave.update_task(
-            "review",
             "review",
             "Review {{ input }} on {{ today }} for [[{{ active_note }}]]",
             "d",
@@ -894,7 +799,7 @@ mod tests {
         // A task referencing active_note with no note open is a render error,
         // not a silent fallback.
         cave.create_task("broken").unwrap();
-        cave.update_task("broken", "broken", "Note: {{ active_note }}", "d")
+        cave.update_task("broken", "Note: {{ active_note }}", "d")
             .unwrap();
         assert!(matches!(
             cave.render_task("broken", "x").unwrap_err(),

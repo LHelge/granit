@@ -203,15 +203,14 @@ impl Cave {
         Ok(())
     }
 
-    /// Toggle the checkbox identified by its 0-based index among all checkboxes
-    /// in a note. This is used by the reader view, where the renderer tags each
-    /// checkbox with `data-index` counted over pulldown-cmark events.
+    /// Toggle the checkbox identified by its 0-based index among all
+    /// checkboxes of a note, as pulldown-cmark parses them.
     ///
-    /// The index→line mapping must therefore come from the same parse
+    /// The index→line mapping comes from that parse
     /// ([`Markdown::checkbox_source_lines`]). Counting raw `- [ ]` lines here
     /// would diverge — e.g. a checkbox-looking line inside a fenced code block
-    /// is no checkbox to the renderer, so every index after it would shift and
-    /// toggle the wrong line.
+    /// is no checkbox, so every index after it would shift and toggle the
+    /// wrong line.
     pub fn toggle_todo_by_index(&self, slug: &str, index: usize) -> Result<(), CaveError> {
         validate_name(slug)?;
         let abs_path = self
@@ -557,8 +556,8 @@ mod tests {
 
     #[test]
     fn test_toggle_todo_by_index_ordered_list_checkbox() {
-        // pulldown-cmark treats `1. [ ] x` as a task-list item, so the reader
-        // shows an interactive checkbox for it — toggling must work.
+        // pulldown-cmark treats `1. [ ] x` as a task-list item, so it counts
+        // as a checkbox — toggling must work.
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
