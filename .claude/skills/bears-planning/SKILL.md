@@ -31,7 +31,7 @@ call returns.
 ## Procedure
 
 1. **Understand the request.** Clarify scope, must-haves and constraints with the user. Read
-   `CLAUDE.md` and the code where the work will land. Check existing epics and tasks
+   `CLAUDE.md`, the area's file in `architecture/` and the code where the work will land. Check existing epics and tasks
    (`list_epics`, `search_tasks`) for duplicates and related work.
 2. **Design the breakdown** before creating anything:
    - **One task = one commit = one release-note line.** Release notes are generated from
@@ -41,7 +41,7 @@ call returns.
      `agent/`, `backup/`, `markdown/`) → `granit-app` operation (`cave_ops`, `config_ops`,
      `backup_ops`) → GPUI view. Split along that order only where a layer is substantial
      on its own; a small feature is one task through all layers.
-   - **Tests and docs belong to the task** that changes the behaviour: its `CLAUDE.md` and
+   - **Tests and docs belong to the task** that changes the behaviour: its `architecture/` and
      `docs/content/wiki/` updates are acceptance criteria, not a separate task.
    - **Tasks that touch the same shared seam** (`granit-types`, the app's `cave_ops` /
      `config_ops` / `events`, `Cargo.toml`/`Cargo.lock`, migrations) are serialized with dependencies, since
@@ -61,7 +61,7 @@ call returns.
 
    ## Acceptance Criteria
    - [ ] Specific, testable condition (each is implemented and tested, or the task is not done)
-   - [ ] Docs: the wiki page / CLAUDE.md section that changes
+   - [ ] Docs: the wiki page / `architecture/` file that changes
 
    ## Implementation Notes
    - Files to read or modify, patterns to follow (with paths)

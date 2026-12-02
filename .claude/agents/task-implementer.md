@@ -21,7 +21,9 @@ agent is working in parallel).
    not compiled from nothing; waiting on the build-directory lock while another agent
    builds is expected.
 2. Read `CLAUDE.md` in full: its rules are binding, and its `implement-epic` exception is
-   why you commit without waiting for the user. Then read the code next to where yours
+   why you commit without waiting for the user. Read the rules in `.claude/rules/` for the
+   crates you will touch and the `architecture/` file of each area you will change
+   (the table in `CLAUDE.md` says which). Then read the code next to where yours
    will go, and build to match it. For a docs page, load the `aphid-content` skill.
 3. Read the task with `bea show <id> --json`, and its parent epic the same way for the
    purpose. The task's acceptance criteria are what you deliver: every bullet is
@@ -40,9 +42,10 @@ agent is working in parallel).
    `cargo fmt --all`. Also `cargo sqlx prepare` after any query change (never edit `.sqlx/` by hand). A check that
    fails is fixed, not skipped or weakened; if it fails for a reason outside your task,
    say so in the report with the output.
-8. A change to features, configuration or behaviour updates `CLAUDE.md` where it describes
-   that part, and the docs page under `docs/content/wiki/` that the user reads about it, in
-   the same commit.
+8. A change to features, configuration or behaviour updates the docs page under
+   `docs/content/wiki/` that the user reads about it and, when the structure, an invariant
+   or the reason for a choice changed, the area's file in `architecture/`, in the same
+   commit, as `CLAUDE.md`'s conventions describe. Do not copy the code into it.
 9. When the checks pass, run `bea done <id>` and commit everything as **one** commit, with
    the task's own `.bears/` file in it. If `bea done` also closed the epic (its last task),
    the epic's file changed too: stage it as well. Release notes are generated from commit
