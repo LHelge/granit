@@ -1,12 +1,13 @@
 ---
 id: duj.eh
 title: Keep presigned URLs out of backup error messages
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.078652291Z"
-updated: "2026-12-02T20:16:06.078652291Z"
+updated: "2026-12-02T20:39:27.096893251Z"
 tags:
   - backend
+attempts: 1
 ---
 
 ## Summary

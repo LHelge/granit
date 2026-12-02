@@ -76,9 +76,11 @@ impl From<std::io::Error> for BackupError {
     }
 }
 
+/// Drops the request URL first: reqwest's text quotes it, and a presigned
+/// upload or download URL carries its signature as a credential.
 impl From<reqwest::Error> for BackupError {
     fn from(err: reqwest::Error) -> Self {
-        BackupError::Http(err.to_string())
+        BackupError::Http(err.without_url().to_string())
     }
 }
 
