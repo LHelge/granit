@@ -1,5 +1,5 @@
-//! Backups for the UI, on top of the core's flows
-//! (`granit_core::backup::run`).
+//! Backups for the UI, on top of the core's flows (the backup methods of
+//! `CoreState`: `backup_now`, `restore_backup`, `list_backups`, …).
 //!
 //! The app-wide [`BackupOps`] entity knows the running backup or restore
 //! and its stage ([`BackupOps::running`]), and announces [`BackupEvent`]s.
@@ -21,7 +21,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
-use granit_core::backup::{self, BackupError, BackupInfo, RestoreRequest};
+use granit_core::backup::{BackupError, BackupInfo, RestoreRequest};
 use granit_types::{BackupConfig, BackupStage, RestoreStage, Secret};
 
 use crate::config_ops;
@@ -169,7 +169,7 @@ pub fn backup_now(cx: &mut App) {
         Running::Backup(BackupStage::Packing),
         Running::Backup,
         move |progress| async move {
-            let result = backup::backup_now(&core, &ticket, progress).await;
+            let result = core.backup_now(&ticket, progress).await;
             drop(ticket);
             result
         },
@@ -239,7 +239,7 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
         Running::Restore(RestoreStage::Downloading),
         Running::Restore,
         move |progress| async move {
-            let result = backup::restore_backup(&core, &ticket, request, progress).await;
+            let result = core.restore_backup(&ticket, request, progress).await;
             drop(ticket);
             result
         },
@@ -298,7 +298,7 @@ pub fn list(
         }
     }
     let core = Host::core(cx);
-    let handle = runtime::spawn(async move { backup::list_backups(&core, credentials).await });
+    let handle = runtime::spawn(async move { core.list_backups(credentials).await });
     cx.spawn(async move |_| match handle.await {
         Ok(result) => result.map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
@@ -312,7 +312,7 @@ pub fn delete(info: &BackupInfo, cx: &mut App) -> Task<Result<(), String>> {
     }
     let core = Host::core(cx);
     let id = info.id;
-    let handle = runtime::spawn(async move { backup::delete_backup(&core, id).await });
+    let handle = runtime::spawn(async move { core.delete_backup(id).await });
     cx.spawn(async move |_| match handle.await {
         Ok(result) => result.map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
@@ -322,8 +322,7 @@ pub fn delete(info: &BackupInfo, cx: &mut App) -> Task<Result<(), String>> {
 /// Derive and cache the open cave's backup key from `passphrase`.
 pub fn set_passphrase(passphrase: Secret, cx: &mut App) -> Task<Result<(), String>> {
     let core = Host::core(cx);
-    let handle =
-        runtime::spawn(async move { backup::set_cave_passphrase(&core, passphrase).await });
+    let handle = runtime::spawn(async move { core.set_backup_passphrase(passphrase).await });
     cx.spawn(async move |_| match handle.await {
         Ok(result) => result.map_err(|err| err.to_string()),
         Err(err) => Err(err.to_string()),
@@ -332,7 +331,7 @@ pub fn set_passphrase(passphrase: Secret, cx: &mut App) -> Task<Result<(), Strin
 
 /// Whether the open cave has a cached backup key.
 pub fn has_key(cx: &App) -> bool {
-    backup::cave_has_key(&Host::core(cx))
+    Host::core(cx).has_backup_key()
 }
 
 /// Whether the open cave's backend URL and API key are filled in.

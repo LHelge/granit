@@ -8,28 +8,32 @@
 //! never prompt. The passphrase itself is never stored and never leaves
 //! the machine.
 //!
-//! The flows a host runs (back up the open cave, restore a snapshot, list
-//! and delete snapshots, set the passphrase) are in [`run`], with the
-//! [`OperationGuard`] that keeps backups and restores from overlapping.
+//! A host sees only the flows, as [`CoreState`](crate::CoreState) methods
+//! (`backup_now`, `restore_backup`, `list_backups`, `delete_backup`,
+//! `set_backup_passphrase`, `has_backup_key`), the [`OperationGuard`] that
+//! keeps backups and restores from overlapping, and the request and result
+//! types. Packing (`archive`), encryption (`crypto`), unpacking
+//! (`restore`), the backend client (`client`) and the flows themselves
+//! (`run`) are private steps behind them.
 
 mod archive;
 mod client;
 mod crypto;
 mod restore;
-pub mod run;
+mod run;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-pub use archive::pack_cave;
-pub use client::{BackupApi, BackupApiClient};
-pub use crypto::{encrypt, has_key_file, load_key, set_passphrase};
 pub use granit_api::{BackupInfo, BackupState};
-pub use restore::{restore_in_place, restore_to_new_dir, verify_and_decrypt};
-pub use run::{
-    backup_cave, backup_now, cave_has_key, delete_backup, list_backups, restore_backup,
-    restore_with, set_cave_passphrase, OperationGuard, OperationTicket, RestoreFailure,
-    RestoreRequest, Restored,
-};
+pub use run::{OperationGuard, OperationTicket, RestoreFailure, RestoreRequest, Restored};
+
+/// The cave's own folder, relative to its root.
+const GRANIT_DIR: &str = ".granit";
+
+/// The `.granit` folder of the cave at `cave_root`.
+fn granit_dir(cave_root: &Path) -> PathBuf {
+    cave_root.join(GRANIT_DIR)
+}
 
 /// Errors from packing, encrypting, or uploading a backup.
 #[derive(Debug, thiserror::Error)]
@@ -54,8 +58,6 @@ pub enum BackupError {
     SnapshotNotFound,
     #[error("Another cave was opened during the restore — nothing was replaced")]
     CaveChanged,
-    #[error("Restore finished, but opening the restored cave failed: {0}")]
-    OpenRestored(String),
     #[error("Invalid backup key file: {0}")]
     InvalidKeyFile(String),
     #[error("Unsupported backup key derivation parameters")]
@@ -72,20 +74,38 @@ pub enum BackupError {
     Encrypt,
     #[error("Decryption failed — wrong passphrase or corrupted archive")]
     Decrypt,
-    /// Holds the error with its URL already stripped; see the `From` impl.
     #[error("Backend request failed: {0}")]
-    Http(reqwest::Error),
+    Http(#[from] HttpError),
     #[error("Backend error ({status}): {message}")]
     Api { status: u16, message: String },
 }
 
-/// Hand-written rather than `#[from]`: it drops the request URL first,
-/// because reqwest's `Display` and `Debug` quote it and a presigned upload or
-/// download URL carries its signature as a credential. Build
-/// [`BackupError::Http`] only through this conversion.
+/// So that `?` works on reqwest's errors: the URL is dropped on the way
+/// (see [`HttpError`]).
 impl From<reqwest::Error> for BackupError {
     fn from(err: reqwest::Error) -> Self {
-        BackupError::Http(err.without_url())
+        BackupError::Http(err.into())
+    }
+}
+
+pub use http::HttpError;
+
+/// In a module of its own so that nothing else, in this module or its
+/// children, can build an [`HttpError`] around a reqwest error that still
+/// holds its URL.
+mod http {
+    /// A failed request to the backend or object storage, without the
+    /// request URL: reqwest's `Display` and `Debug` quote it, and a presigned
+    /// upload or download URL carries its signature as a credential. Built
+    /// only through `From<reqwest::Error>`, which drops the URL.
+    #[derive(Debug, thiserror::Error)]
+    #[error(transparent)]
+    pub struct HttpError(reqwest::Error);
+
+    impl From<reqwest::Error> for HttpError {
+        fn from(err: reqwest::Error) -> Self {
+            Self(err.without_url())
+        }
     }
 }
 

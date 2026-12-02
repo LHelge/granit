@@ -1,30 +1,32 @@
 //! Packing a cave directory into a tar + zstd archive.
 
-use std::io::Write;
 use std::path::Path;
 
-use super::BackupError;
+use super::crypto::KEY_FILE_NAME;
+use super::{BackupError, GRANIT_DIR};
 
 /// zstd level 3: good ratio on markdown at interactive speed.
 const ZSTD_LEVEL: i32 = 3;
 
-/// Paths (relative to the cave root) that never go into an archive:
-/// the key cache must not be protected by itself, and the embedding
-/// cache is regenerated from the notes anyway.
-const EXCLUDED_FILES: [&str; 2] = [".granit/backup.key", ".granit/embeddings.bin"];
+/// The embedding cache in `.granit/`, regenerated from the notes anyway.
+const EMBEDDINGS_FILE_NAME: &str = "embeddings.bin";
 
 /// Directory names excluded wherever they appear. `.git` is regenerable
 /// from its remote and can dwarf the notes themselves. Flip this to
 /// include version history in backups.
 const EXCLUDED_DIRS: [&str; 1] = [".git"];
 
+/// The tar builder [`pack_cave`] writes through.
+type ArchiveBuilder = tar::Builder<zstd::Encoder<'static, Vec<u8>>>;
+
+/// Whether a path relative to the cave root stays out of the archive: the
+/// key cache (it must not be protected by itself), the embedding cache, and
+/// [`EXCLUDED_DIRS`].
 fn is_excluded(relative: &Path) -> bool {
-    let as_slash_path = relative
-        .components()
-        .map(|c| c.as_os_str().to_string_lossy())
-        .collect::<Vec<_>>()
-        .join("/");
-    if EXCLUDED_FILES.contains(&as_slash_path.as_str()) {
+    if [KEY_FILE_NAME, EMBEDDINGS_FILE_NAME]
+        .iter()
+        .any(|name| relative == Path::new(GRANIT_DIR).join(name))
+    {
         return true;
     }
     relative
@@ -39,7 +41,7 @@ fn is_excluded(relative: &Path) -> bool {
 /// personal markdown directory, far below 1 GB compressed. The container
 /// format's version byte leaves room for a streamed v2 if that assumption
 /// ever breaks.
-pub fn pack_cave(cave_root: &Path) -> Result<Vec<u8>, BackupError> {
+pub(crate) fn pack_cave(cave_root: &Path) -> Result<Vec<u8>, BackupError> {
     let encoder = zstd::Encoder::new(Vec::new(), ZSTD_LEVEL)?;
     let mut builder = tar::Builder::new(encoder);
     append_dir(&mut builder, cave_root, cave_root)?;
@@ -50,18 +52,14 @@ pub fn pack_cave(cave_root: &Path) -> Result<Vec<u8>, BackupError> {
 /// Unpack a tar.zst archive (the decrypted payload of a backup container)
 /// into `target`, which must already exist. `tar::Archive::unpack` refuses
 /// entries that would escape the target directory.
-pub fn unpack_cave(archive: &[u8], target: &Path) -> Result<(), BackupError> {
+pub(crate) fn unpack_cave(archive: &[u8], target: &Path) -> Result<(), BackupError> {
     let decoder = zstd::Decoder::new(archive)?;
     let mut tar = tar::Archive::new(decoder);
     tar.unpack(target)?;
     Ok(())
 }
 
-fn append_dir<W: Write>(
-    builder: &mut tar::Builder<W>,
-    root: &Path,
-    dir: &Path,
-) -> Result<(), BackupError> {
+fn append_dir(builder: &mut ArchiveBuilder, root: &Path, dir: &Path) -> Result<(), BackupError> {
     let mut entries = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
     // Deterministic ordering makes archives (and tests) reproducible.
     entries.sort_by_key(|entry| entry.file_name());
