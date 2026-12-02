@@ -1,5 +1,6 @@
 //! Wiki-links in the editor: following clicked links through the cave
-//! resolver, opening external URLs, marking broken links, and the `[[`
+//! resolver (external URLs go to [`crate::external_links`]), marking
+//! broken links, and the `[[`
 //! completion popup (which also completes `> [!` alert markers, see
 //! [`super::alerts`], and inline `#tags`, see [`super::tags`]).
 //!
@@ -103,17 +104,6 @@ impl TagCompletion {
     }
 }
 
-/// Whether `url` may be handed to the OS opener: http(s) and mailto only,
-/// with no whitespace or control characters. Link targets are note content,
-/// so other schemes (`file:`, app handlers) are refused.
-pub fn is_safe_external_url(url: &str) -> bool {
-    let lower = url.to_ascii_lowercase();
-    let allowed = ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme) && lower.len() > scheme.len());
-    allowed && !url.chars().any(|c| c.is_whitespace() || c.is_control())
-}
-
 /// What is being completed at `cursor`: the `[[` link being typed, else
 /// the `> [!` alert marker, else the inline `#tag` (the core's
 /// [`Markdown::tag_query`]), with its start offset and the typed query.
@@ -130,15 +120,6 @@ fn completion_query(
     }
     Markdown::tag_query(text, spans, cursor)
         .map(|query| (CompletionKind::Tag, query.start, query.typed))
-}
-
-/// Open an `[text](url)` link or bare URL in the system browser.
-pub fn open_external_link(url: &SharedString, cx: &mut App) {
-    if is_safe_external_url(url) {
-        cx.open_url(url);
-    } else {
-        warn!("Not opening the link {url}");
-    }
 }
 
 impl NoteView {
@@ -636,21 +617,5 @@ impl NoteView {
             .with_priority(1)
             .into_any_element(),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::is_safe_external_url;
-
-    #[test]
-    fn only_web_and_mail_urls_are_opened() {
-        assert!(is_safe_external_url("https://example.com"));
-        assert!(is_safe_external_url("HTTP://example.com"));
-        assert!(is_safe_external_url("mailto:a@b.c"));
-        assert!(!is_safe_external_url("file:///etc/passwd"));
-        assert!(!is_safe_external_url("javascript:alert(1)"));
-        assert!(!is_safe_external_url(" https://x"));
-        assert!(!is_safe_external_url("https://"));
     }
 }

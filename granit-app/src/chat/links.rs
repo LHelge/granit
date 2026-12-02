@@ -80,7 +80,8 @@ pub enum LinkTarget {
         slug: String,
         anchor: Option<String>,
     },
-    /// Anything else, opened by the system.
+    /// Anything else, for the system's opener if
+    /// [`crate::external_links::is_external_url`] allows it.
     External(String),
 }
 

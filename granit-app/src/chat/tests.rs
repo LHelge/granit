@@ -186,6 +186,53 @@ fn a_clicked_wiki_link_opens_its_note(cx: &mut TestAppContext) {
     assert_eq!(app.active_note(cx).as_deref(), Some("cars"));
 }
 
+/// Show `reply` as the running reply, a single link that fills the
+/// transcript's first line, click on its first characters and return what
+/// the system was asked to open.
+fn click_link_in_reply(reply: &str, cx: &mut TestAppContext) -> Option<String> {
+    let (_dir, app, chat) = start(cx);
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx);
+        chat.on_reply_text(reply, cx);
+    });
+    settle(&app, cx);
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    let bounds = window
+        .debug_bounds("chat-conversation")
+        .expect("the conversation is drawn");
+    // Past the conversation's padding, on the link's first glyphs.
+    window.simulate_click(
+        bounds.origin + point(px(22.), px(20.)),
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    window.opened_url()
+}
+
+#[gpui::test]
+fn a_clicked_web_link_in_a_reply_opens(cx: &mut TestAppContext) {
+    assert_eq!(
+        click_link_in_reply("[the example site](https://example.com)", cx).as_deref(),
+        Some("https://example.com")
+    );
+}
+
+#[gpui::test]
+fn a_clicked_file_link_in_a_reply_opens_nothing(cx: &mut TestAppContext) {
+    assert_eq!(
+        click_link_in_reply("[the password file](file:///etc/passwd)", cx),
+        None
+    );
+}
+
+#[gpui::test]
+fn a_clicked_custom_scheme_link_in_a_reply_opens_nothing(cx: &mut TestAppContext) {
+    assert_eq!(
+        click_link_in_reply("[open the project](VSCODE://file/etc/passwd)", cx),
+        None
+    );
+}
+
 #[gpui::test]
 fn changing_the_mode_mid_stream_cancels_the_reply_and_resets_the_agent(cx: &mut TestAppContext) {
     let (dir, app, chat) = start(cx);

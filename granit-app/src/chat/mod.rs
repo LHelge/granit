@@ -6,7 +6,9 @@
 //! selection can run across messages. `[[wiki-links]]` are rewritten to
 //! `wiki:` links on the stream ([`wiki_links`], deciding links and code with
 //! granit-core's parser) and resolved against the cave ([`links`]); clicking
-//! one emits [`ChatEvent::OpenNote`], which the workspace handles. Broken
+//! one emits [`ChatEvent::OpenNote`], which the workspace handles. Any other
+//! link goes through [`crate::external_links`], so only web and mail links
+//! the model writes are opened. Broken
 //! links are drawn as plain text, task-list checkboxes are not clickable,
 //! and raw HTML shows as text.
 //!
@@ -81,6 +83,7 @@ use crate::cave_ops;
 use crate::chat_ops;
 use crate::config_ops::{self, ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
+use crate::external_links;
 use crate::host::Host;
 use crate::resize::PanelResize;
 use crate::review_ops;
@@ -1496,10 +1499,12 @@ impl ChatPanel {
                     this.update(cx, |_, cx| cx.emit(ChatEvent::OpenNote { slug, anchor }))
                         .ok();
                 }
-                LinkTarget::External(url) => cx.open_url(&url),
+                // The model writes these links: only web and mail open.
+                LinkTarget::External(url) => external_links::open(&url, cx),
             });
         // `scrollable` needs a parent with a definite height.
         div()
+            .debug_selector(|| "chat-conversation".into())
             .flex_1()
             .min_h_0()
             .px(px(14.))
