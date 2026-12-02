@@ -44,6 +44,19 @@ impl Cave {
         Ok(templates)
     }
 
+    /// The templates offered for a new note, sorted as
+    /// [`Cave::list_templates`]: every template except the daily-note one
+    /// (`daily`, the config's `daily_note_template_slug`), which daily notes
+    /// use on their own.
+    pub fn templates_for_new_notes(
+        &self,
+        daily: Option<&str>,
+    ) -> Result<Vec<DocumentMeta>, CaveError> {
+        let mut templates = self.list_templates()?;
+        templates.retain(|template| daily != Some(template.slug.as_str()));
+        Ok(templates)
+    }
+
     /// The path of the template `slug`: [`CaveError::InvalidName`] for a
     /// name that is no template name, [`CaveError::TemplateNotFound`] when
     /// there is no such template.
@@ -291,6 +304,26 @@ pub(super) fn render_template_body(
 #[cfg(test)]
 mod tests {
     use crate::cave::{Cave, CaveError};
+
+    #[test]
+    fn new_notes_are_offered_every_template_but_the_daily_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        for name in ["meeting", "daily", "idea"] {
+            cave.create_template(name).unwrap();
+        }
+        let slugs = |daily| -> Vec<String> {
+            cave.templates_for_new_notes(daily)
+                .unwrap()
+                .into_iter()
+                .map(|meta| meta.slug)
+                .collect()
+        };
+
+        assert_eq!(slugs(Some("daily")), ["idea", "meeting"]);
+        assert_eq!(slugs(None), ["daily", "idea", "meeting"]);
+        assert_eq!(slugs(Some("gone")), ["daily", "idea", "meeting"]);
+    }
 
     #[test]
     fn test_daily_note_slugs_are_the_dated_notes_in_the_folder() {

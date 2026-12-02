@@ -10,14 +10,13 @@ use gpui_kit::component::{
     h_flex, input::Input, list::ListItem, tree::TreeEntry, ActiveTheme, Icon, IconName, Sizable,
 };
 
-use granit_core::cave::DocumentMeta;
+use granit_core::cave::{parent_folder, DocumentMeta};
 
 use super::{
     tree_model::{FolderRole, ItemKind},
     ClickKind, Entry, Explorer,
 };
 use crate::assets::{note_icon_path, AppIcon};
-use crate::cave_ops::parent_of;
 use crate::ui;
 
 const INDENT: f32 = 16.;
@@ -264,7 +263,7 @@ fn render_row(
         Entry::Folder(path) => Some(path.clone()),
         Entry::Note(_) => meta
             .as_ref()
-            .and_then(|meta| parent_of(&meta.relative_path).map(str::to_string)),
+            .and_then(|meta| parent_folder(&meta.relative_path).map(str::to_string)),
     };
     let label = match dragged.len() {
         0 | 1 => item.label.clone(),

@@ -192,6 +192,14 @@ impl Cave {
         Ok(notes)
     }
 
+    /// The notes marked `favorite` in their frontmatter, sorted as
+    /// [`Cave::list_notes`] sorts them. Every note's frontmatter is read.
+    pub fn list_favorites(&self) -> Result<Vec<DocumentMeta>, CaveError> {
+        let mut notes = self.list_notes()?;
+        notes.retain(|meta| meta.favorite.unwrap_or(false));
+        Ok(notes)
+    }
+
     /// How many notes the cave has, answered from the in-memory index
     /// without touching the disk.
     pub fn note_count(&self) -> usize {
@@ -691,6 +699,26 @@ mod tests {
     use crate::cave::{Cave, CaveError};
     use granit_types::AppConfig;
     use std::path::Path;
+
+    #[test]
+    fn list_favorites_keeps_only_the_notes_marked_favorite() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("b.md"), "---\nfavorite: true\n---\nx").unwrap();
+        std::fs::write(dir.path().join("sub/A.md"), "---\nfavorite: true\n---\n").unwrap();
+        std::fs::write(dir.path().join("c.md"), "---\nfavorite: false\n---\n").unwrap();
+        std::fs::write(dir.path().join("d.md"), "plain").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.ensure_scanned().unwrap();
+
+        let slugs: Vec<String> = cave
+            .list_favorites()
+            .unwrap()
+            .into_iter()
+            .map(|meta| meta.slug)
+            .collect();
+        assert_eq!(slugs, ["A", "b"]);
+    }
 
     #[test]
     fn appending_leaves_exactly_one_blank_line_in_the_note_line_ending() {

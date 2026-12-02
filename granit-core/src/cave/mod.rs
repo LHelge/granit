@@ -17,7 +17,10 @@ mod todos;
 
 pub use conversation::{HeldWith, SavedConversation};
 pub use error::CaveError;
-pub use folders::{path_in_folder, same_folder, FolderContents};
+pub use folders::{
+    ancestor_folders, entry_name, parent_folder, path_below_folder, path_in_folder, same_folder,
+    FolderContents,
+};
 use granit_types::AppConfig;
 pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;

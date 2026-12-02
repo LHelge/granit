@@ -32,7 +32,7 @@ use gpui_kit::component::{
     tree::{tree, TreeEntry, TreeEvent, TreeState},
     ActiveTheme, Icon,
 };
-use granit_core::cave::{CaveError, DocumentMeta};
+use granit_core::cave::{ancestor_folders, entry_name, path_below_folder, CaveError, DocumentMeta};
 use log::warn;
 
 use crate::assets::{note_icon_path, AppIcon};
@@ -41,8 +41,8 @@ use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::ui;
 use tree_model::{
-    ancestor_folders, build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs,
-    FolderRole, ItemKind, SpecialFolders, TreeNode,
+    build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs, FolderRole, ItemKind,
+    SpecialFolders, TreeNode,
 };
 
 /// How a click on a note row changes the selection.
@@ -100,7 +100,7 @@ impl Entry {
     fn name(&self) -> &str {
         match self {
             Entry::Note(slug) => slug,
-            Entry::Folder(path) => path.rsplit_once('/').map_or(path, |(_, name)| name),
+            Entry::Folder(path) => entry_name(path),
         }
     }
 }
@@ -388,9 +388,8 @@ impl Explorer {
                 !expanded
                     && self.pending.iter().any(|slug| {
                         self.notes.get(slug).is_some_and(|meta| {
-                            meta.relative_path
-                                .strip_prefix(path.as_str())
-                                .is_some_and(|rest| rest.starts_with('/'))
+                            path_below_folder(&meta.relative_path, path)
+                                .is_some_and(|rest| !rest.is_empty())
                         })
                     })
             }
@@ -688,16 +687,20 @@ impl Explorer {
 
     /// Keep a renamed or moved folder (and its subfolders) expanded.
     fn follow_folder(&mut self, old: &str, new: &str, cx: &mut Context<Self>) {
-        let old_prefix = format!("{old}/");
-        let moved: Vec<String> = self
+        let moved: Vec<(String, String)> = self
             .expanded
             .iter()
-            .filter(|path| *path == old || path.starts_with(&old_prefix))
-            .cloned()
+            .filter_map(|path| {
+                let new_path = match path_below_folder(path, old)? {
+                    "" => new.to_string(),
+                    rest => format!("{new}/{rest}"),
+                };
+                Some((path.clone(), new_path))
+            })
             .collect();
-        for path in moved {
+        for (path, new_path) in moved {
             self.expanded.remove(&path);
-            self.expanded.insert(format!("{new}{}", &path[old.len()..]));
+            self.expanded.insert(new_path);
         }
         self.refresh(cx);
     }

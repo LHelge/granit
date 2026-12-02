@@ -1,3 +1,10 @@
+//! The cave's folders: creating, renaming, moving and deleting them (each
+//! reports its result, so a caller derives no path of its own), what a
+//! folder holds, and the cave-relative path arithmetic the app shares
+//! ([`parent_folder`], [`entry_name`], [`ancestor_folders`],
+//! [`path_below_folder`]) beside the case-insensitive matching of a folder
+//! a user typed ([`path_in_folder`], [`same_folder`]).
+
 use super::helpers::{validate_folder_path, validate_name};
 use super::{Cave, CaveError};
 use std::path::Path;
@@ -38,6 +45,45 @@ pub fn same_folder(path: &str, folder: &str) -> bool {
     !folder.is_empty() && path_parts(path).eq(folder)
 }
 
+/// The folder holding the cave-relative, `/`-separated `path` (as the cave
+/// reports a note's or a folder's path), `None` for an entry at the cave
+/// root: `"a/b/note.md"` gives `"a/b"`.
+pub fn parent_folder(path: &str) -> Option<&str> {
+    path.rsplit_once('/').map(|(parent, _)| parent)
+}
+
+/// The last component of the cave-relative, `/`-separated `path`, the name
+/// a note file or folder has in its parent: `"a/b"` gives `"b"`.
+pub fn entry_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
+/// The folders holding the cave-relative, `/`-separated `path`, outermost
+/// first: `"a/b/note.md"` gives `["a", "a/b"]`, an entry at the root none.
+pub fn ancestor_folders(path: &str) -> Vec<String> {
+    let mut folders = Vec::new();
+    let mut end = 0;
+    while let Some(ix) = path[end..].find('/') {
+        end += ix;
+        folders.push(path[..end].to_string());
+        end += 1;
+    }
+    folders
+}
+
+/// What is left of the cave-relative, `/`-separated `path` below the folder
+/// `folder`: `Some("")` when `path` is `folder` itself, `Some("x/y.md")`
+/// for `folder/x/y.md`, `None` when it lies outside. Unlike
+/// [`path_in_folder`], which matches a folder a user typed, both are paths
+/// as the cave reports them, so they are compared exactly (`brain` does not
+/// hold `Brain/x.md`, nor `brainstorm/x.md`).
+pub fn path_below_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    match path.strip_prefix(folder)? {
+        "" => Some(""),
+        rest => rest.strip_prefix('/'),
+    }
+}
+
 /// The components of a cave-relative path, lowercased, without empty and
 /// `.` ones.
 fn path_parts(path: &str) -> impl Iterator<Item = String> + '_ {
@@ -72,7 +118,8 @@ impl Cave {
     /// Create a subdirectory within the cave.
     ///
     /// `path` is a relative path from the cave root (e.g. `Path::new("notes")` or `Path::new("projects/2026")`).
-    pub fn create_folder(&mut self, path: &Path) -> Result<(), CaveError> {
+    /// Returns the new folder's cave-relative path, with `/` separators.
+    pub fn create_folder(&mut self, path: &Path) -> Result<String, CaveError> {
         validate_folder_path(path)?;
         let abs = self.path.join(path);
         self.check_containment(&abs)?;
@@ -82,27 +129,32 @@ impl Cave {
             ));
         }
         std::fs::create_dir_all(&abs)?;
-        Ok(())
+        Ok(self.slash_path(&abs))
     }
 
-    /// Delete a folder and all notes within it.
+    /// Delete a folder and all notes within it, at any depth.
     ///
     /// `path` is a relative path from the cave root (e.g. `Path::new("notes")` or `Path::new("projects/2026")`).
-    /// All notes indexed under this folder are removed from the cave index before deletion.
-    pub fn delete_folder(&mut self, path: &Path) -> Result<(), CaveError> {
+    /// The notes it held leave the cave's indexes and their staged edits
+    /// are dropped. Returns their slugs, sorted as [`Cave::list_notes`]
+    /// sorts them.
+    pub fn delete_folder(&mut self, path: &Path) -> Result<Vec<String>, CaveError> {
         let abs = self.existing_folder(path)?;
         // Filesystem first — only update the index after the delete succeeds.
         std::fs::remove_dir_all(&abs)?;
         let pending = self.pending.clone();
+        let mut removed = Vec::new();
         self.notes.retain(|slug, note_abs| {
             let keep = !note_abs.starts_with(&abs);
             if !keep {
                 pending.lock().reject_all(slug);
+                removed.push(slug.clone());
             }
             keep
         });
         self.rebuild_link_indexes();
-        Ok(())
+        removed.sort_by_key(|slug| slug.to_lowercase());
+        Ok(removed)
     }
 
     /// What deleting the folder `path` would remove, which is everything
@@ -169,24 +221,25 @@ impl Cave {
     ///
     /// `source` is the relative path of the folder to move.
     /// `destination` is the relative path of the new parent directory (`None` = cave root).
-    /// [`Cave::relocate_folder`] with a new parent only.
+    /// [`Cave::relocate_folder`] with a new parent only: returns the
+    /// folder's new relative path, with `/` separators.
     pub fn move_folder(
         &mut self,
         source: &Path,
         destination: Option<&Path>,
-    ) -> Result<(), CaveError> {
+    ) -> Result<String, CaveError> {
         let parent = destination.unwrap_or(Path::new(""));
-        self.relocate_folder(source, None, Some(parent)).map(|_| ())
+        self.relocate_folder(source, None, Some(parent))
     }
 
     /// Rename a folder in-place (same parent directory, new name).
     ///
     /// `source` is the relative path of the folder to rename.
     /// `new_name` is the new name for the folder (just the final component, not a path).
-    /// [`Cave::relocate_folder`] with a new name only.
-    pub fn rename_folder(&mut self, source: &Path, new_name: &str) -> Result<(), CaveError> {
+    /// [`Cave::relocate_folder`] with a new name only: returns the folder's
+    /// new relative path, with `/` separators.
+    pub fn rename_folder(&mut self, source: &Path, new_name: &str) -> Result<String, CaveError> {
         self.relocate_folder(source, Some(new_name), None)
-            .map(|_| ())
     }
 
     /// Rename a folder, move it under another parent, or both, in one step:
@@ -269,8 +322,89 @@ impl Cave {
 
 #[cfg(test)]
 mod tests {
-    use crate::cave::{path_in_folder, same_folder, Cave, CaveError, ReviewPolicy};
+    use crate::cave::{
+        ancestor_folders, entry_name, parent_folder, path_below_folder, path_in_folder,
+        same_folder, Cave, CaveError, ReviewPolicy,
+    };
     use std::path::Path;
+
+    #[test]
+    fn a_path_splits_into_its_parent_and_its_name() {
+        assert_eq!(parent_folder("x/y/a.md"), Some("x/y"));
+        assert_eq!(parent_folder("a"), None);
+        assert_eq!(entry_name("x/y/a"), "a");
+        assert_eq!(entry_name("a"), "a");
+        assert_eq!(ancestor_folders("a/b/note.md"), ["a", "a/b"]);
+        assert!(ancestor_folders("note.md").is_empty());
+    }
+
+    #[test]
+    fn a_path_below_a_folder_is_matched_exactly_by_whole_components() {
+        assert_eq!(path_below_folder("brain", "brain"), Some(""));
+        assert_eq!(path_below_folder("brain/x.md", "brain"), Some("x.md"));
+        assert_eq!(path_below_folder("brain/a/x.md", "brain"), Some("a/x.md"));
+        for (path, folder) in [
+            ("brainstorm/x.md", "brain"),
+            ("Brain/x.md", "brain"),
+            ("x.md", "brain"),
+            ("work/brain/x.md", "brain"),
+        ] {
+            assert_eq!(path_below_folder(path, folder), None, "{path} in {folder}");
+        }
+    }
+
+    #[test]
+    fn create_folder_returns_its_slash_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("a")).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let path = cave
+            .create_folder(&Path::new("a").join("new-folder"))
+            .unwrap();
+        assert_eq!(path, "a/new-folder");
+    }
+
+    #[test]
+    fn rename_and_move_folder_return_the_new_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("a/src")).unwrap();
+        std::fs::create_dir(dir.path().join("dest")).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        assert_eq!(
+            cave.rename_folder(Path::new("a/src"), "Src").unwrap(),
+            "a/Src"
+        );
+        assert_eq!(
+            cave.move_folder(Path::new("a/Src"), Some(Path::new("dest")))
+                .unwrap(),
+            "dest/Src"
+        );
+        assert_eq!(
+            cave.move_folder(Path::new("dest/Src"), None).unwrap(),
+            "Src"
+        );
+    }
+
+    #[test]
+    fn delete_folder_returns_the_notes_it_removed_at_any_depth() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["gone/b.md", "gone/deep/A.md", "gone-not/c.md", "d.md"] {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        cave.ensure_scanned().unwrap();
+        cave.stage_note_body("b", "y").unwrap();
+
+        let removed = cave.delete_folder(Path::new("gone")).unwrap();
+        assert_eq!(removed, ["A", "b"]);
+        assert!(!cave.pending_edits().lock().contains("b"));
+        assert!(cave.read_note("c").is_ok());
+        assert!(cave.read_note("d").is_ok());
+    }
 
     #[test]
     fn a_folder_is_the_same_by_its_whole_path_ignoring_case() {

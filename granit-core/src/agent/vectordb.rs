@@ -451,7 +451,7 @@ impl CaveVectorIndex {
     }
 
     /// Re-embed a single note after it has been saved or created.
-    pub async fn update_note(&self, slug: &str) {
+    pub(crate) async fn update_note(&self, slug: &str) {
         if self.is_cancelled() {
             debug!("skipping embedding update for {slug}: index superseded");
             return;
@@ -536,7 +536,7 @@ impl CaveVectorIndex {
     }
 
     /// Remove the embedding for a deleted note.
-    pub async fn remove_note(&self, slug: &str) {
+    async fn remove_note(&self, slug: &str) {
         if self.is_cancelled() {
             debug!("skipping embedding removal for {slug}: index superseded");
             return;
