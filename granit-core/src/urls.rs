@@ -1,10 +1,10 @@
 //! URLs of the `granit://` custom URI scheme, and the path encoding the
 //! presentation server's URLs share with them.
 //!
-//! Rendered markdown (`Markdown::render`, the clipboard export) links note
-//! images through `granit://` cave URLs. Serving them was the Tauri app's
-//! job; the GPUI app serves none of them (it reads note images from disk
-//! itself), and this module only builds them. The presentation page does not
+//! Slides rendered with an image base but no URL prefix link note images
+//! through `granit://` cave URLs. Serving them was the Tauri app's job; the
+//! GPUI app serves none of them (it reads note images from disk itself),
+//! and this module only builds them. The presentation page does not
 //! use them: the presentation server ([`crate::present`]) links its images
 //! and template CSS as http URLs of its own routes.
 //!

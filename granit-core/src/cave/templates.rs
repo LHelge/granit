@@ -155,72 +155,6 @@ impl Cave {
         Ok(template_meta_with_icon(&new_abs))
     }
 
-    /// Update a template's filename, content, and optionally tags and icon in one operation.
-    pub fn update_template(
-        &mut self,
-        old_slug: &str,
-        new_name: &str,
-        content: &str,
-        tags: Option<Vec<String>>,
-        icon: Option<String>,
-    ) -> Result<DocumentMeta, CaveError> {
-        let new_name = normalize_note_name(new_name);
-        validate_name(old_slug)?;
-        validate_name(new_name)?;
-
-        let old_abs = self
-            .templates
-            .get(old_slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(old_slug.to_string()))?
-            .clone();
-
-        let (final_abs, renamed) = if old_slug != new_name {
-            let new_filename = ensure_md_extension(new_name);
-            let new_abs = old_abs
-                .parent()
-                .unwrap_or(Path::new(""))
-                .join(&new_filename);
-
-            if self.templates.contains_key(new_name) {
-                return Err(CaveError::TemplateAlreadyExists(new_filename));
-            }
-
-            std::fs::rename(&old_abs, &new_abs)?;
-            (new_abs, true)
-        } else {
-            (old_abs.clone(), false)
-        };
-
-        let existing_raw = std::fs::read_to_string(&final_abs)?;
-        let updated =
-            crate::markdown::Markdown::rebuild(&existing_raw, content, tags, icon, None, None);
-        let written = if updated == existing_raw {
-            Ok(())
-        } else {
-            write_atomic(&final_abs, updated.as_str())
-        };
-        if let Err(e) = written {
-            if renamed {
-                if let Err(rollback_err) = std::fs::rename(&final_abs, &old_abs) {
-                    return Err(CaveError::Io(format!(
-                        "failed to write updated template after rename: {e}; rollback also failed: {rollback_err}"
-                    )));
-                }
-            }
-            return Err(e.into());
-        }
-
-        if renamed {
-            self.templates.remove(old_slug);
-            self.templates
-                .insert(new_name.to_string(), final_abs.clone());
-        }
-
-        let mut meta = template_meta_from_path(&final_abs);
-        meta.icon = crate::markdown::Markdown::new(&updated).icon();
-        Ok(meta)
-    }
-
     /// Apply one header edit (a tag or the icon) to the template `slug`,
     /// keeping its body as it is on disk. Templates have no favorite flag,
     /// so [`super::HeaderEdit::Favorite`] changes nothing; an edit that
@@ -428,30 +362,6 @@ mod tests {
         let templates = cave.list_templates().unwrap();
         assert_eq!(templates.len(), 1);
         assert_eq!(templates[0].slug, "sample");
-    }
-
-    #[test]
-    fn test_update_template_renames_and_preserves_frontmatter() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.create_template("daily-template").unwrap();
-        let meta = cave
-            .update_template(
-                "daily-template",
-                "renamed-template",
-                "# Body\n",
-                Some(vec!["journal".to_string()]),
-                Some("Star".to_string()),
-            )
-            .unwrap();
-        let template = cave.read_template("renamed-template").unwrap();
-        let raw = cave.read_template_raw("renamed-template").unwrap();
-
-        assert_eq!(meta.slug, "renamed-template");
-        assert_eq!(template.content, "# Body\n");
-        assert_eq!(template.meta.icon.as_deref(), Some("Star"));
-        assert!(raw.contains("journal"));
     }
 
     #[test]

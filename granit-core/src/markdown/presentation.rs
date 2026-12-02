@@ -42,7 +42,7 @@
 //! separator needs a blank line before it.
 //!
 //! The split also tells which slide a body byte offset (the editor's caret)
-//! is in: [`Markdown::slide_at`] / [`DeckBody::slide_at`], from each kept
+//! is in: [`DeckBody::slide_at`], from each kept
 //! slide's [`Slide::end`]. An offset on a separator belongs to the slide it
 //! closes, one in a dropped empty slide to the next kept slide (the last
 //! one after it).
@@ -68,8 +68,8 @@
 //! are the slide's custom properties and whose ids are scoped by a
 //! per-deck diagram id (`mermaid-<hash of the source>`, `-2` … for a
 //! repeat); one that does not render stays the plain code block. The page
-//! loads no script but its own. GitHub alerts (`> [!NOTE]` …) render with the note
-//! reader's markup: `<div class="markdown-alert markdown-alert-<type>">`
+//! loads no script but its own. GitHub alerts (`> [!NOTE]` …) render as
+//! `<div class="markdown-alert markdown-alert-<type>">`
 //! starting with `<p class="markdown-alert-title">` (an inline SVG icon and
 //! the type's name), then the alert's content; plain blockquotes stay
 //! `<blockquote>`, nested either way.
@@ -210,7 +210,7 @@ pub struct Slide {
     /// separator that closes it, or the body's end for the last slide. The
     /// slide holds the body bytes from the previous slide's `end` up to this
     /// one, dropped empty slides before it included (see
-    /// [`Markdown::slide_at`]). Not part of [`Slide::hash`].
+    /// [`DeckBody::slide_at`]). Not part of [`Slide::hash`].
     pub end: usize,
 }
 
@@ -250,24 +250,6 @@ impl Markdown<'_> {
             last.end = body.len();
         }
         slides
-    }
-
-    /// The index of the slide holding the body byte `offset` (an editor
-    /// caret), from the same split as [`Self::render_slides`]: an offset in
-    /// a dropped empty slide belongs to the next kept one, an offset on a
-    /// separator to the slide it closes. `None` for a body without slides.
-    pub fn slide_at(&self, offset: usize) -> Option<usize> {
-        slide_index(&self.render_slides(), offset)
-    }
-
-    /// Assemble the standalone presentation page.
-    ///
-    /// `title` becomes the document title and `template_css_href` the URL of
-    /// the template stylesheet linked after the base stylesheet. The deck's
-    /// dates come from this document's own frontmatter.
-    pub fn render_presentation(&self, title: &str, template_css_href: &str) -> String {
-        self.render_deck(title, self.frontmatter())
-            .page(template_css_href)
     }
 
     /// Render the deck the page's `<body>` holds: the slides of this
@@ -311,26 +293,21 @@ pub struct DeckBody {
     pub slides: Vec<Slide>,
 }
 
-/// The index among `slides` (as [`Markdown::render_slides`] returns them)
-/// of the slide holding the body byte `offset`: the first whose
-/// [`Slide::end`] lies past it, else the last. `None` without slides.
-fn slide_index(slides: &[Slide], offset: usize) -> Option<usize> {
-    if slides.is_empty() {
-        return None;
-    }
-    Some(
-        slides
-            .iter()
-            .position(|slide| offset < slide.end)
-            .unwrap_or(slides.len() - 1),
-    )
-}
-
 impl DeckBody {
-    /// The index of the slide holding the body byte `offset` (see
-    /// [`Markdown::slide_at`]), `None` for a deck without slides.
+    /// The index of the slide holding the body byte `offset` (an editor
+    /// caret): an offset in a dropped empty slide belongs to the next kept
+    /// one, an offset on a separator to the slide it closes, one past the
+    /// end to the last. `None` for a deck without slides.
     pub fn slide_at(&self, offset: usize) -> Option<usize> {
-        slide_index(&self.slides, offset)
+        if self.slides.is_empty() {
+            return None;
+        }
+        Some(
+            self.slides
+                .iter()
+                .position(|slide| offset < slide.end)
+                .unwrap_or(self.slides.len() - 1),
+        )
     }
 
     /// The `<section>`s of the slides, the one at `active` with the
@@ -614,7 +591,7 @@ fn render_slide(
                 lang.into(),
             )))]
         }
-        // GitHub alerts render as the note reader's boxes.
+        // GitHub alerts render as boxes (`alert_open_html`).
         Event::Start(Tag::BlockQuote(kind)) => {
             quotes.push(kind.is_some());
             match kind {
@@ -747,7 +724,7 @@ mod tests {
     #[test]
     fn test_slide_at_maps_offsets_to_the_slide_holding_them() {
         let md = "# One\n\ntext\n\n---\n\n# Two\n\n---\n\n# Three\n";
-        let doc = Markdown::new(md);
+        let doc = Markdown::new(md).render_deck("t", None);
         let at = |needle: &str| md.find(needle).unwrap();
         assert_eq!(doc.slide_at(0), Some(0), "the body's start");
         assert_eq!(doc.slide_at(at("text")), Some(0));
@@ -764,7 +741,7 @@ mod tests {
     #[test]
     fn test_slide_at_ignores_separators_in_code_and_tables() {
         let md = "# One\n\n```\n---\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\n# Two\n";
-        let doc = Markdown::new(md);
+        let doc = Markdown::new(md).render_deck("t", None);
         assert_eq!(doc.slide_at(md.find("|---|").unwrap()), Some(0));
         assert_eq!(doc.slide_at(md.find("```\n---").unwrap() + 4), Some(0));
         assert_eq!(doc.slide_at(md.find("| 1 |").unwrap()), Some(0));
@@ -775,14 +752,19 @@ mod tests {
     fn test_slide_at_maps_an_empty_slide_to_the_next_kept_one() {
         // Slides: (empty) | One | (comment only) | Two | (empty)
         let md = "\n\n---\n\n# One\n\n---\n\n<!-- notes -->\n\n---\n\n# Two\n\n---\n\n";
-        let doc = Markdown::new(md);
-        assert_eq!(doc.render_slides().len(), 2);
+        let doc = Markdown::new(md).render_deck("t", None);
+        assert_eq!(doc.slides.len(), 2);
         assert_eq!(doc.slide_at(0), Some(0), "leading empty slide");
         assert_eq!(doc.slide_at(md.find("<!--").unwrap()), Some(1));
         assert_eq!(doc.slide_at(md.find("# Two").unwrap()), Some(1));
         assert_eq!(doc.slide_at(md.len() - 1), Some(1), "trailing empty slide");
-        assert_eq!(Markdown::new("").slide_at(0), None);
-        assert_eq!(Markdown::new("---\n\n---\n").slide_at(3), None);
+        assert_eq!(Markdown::new("").render_deck("t", None).slide_at(0), None);
+        assert_eq!(
+            Markdown::new("---\n\n---\n")
+                .render_deck("t", None)
+                .slide_at(3),
+            None
+        );
     }
 
     #[test]
@@ -791,9 +773,10 @@ mod tests {
         let doc = Markdown::new(md);
         let body = doc.body();
         assert!(body.starts_with("# One"), "{body}");
-        assert_eq!(doc.slide_at(0), Some(0));
-        assert_eq!(doc.slide_at(body.find("# Two").unwrap()), Some(1));
-        // The deck the server keeps maps the same way.
+        let full = doc.render_deck("t", None);
+        assert_eq!(full.slide_at(0), Some(0));
+        assert_eq!(full.slide_at(body.find("# Two").unwrap()), Some(1));
+        // The deck the server keeps, of the body alone, maps the same way.
         let deck = Markdown::body_only(body).render_deck("t", None);
         assert_eq!(deck.slide_at(body.find("# Two").unwrap()), Some(1));
         // The end is no part of the hash: a slide that moved keeps it.
@@ -894,7 +877,7 @@ mod tests {
         // Reserved and malformed names are dropped; duplicates collapse.
         assert_eq!(slides[2].classes, vec!["two-column", "ok_1"]);
 
-        let page = Markdown::new(md).render_presentation("t", "t.css");
+        let page = Markdown::new(md).render_deck("t", None).page("t.css");
         assert!(
             page.contains(r#"<section class="slide active section dark" data-index="0""#),
             "got: {page}"
@@ -977,7 +960,7 @@ mod tests {
     // ── Components: boxes and layouts ─────────────────────────────────
 
     #[test]
-    fn test_alerts_render_with_the_note_readers_markup() {
+    fn test_alerts_render_as_markdown_alert_boxes() {
         let types = [
             ("NOTE", BlockQuoteKind::Note, "note"),
             ("TIP", BlockQuoteKind::Tip, "tip"),
@@ -997,15 +980,13 @@ mod tests {
             );
             assert!(
                 html.starts_with(&open),
-                "{tag}: the reader's opening markup, got: {html}"
+                "{tag}: the alert's opening markup, got: {html}"
             );
             assert!(
                 html.contains("<p>Mind <strong>this</strong>.</p>\n</div>"),
                 "got: {html}"
             );
             assert!(!html.contains("blockquote"), "got: {html}");
-            // The same markup as the note reader.
-            assert!(Markdown::new(&md).render_html().contains(&open));
         }
     }
 
@@ -1221,10 +1202,8 @@ mod tests {
     #[test]
     fn test_highlighting_is_for_slides_only_and_in_the_hash() {
         let md = "```rust\nfn main() {}\n```\n";
-        // The note reader and the clipboard export are unchanged.
-        let doc = Markdown::new(md);
-        assert!(!doc.render_html().contains("tok-"));
-        assert!(!doc.render_for_export().contains("tok-"));
+        // The clipboard export is unchanged.
+        assert!(!Markdown::new(md).render_for_export().contains("tok-"));
         // The hash covers the highlighted output: the same code in another
         // language highlights differently and hashes differently.
         let rust = Markdown::new(md).render_deck("t", None);
@@ -1310,12 +1289,11 @@ mod tests {
             !svg.contains("<script") && !svg.contains("foreignObject"),
             "{svg}"
         );
-        let page = doc.render_presentation("talk", "t.css");
+        let page = doc.render_deck("talk", None).page("t.css");
         assert_eq!(page.matches("<script").count(), 1, "the page's own");
         assert!(!page.contains("<script src="), "got: {page}");
         assert!(!page.contains("granit://"), "got: {page}");
-        // The note reader and the clipboard export are unchanged.
-        assert!(!doc.render_html().contains("<svg"));
+        // The clipboard export is unchanged.
         assert!(!doc.render_for_export().contains("<svg"));
     }
 
@@ -1634,7 +1612,8 @@ mod tests {
     #[test]
     fn test_page_dom_contract() {
         let page = Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three\n")
-            .render_presentation("My <Talk>", "granit://localhost/presentation/dark.css");
+            .render_deck("My <Talk>", None)
+            .page("granit://localhost/presentation/dark.css");
 
         assert!(page.starts_with("<!DOCTYPE html>"), "got: {page}");
         assert!(
@@ -1721,7 +1700,10 @@ mod tests {
     #[test]
     fn test_page_exposes_dates_and_escapes_strings() {
         let md = "---\ncreated_at: \"2026-09-01T10:00:00Z\"\nmodified_at: \"2026-09-09T10:00:00Z\"\n---\n# It's \"quoted\" \\ back\n";
-        let page = Markdown::new(md).render_presentation("Bob's talk", "t.css");
+        let doc = Markdown::new(md);
+        let page = doc
+            .render_deck("Bob's talk", doc.frontmatter())
+            .page("t.css");
         assert!(
             page.contains(r#"--deck-title: 'Bob\'s talk'"#),
             "got: {page}"
@@ -1746,7 +1728,7 @@ mod tests {
 
     #[test]
     fn test_page_escapes_template_href() {
-        let page = Markdown::new("x").render_presentation("t", "a\"b<c");
+        let page = Markdown::new("x").render_deck("t", None).page("a\"b<c");
         assert!(page.contains(r#"href="a&quot;b&lt;c""#), "got: {page}");
     }
 

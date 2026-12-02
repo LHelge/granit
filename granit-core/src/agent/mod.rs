@@ -86,8 +86,9 @@ impl std::fmt::Debug for Agent {
 }
 
 impl Agent {
-    /// Build a provider-agnostic agent from the provided config and shared cave handle.
-    pub fn from_config(
+    /// [`Self::from_config_probed`] without a probe, for tests.
+    #[cfg(test)]
+    pub(crate) fn from_config(
         config: &AgentConfig,
         cave: SharedCave,
         vector_index: Option<CaveVectorIndex>,
@@ -95,10 +96,11 @@ impl Agent {
         Self::from_config_probed(config, cave, vector_index, None)
     }
 
-    /// [`Self::from_config`], with what the Ollama daemon said of the
-    /// model's reasoning (`probed`, see [`reasoning::probe_reasoning`]),
-    /// which decides what the effort sends for a model rig's catalog does
-    /// not describe.
+    /// Build a provider-agnostic agent from the provided config and shared
+    /// cave handle, with what the Ollama daemon said of the model's
+    /// reasoning (`probed`, see [`reasoning::probe_reasoning`]), which
+    /// decides what the effort sends for a model rig's catalog does not
+    /// describe.
     pub fn from_config_probed(
         config: &AgentConfig,
         cave: SharedCave,

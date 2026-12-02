@@ -48,9 +48,6 @@ pub enum CaveError {
     #[error("Note {0} has no presentation template set")]
     NoPresentation(String),
 
-    #[error("Window error: {0}")]
-    Window(String),
-
     #[error("Task not found: {0}")]
     TaskNotFound(String),
 
@@ -91,9 +88,6 @@ pub enum CaveError {
     #[error("Template render error: {0}")]
     TemplateRender(String),
 
-    #[error("Clipboard error: {0}")]
-    Clipboard(String),
-
     /// A review operation on the agent's staged edits failed.
     #[error(transparent)]
     Pending(#[from] super::pending::PendingError),
@@ -114,14 +108,5 @@ impl From<serde_yml::Error> for CaveError {
 impl From<tera::Error> for CaveError {
     fn from(e: tera::Error) -> Self {
         CaveError::TemplateRender(e.to_string())
-    }
-}
-
-impl serde::Serialize for CaveError {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        serializer.serialize_str(&self.to_string())
     }
 }

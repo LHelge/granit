@@ -443,7 +443,7 @@ pub fn build_toolset(
 
     // Web search through Brave, when a key is set; without one the
     // provider's own search, if it has one, is added to the agent instead
-    // (`Agent::from_config`), since the provider runs it.
+    // (`Agent::from_config_probed`), since the provider runs it.
     if web_search_source(config) == Some(WebSearchSource::Brave) {
         match WebSearchTool::new(&config.tool_config.web_search) {
             Ok(tool) => server = server.tool(tool),
