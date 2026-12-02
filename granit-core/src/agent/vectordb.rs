@@ -7,8 +7,9 @@ use log::{debug, info, warn};
 use parking_lot::Mutex;
 use tokio::sync::RwLock;
 
+use crate::cave::CaveError;
 use crate::markdown::{Markdown, Passage};
-use crate::state::SharedCave;
+use crate::state::{with_shared_cave, SharedCave};
 
 use super::AgentError;
 
@@ -131,8 +132,9 @@ impl CaveVectorIndex {
     /// exists and the model name matches. Does **not** rebuild — call
     /// [`rebuild`] afterwards (typically on a background task).
     ///
-    /// Must be called from within a tokio runtime (an async task or a
-    /// `spawn_blocking` closure); debounced updates are spawned on it.
+    /// Blocking (it loads the model and reads the cache): call it from a
+    /// `spawn_blocking` closure, whose runtime debounced updates are then
+    /// spawned on.
     pub fn new(
         cave: SharedCave,
         model_name: &str,
@@ -157,6 +159,8 @@ impl CaveVectorIndex {
         };
         info!("embedding model loaded in {:.1?}", t0.elapsed());
 
+        // Only the cave's path is read, which needs no scan, so the cave is
+        // locked directly rather than through `with_shared_cave`.
         let cache_path = {
             let guard = cave.lock();
             let cave_ref = guard.as_ref().ok_or_else(|| {
@@ -266,71 +270,51 @@ impl CaveVectorIndex {
             entries.iter().map(|(k, v)| (k.clone(), v.mtime)).collect()
         };
 
-        let (slugs_with_mtimes, notes_to_embed) = {
-            // Collect slug → mtime from the cave, and identify which need (re-)embedding.
-            let cave_guard = self.inner.cave.lock();
-            let cave = cave_guard.as_ref().ok_or(AgentError::Embedding(
-                "cave not open during rebuild".to_string(),
-            ))?;
-
-            let note_paths = cave.note_paths();
-
-            let mut slugs_with_mtimes: Vec<(String, SystemTime)> = Vec::new();
-            let mut need_embedding: Vec<(String, SystemTime)> = Vec::new();
-
-            for (slug, abs_path) in note_paths {
-                let mtime = file_mtime(abs_path);
-                slugs_with_mtimes.push((slug.clone(), mtime));
-
-                let needs_update = match cached_mtimes.get(slug.as_str()) {
-                    Some(existing) => *existing != mtime,
-                    None => true,
-                };
-
-                if needs_update {
-                    need_embedding.push((slug.clone(), mtime));
-                }
-            }
-
-            // Read the bodies of the notes that need embedding (still under
-            // the cave lock); they are split after it is released.
-            let bodies: Vec<(String, SystemTime, String)> = need_embedding
-                .into_iter()
-                .filter_map(|(slug, mtime)| {
-                    let doc = cave.read_note(&slug).ok()?;
-                    Some((slug, mtime, doc.content))
-                })
-                .collect();
-
-            (slugs_with_mtimes, bodies)
-        };
-
-        // Split on a blocking thread, outside the cave lock: two markdown
-        // passes per note add up over a whole cave. A superseded rebuild
+        // On a blocking thread: through `with_shared_cave` (so a cave not
+        // scanned yet is scanned, not taken for empty), stat every note and
+        // read the bodies of the new or changed ones under the cave lock,
+        // then split them into passages after it is released (two markdown
+        // passes per note add up over a whole cave). A superseded rebuild
         // stops between notes.
-        let notes_to_embed = tokio::task::spawn_blocking({
+        let scanned = tokio::task::spawn_blocking({
             let index = self.clone();
             move || {
-                let mut split = Vec::with_capacity(notes_to_embed.len());
-                for (slug, mtime, body) in notes_to_embed {
+                let (current_slugs, bodies) = with_shared_cave(&index.inner.cave, |cave| {
+                    let mut current_slugs = Vec::with_capacity(cave.note_paths().len());
+                    let mut bodies = Vec::new();
+                    for (slug, abs_path) in cave.note_paths() {
+                        let mtime = file_mtime(abs_path);
+                        current_slugs.push(slug.clone());
+                        if cached_mtimes.get(slug) == Some(&mtime) {
+                            continue;
+                        }
+                        match cave.read_note(slug) {
+                            Ok(doc) => bodies.push((slug.clone(), mtime, doc.content)),
+                            Err(e) => warn!("not embedding {slug}: failed to read note: {e}"),
+                        }
+                    }
+                    Ok((current_slugs, bodies))
+                })?;
+                let mut split = Vec::with_capacity(bodies.len());
+                for (slug, mtime, body) in bodies {
                     if index.is_cancelled() {
-                        return None;
+                        return Ok(None);
                     }
                     let passages = Markdown::passages(&body);
                     split.push((slug, mtime, passages));
                 }
-                Some(split)
+                Ok::<_, CaveError>(Some((current_slugs, split)))
             }
         })
         .await
-        .map_err(|e| AgentError::Embedding(format!("spawn_blocking panicked: {e}")))?;
-        let Some(notes_to_embed): Option<Vec<(String, SystemTime, Vec<Passage>)>> = notes_to_embed
-        else {
+        .map_err(|e| AgentError::Embedding(format!("spawn_blocking panicked: {e}")))?
+        .map_err(|e| AgentError::Embedding(format!("reading the cave failed: {e}")))?;
+        let Some((current_slugs, notes_to_embed)) = scanned else {
             info!("vector index rebuild cancelled (index superseded)");
             return Ok(());
         };
 
-        let cached_count = slugs_with_mtimes.len() - notes_to_embed.len();
+        let cached_count = current_slugs.len() - notes_to_embed.len();
         // Every passage to embed, as (note, passage) indexes into
         // `notes_to_embed` with the text the model reads.
         let jobs: Vec<(usize, usize, String)> = notes_to_embed
@@ -345,7 +329,7 @@ impl CaveVectorIndex {
             .collect();
         debug!(
             "rebuild: {} notes total, {} cached, {} to embed in {} passages",
-            slugs_with_mtimes.len(),
+            current_slugs.len(),
             cached_count,
             notes_to_embed.len(),
             jobs.len()
@@ -378,14 +362,14 @@ impl CaveVectorIndex {
         }
 
         // Update in-memory store.
-        let current_slugs: std::collections::HashSet<&str> =
-            slugs_with_mtimes.iter().map(|(s, _)| s.as_str()).collect();
+        let note_count = current_slugs.len();
+        let current_slugs: HashSet<String> = current_slugs.into_iter().collect();
 
         let passage_count = {
             let mut entries = self.inner.entries.write().await;
 
             // Remove entries for notes that no longer exist.
-            entries.retain(|slug, _| current_slugs.contains(slug.as_str()));
+            entries.retain(|slug, _| current_slugs.contains(slug));
 
             // Replace each re-embedded note's passages together.
             for ((slug, mtime, passages), vectors) in notes_to_embed.into_iter().zip(vectors) {
@@ -413,7 +397,7 @@ impl CaveVectorIndex {
         info!(
             "vector index rebuilt in {:.1?} ({} notes, {} passages)",
             rebuild_start.elapsed(),
-            slugs_with_mtimes.len(),
+            note_count,
             passage_count
         );
 
@@ -437,40 +421,41 @@ impl CaveVectorIndex {
             debug!("skipping embedding update for {slug}: index superseded");
             return;
         }
-        let data = {
-            let cave_guard = self.inner.cave.lock();
-            let cave = match cave_guard.as_ref() {
-                Some(c) => c,
-                None => {
-                    debug!("skipping embedding update for {slug}: no cave open");
-                    return;
-                }
-            };
-            let abs_path = match cave.note_paths().get(slug) {
-                Some(p) => p.clone(),
-                None => {
-                    debug!("skipping embedding update for {slug}: not in note index");
-                    return;
-                }
-            };
-            let mtime = file_mtime(&abs_path);
-            let content = match cave.read_note(slug) {
-                Ok(doc) => doc.content,
-                Err(e) => {
-                    warn!("skipping embedding update for {slug}: failed to read note: {e}");
-                    return;
-                }
-            };
-            (mtime, content)
-        };
-
-        // The cave lock is released; split on a blocking thread (CPU work).
-        let (mtime, content) = data;
-        let passages = match tokio::task::spawn_blocking(move || Markdown::passages(&content)).await
-        {
-            Ok(passages) => passages,
+        // On a blocking thread: stat and read the note through
+        // `with_shared_cave`, then split it after the cave lock is released.
+        let read = tokio::task::spawn_blocking({
+            let cave = Arc::clone(&self.inner.cave);
+            let slug = slug.to_string();
+            move || {
+                let note = with_shared_cave(&cave, |cave| {
+                    let Some(abs_path) = cave.note_paths().get(&slug) else {
+                        return Ok(None);
+                    };
+                    let mtime = file_mtime(abs_path);
+                    Ok(Some((mtime, cave.read_note(&slug)?.content)))
+                })?;
+                Ok::<_, CaveError>(
+                    note.map(|(mtime, content)| (mtime, Markdown::passages(&content))),
+                )
+            }
+        })
+        .await;
+        let (mtime, passages) = match read {
+            Ok(Ok(Some(note))) => note,
+            Ok(Ok(None)) => {
+                debug!("skipping embedding update for {slug}: not in note index");
+                return;
+            }
+            Ok(Err(CaveError::NoCaveOpen)) => {
+                debug!("skipping embedding update for {slug}: no cave open");
+                return;
+            }
+            Ok(Err(e)) => {
+                warn!("skipping embedding update for {slug}: failed to read note: {e}");
+                return;
+            }
             Err(e) => {
-                warn!("splitting {slug} for embedding panicked: {e}");
+                warn!("reading {slug} for embedding panicked: {e}");
                 return;
             }
         };
@@ -1063,7 +1048,10 @@ mod tests {
 
     fn open_index(cave_dir: &Path) -> CaveVectorIndex {
         std::fs::create_dir_all(cave_dir.join(".granit")).unwrap();
-        let cave = crate::cave::Cave::open(cave_dir.to_path_buf()).unwrap();
+        index_of(crate::cave::Cave::open(cave_dir.to_path_buf()).unwrap())
+    }
+
+    fn index_of(cave: crate::cave::Cave) -> CaveVectorIndex {
         let shared: SharedCave = Arc::new(Mutex::new(Some(cave)));
         let models = tempfile::tempdir().unwrap();
         CaveVectorIndex::new(
@@ -1199,6 +1187,38 @@ mod tests {
         index.update_note("pasta").await;
         let cache = std::fs::read(dir.path().join(".granit/embeddings.bin")).unwrap();
         assert_eq!(decode_cache(&cache).unwrap().notes.len(), 3);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_rebuild_of_an_unscanned_cave_indexes_its_notes_and_keeps_the_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        write_fixture(dir.path());
+        let first = open_index(dir.path());
+        first.rebuild().await.unwrap();
+        first.cancel();
+
+        // Mark pasta's cached passage, so a note dropped or re-embedded shows.
+        let cache_path = dir.path().join(".granit/embeddings.bin");
+        let mut cache = decode_cache(&std::fs::read(&cache_path).unwrap()).unwrap();
+        let pasta = cache.notes.iter_mut().find(|n| n.slug == "pasta").unwrap();
+        for passage in &mut pasta.passages {
+            passage.text = "from the cache".into();
+        }
+        std::fs::write(&cache_path, encode_cache(&cache).unwrap()).unwrap();
+
+        // A cave opened but not scanned yet.
+        let index = index_of(crate::cave::Cave::new(dir.path().to_path_buf()));
+        index.rebuild().await.unwrap();
+
+        assert_eq!(
+            index.slugs().await,
+            ["garden-journal", "meeting", "pasta", "road-trip"]
+        );
+        let pasta = index.passage_texts("pasta").await;
+        assert!(!pasta.is_empty());
+        assert!(pasta.iter().all(|text| text == "from the cache"));
+        let saved = decode_cache(&std::fs::read(&cache_path).unwrap()).unwrap();
+        assert_eq!(saved.notes.len(), 4);
     }
 
     #[test]
