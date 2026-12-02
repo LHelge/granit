@@ -2,10 +2,10 @@
 id: 4na
 title: "Images and diagrams: paste images into notes, mermaid in notes and on slides"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-12-01T18:27:56.791363674Z"
-updated: "2026-12-01T18:27:56.791363674Z"
+updated: "2026-12-02T00:21:16.652178531Z"
 tags:
   - editor
 ---

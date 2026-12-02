@@ -157,7 +157,8 @@ pub fn link_hover_style(theme: &Theme, link: HoveredLink) -> LinkHoverStyle {
 /// panel surface (like code blocks) with an accent border, clusters, notes
 /// and sections on the inset surface, edges in the muted text colour, labels
 /// in the text colour. The labels keep Mermaid's own font list, which its
-/// label measurement is made for (`DIAGRAM_FONT`).
+/// label measurement is made for (the core's `MERMAID_FONT`; resvg draws
+/// the first family installed, else the system's sans-serif).
 pub fn mermaid_theme(theme: &Theme) -> MermaidTheme {
     MermaidTheme {
         dark: theme.is_dark(),
@@ -167,15 +168,9 @@ pub fn mermaid_theme(theme: &Theme) -> MermaidTheme {
         line: css_hex(theme.muted_foreground),
         text: css_hex(theme.foreground),
         accent: css_hex(theme.primary),
-        font_family: DIAGRAM_FONT.into(),
+        font_family: granit_core::markdown::MERMAID_FONT.into(),
     }
 }
-
-/// The font of diagram labels: Mermaid's default list. Mermaid sizes a
-/// label's box by its own width tables for it, so another font could
-/// overflow the boxes; resvg draws the first family installed, else the
-/// system's sans-serif.
-const DIAGRAM_FONT: &str = "\"trebuchet ms\", verdana, arial, sans-serif";
 
 /// `color` as an opaque CSS `#rrggbb` (diagram colours are never
 /// translucent).

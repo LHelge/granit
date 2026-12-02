@@ -112,6 +112,11 @@
     margin-top: 0;
     margin-bottom: 0;
   }
+  /* A diagram shrinks to the height left under the blocks above it. */
+  .slide > .mermaid {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
 
   .slide::before,
   .slide::after {
@@ -515,6 +520,13 @@
     aspect-ratio: 4 / 3;
     object-fit: cover;
     border-radius: 11px;
+  }
+  /* A diagram in the right column: as high as an image there at most. */
+  .slide.split > .mermaid {
+    height: auto;
+  }
+  .slide.split > .mermaid > svg {
+    max-height: 420px;
   }
 
   /* {.quote}: on the deep background, the heading a small label over a

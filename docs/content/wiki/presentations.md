@@ -41,7 +41,7 @@ Where we are.
 
 Leave a blank line above the `---`: directly under a line of text, Markdown reads it as the underline of a heading instead. A `---` inside a code block or a table never splits a slide, and empty slides are skipped.
 
-On slides, wiki-links show as their text, task checkboxes are shown but cannot be clicked, and local images load from the cave as in the editor (see [[notes-and-markdown#local-images]]). A fenced `mermaid` block is shown as code. Raw HTML is shown as text, except HTML comments, which are left out: use them for speaker notes that only you see in the note.
+On slides, wiki-links show as their text, task checkboxes are shown but cannot be clicked, and local images load from the cave as in the editor (see [[notes-and-markdown#local-images]]). A fenced `mermaid` block is drawn as its diagram (see [[#diagrams]]). Raw HTML is shown as text, except HTML comments, which are left out: use them for speaker notes that only you see in the note.
 
 A fenced code block names its language after the opening fence (` ```rust `, ` ```python `, ` ```sh `; a name or a file extension, in any case) and is then syntax-highlighted on the slide; a block with no language or one Granit does not know is shown as plain code. See [[#code]] for the colours.
 
@@ -102,7 +102,7 @@ Older versions of Granit put `default-dark.css` and `default-light.css` into eac
 
 ### A deck to try it with
 
-Paste this into a note and present it: it shows every layout, box and step. Put any picture beside the note as `picture.png`.
+Paste this into a note and present it: it shows every layout, box and step, and a diagram. Put any picture beside the note as `picture.png`.
 
 ````markdown
 # Notes that turn into slides {.title}
@@ -179,6 +179,17 @@ let url = server.present("Quarterly review")?;
 | --- | --- |
 | `title` | The first slide |
 | `quote` | One sentence |
+
+---
+
+## A diagram
+
+```mermaid
+flowchart LR
+    Note[Write a note] --> Rules{Rules between slides?}
+    Rules -->|yes| Deck[Present it]
+    Rules -->|no| Note
+```
 
 ---
 
@@ -417,6 +428,28 @@ A code block in a known language is `<pre data-lang="rust"><code class="language
 | `tok-punctuation` | `--code-punctuation` | Punctuation and operators |
 
 The built-in template colours comments muted, keywords amber, types and functions blue, strings green and numbers and constants red, and leaves punctuation in the text colour; each of its colours is easy to read on the code block's fill in both light and dark mode. Change the properties to recolour the code, or style the classes for more (`.slide .tok-comment { font-style: italic; }`). Code longer than 32 KB is shown plain.
+
+## Diagrams {#diagrams}
+
+A fenced `mermaid` block on a slide is drawn as its diagram, the same types the editor draws (see [[notes-and-markdown#diagrams]]). Granit draws it before the page gets it, so the page loads no Mermaid script. A diagram with an error, one Granit does not draw, and one that takes longer than half a second to draw stay a code block on the slide. A slow one is drawn again when you change it, and when the note is presented anew (after you open the cave again or restart Granit).
+
+The diagram is an inline `<svg>` in a `<div class="mermaid">`, and its colours are your template's properties, so it follows a new accent and the system's light or dark mode without a rule of its own:
+
+| Part | Colour |
+| --- | --- |
+| Node, actor and task fills, quadrants (alternating with the cluster fill) | `--surface` |
+| Node, actor and task borders | `--accent` |
+| Labels | `--slide-fg` |
+| Edges and arrows | `--muted` |
+| Cluster, note and grid borders, lifelines | `--line` |
+| Cluster and note fills | `--slide-fg` mixed 6 % into `--slide-bg` |
+| Pie slices, git branches, mindmap and timeline sections, XY chart bars and lines | `--accent` and the five box colours, then the same six mixed with `--slide-fg` |
+| User journey sections and tasks | the same six colours mixed 22 % into `--slide-bg` |
+| The gantt chart's critical tasks | `--box-caution` |
+
+Some parts keep fixed colours in both modes: the user journey's faces (cream) and the dots of its actors (greens and others), and colours written in the diagram (`style`, `classDef`). Labels use Mermaid's default font, not `--font-body`, since the boxes are sized for it.
+
+A diagram is centred and never drawn larger than Mermaid lays it out. It shrinks to the slide's width and to the height left under the blocks above it, so a slide with a heading and a diagram fits; in the right half of a `split` slide it shrinks to that half, and inside a list item or a box to half the slide's height. Style it with `.slide .mermaid` and `.slide .mermaid > svg`; the parts inside the SVG are Mermaid's own and may change between versions.
 
 # Decks with the agent {#agent}
 

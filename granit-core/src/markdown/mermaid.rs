@@ -23,6 +23,10 @@
 //! (a 1,500-node flowchart is refused in milliseconds). An invalid diagram
 //! is a [`MermaidError`], never a panic; the host then shows the source.
 //!
+//! Slides draw diagrams with the same renderer: `slides` is the variant
+//! whose SVG is inlined in the presentation page and coloured by the
+//! slide's CSS custom properties.
+//!
 //! The diagram types compiled in are the `diagram-*` features of the
 //! `merman` dependency in this crate's `Cargo.toml`; a type left out is
 //! reported as [`MermaidError::Invalid`] (no diagram type detected).
@@ -37,6 +41,10 @@ use merman::{
 };
 use serde_json::{json, Map, Value};
 
+mod slides;
+pub(crate) use slides::forget_slide_time_outs;
+pub(super) use slides::render_slide_mermaid;
+
 /// A diagram source longer than this many bytes is not rendered: notes hold
 /// diagrams a screen or two high, and a huge paste must not keep a
 /// background thread busy.
@@ -44,6 +52,12 @@ pub const MAX_MERMAID_BYTES: usize = 32 * 1024;
 
 /// How long one render may take. Ordinary diagrams take 1–10 ms.
 pub const MERMAID_DEADLINE: Duration = Duration::from_secs(2);
+
+/// The font of diagram labels: Mermaid's default list. merman sizes each
+/// label's box from its own width tables for this font, so another font
+/// (wider ones especially) can overflow the boxes; hosts draw labels with
+/// it (the note view's [`MermaidTheme::font_family`], the slides).
+pub const MERMAID_FONT: &str = "\"trebuchet ms\", verdana, arial, sans-serif";
 
 /// The colours and font a diagram is drawn with. Colours are CSS colours
 /// (`#rrggbb`), written into Mermaid's `themeVariables` as they are.
@@ -91,7 +105,12 @@ pub enum MermaidError {
 /// drawn with `theme`. Blocking (1–10 ms for an ordinary diagram, at most
 /// [`MERMAID_DEADLINE`]); call it off the UI thread.
 pub fn render_mermaid(source: &str, theme: &MermaidTheme) -> Result<String, MermaidError> {
-    render_svg(source, &renderer_for(theme), SvgRequest::default())
+    render_svg(
+        source,
+        &renderer_for(theme),
+        SvgRequest::default(),
+        MERMAID_DEADLINE,
+    )
 }
 
 /// The layout size in px of a diagram [`render_mermaid`] rendered: the
@@ -129,13 +148,14 @@ pub fn mermaid_svg_size(svg: &str) -> Option<(f32, f32)> {
     })
 }
 
-/// Render `source` with `renderer`, bounded as the module docs say. The
-/// seam for a variant with other options (a diagram id, another site
-/// config).
+/// Render `source` with `renderer`, bounded as the module docs say, within
+/// `deadline` ([`MERMAID_DEADLINE`] for notes). The seam for a variant with
+/// other options (a diagram id, another site config, a shorter deadline).
 fn render_svg(
     source: &str,
     renderer: &Renderer,
     mut request: SvgRequest,
+    deadline: Duration,
 ) -> Result<String, MermaidError> {
     if source.len() > MAX_MERMAID_BYTES {
         return Err(MermaidError::TooLong);
@@ -143,7 +163,7 @@ fn render_svg(
     request.environment =
         SvgEnvironment::deterministic().with_resource_policy(RenderResourcePolicy::interactive());
     request.pipeline = Some(SvgPipeline::resvg_safe());
-    let control = OperationControl::new().with_deadline(MERMAID_DEADLINE);
+    let control = OperationControl::new().with_deadline(deadline);
     match renderer.render(RenderRequest::svg(source, control, request)) {
         Ok(RenderOutput::Svg(Some(svg))) => Ok(svg.svg().to_string()),
         Ok(_) => Err(MermaidError::Invalid(RenderError::NoDiagram.to_string())),
@@ -183,26 +203,35 @@ fn renderer_for(theme: &MermaidTheme) -> Renderer {
 /// The host-owned Mermaid configuration: SVG text labels and the `base`
 /// theme with `theme`'s colours.
 fn site_config(theme: &MermaidTheme) -> Value {
+    site_config_with(theme.dark, &theme.font_family, |slot| {
+        slot.of(theme).to_string()
+    })
+}
+
+/// [`site_config`] with the colour of each [`Slot`] from `colour`; the
+/// slide variant passes marker colours (`slides`). The `themeVariables`
+/// object is the config's `"themeVariables"` member, for a caller to add to.
+fn site_config_with(dark: bool, font_family: &str, colour: impl Fn(Slot) -> String) -> Value {
     let mut variables = Map::new();
-    variables.insert("darkMode".into(), Value::Bool(theme.dark));
-    variables.insert("fontFamily".into(), theme.font_family.clone().into());
+    variables.insert("darkMode".into(), Value::Bool(dark));
+    variables.insert("fontFamily".into(), font_family.into());
     for (name, slot) in THEME_VARIABLES {
-        variables.insert((*name).into(), slot.of(theme).into());
+        variables.insert((*name).into(), colour(*slot).into());
     }
     // The section colours of mindmaps, timelines and journeys: Mermaid
     // derives them from the primary colour and darkens them (by 75 % in
     // dark mode, which turns a dark surface black), unless they are set.
     for index in 0..12 {
-        variables.insert(format!("cScale{index}"), theme.accent.clone().into());
+        variables.insert(format!("cScale{index}"), colour(Slot::Accent).into());
         variables.insert(
             format!("cScaleLabel{index}"),
-            theme.background.clone().into(),
+            colour(Slot::Background).into(),
         );
     }
     json!({
         "theme": "base",
         "look": "classic",
-        "fontFamily": theme.font_family,
+        "fontFamily": font_family,
         "htmlLabels": false,
         "flowchart": { "htmlLabels": false },
         "class": { "htmlLabels": false },
@@ -212,12 +241,16 @@ fn site_config(theme: &MermaidTheme) -> Value {
 }
 
 /// Which colour of a [`MermaidTheme`] a theme variable takes.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Background,
     Surface,
     SurfaceAlt,
+    /// Edges and arrows.
     Line,
+    /// Borders of clusters, notes and grid lines: the theme's line colour
+    /// in a note, the fainter `--line` on a slide.
+    Rule,
     Text,
     Accent,
 }
@@ -228,7 +261,7 @@ impl Slot {
             Slot::Background => &theme.background,
             Slot::Surface => &theme.surface,
             Slot::SurfaceAlt => &theme.surface_alt,
-            Slot::Line => &theme.line,
+            Slot::Line | Slot::Rule => &theme.line,
             Slot::Text => &theme.text,
             Slot::Accent => &theme.accent,
         }
@@ -247,10 +280,10 @@ const THEME_VARIABLES: &[(&str, Slot)] = {
         ("primaryBorderColor", Accent),
         ("secondaryColor", SurfaceAlt),
         ("secondaryTextColor", Text),
-        ("secondaryBorderColor", Line),
+        ("secondaryBorderColor", Rule),
         ("tertiaryColor", SurfaceAlt),
         ("tertiaryTextColor", Text),
-        ("tertiaryBorderColor", Line),
+        ("tertiaryBorderColor", Rule),
         ("mainBkg", Surface),
         ("nodeBorder", Accent),
         ("nodeTextColor", Text),
@@ -258,30 +291,30 @@ const THEME_VARIABLES: &[(&str, Slot)] = {
         ("titleColor", Text),
         ("lineColor", Line),
         ("clusterBkg", SurfaceAlt),
-        ("clusterBorder", Line),
+        ("clusterBorder", Rule),
         ("edgeLabelBackground", Background),
         ("noteBkgColor", SurfaceAlt),
         ("noteTextColor", Text),
-        ("noteBorderColor", Line),
+        ("noteBorderColor", Rule),
         // Sequence diagrams.
         ("actorBkg", Surface),
         ("actorBorder", Accent),
         ("actorTextColor", Text),
-        ("actorLineColor", Line),
+        ("actorLineColor", Rule),
         ("signalColor", Text),
         ("signalTextColor", Text),
         ("labelBoxBkgColor", Surface),
-        ("labelBoxBorderColor", Line),
+        ("labelBoxBorderColor", Rule),
         ("labelTextColor", Text),
         ("loopTextColor", Text),
         ("activationBkgColor", SurfaceAlt),
-        ("activationBorderColor", Line),
+        ("activationBorderColor", Rule),
         ("sequenceNumberColor", Background),
         // Gantt charts.
         ("sectionBkgColor", SurfaceAlt),
         ("altSectionBkgColor", Background),
         ("sectionBkgColor2", SurfaceAlt),
-        ("gridColor", Line),
+        ("gridColor", Rule),
         ("excludeBkgColor", SurfaceAlt),
         ("taskBkgColor", Surface),
         ("taskBorderColor", Accent),
@@ -293,7 +326,7 @@ const THEME_VARIABLES: &[(&str, Slot)] = {
         ("activeTaskBkgColor", SurfaceAlt),
         ("activeTaskBorderColor", Accent),
         ("doneTaskBkgColor", SurfaceAlt),
-        ("doneTaskBorderColor", Line),
+        ("doneTaskBorderColor", Rule),
         ("todayLineColor", Accent),
         // Class, ER and state diagrams.
         ("labelColor", Text),
@@ -323,8 +356,8 @@ const THEME_VARIABLES: &[(&str, Slot)] = {
         ("quadrantTitleFill", Text),
         ("quadrantXAxisTextFill", Text),
         ("quadrantYAxisTextFill", Text),
-        ("quadrantInternalBorderStrokeFill", Line),
-        ("quadrantExternalBorderStrokeFill", Line),
+        ("quadrantInternalBorderStrokeFill", Rule),
+        ("quadrantExternalBorderStrokeFill", Rule),
     ]
 };
 

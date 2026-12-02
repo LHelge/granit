@@ -181,6 +181,9 @@ impl PresentationServer {
         if let Some(slug) = self.presented_slug(slug) {
             return Ok(self.shared.deck_url(&slug));
         }
+        // A new deck tries again the diagrams that timed out before, maybe
+        // only because the machine was busy; live updates do not.
+        crate::markdown::forget_slide_time_outs();
         let (slug, view) = self.shared.render(slug, None)?;
         let revision = self.shared.next_revision();
         let deck = Deck {
