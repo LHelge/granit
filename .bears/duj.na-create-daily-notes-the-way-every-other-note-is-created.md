@@ -1,14 +1,15 @@
 ---
 id: duj.na
 title: Create daily notes the way every other note is created
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:17:13.629015904Z"
-updated: "2026-12-02T20:17:13.629015904Z"
+updated: "2026-12-02T21:11:40.731348608Z"
 tags:
   - backend
 depends_on:
   - duj.g4
+attempts: 1
 ---
 
 ## Summary

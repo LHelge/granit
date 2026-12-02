@@ -1,11 +1,12 @@
 use super::helpers::{
     ensure_md_extension, normalize_note_name, template_meta_from_path, template_meta_with_icon,
-    validate_name, write_atomic, write_new,
+    validate_folder_path, validate_name, write_atomic, write_new,
 };
 use super::{Cave, CaveError};
-use chrono::{Datelike, NaiveDate};
+use crate::calendar::{day_slug, slug_date};
+use chrono::Datelike;
 use granit_types::{Document, DocumentMeta};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 impl Cave {
     /// Create a new template in `.granit/templates`.
@@ -264,81 +265,14 @@ impl Cave {
         Ok(crate::markdown::Markdown::new(&raw).body().to_string())
     }
 
-    pub fn parse_daily_note_slug(slug: &str) -> Option<NaiveDate> {
-        NaiveDate::parse_from_str(slug, "%Y-%m-%d").ok()
-    }
-
+    /// The body of the template `template_slug` rendered for the note
+    /// `note_slug` (see [`render_template_body`]).
     pub fn render_note_template(
         &self,
         template_slug: &str,
         note_slug: &str,
     ) -> Result<String, CaveError> {
-        let template_body = self.read_template_body(template_slug)?;
-        let mut context = tera::Context::new();
-        context.insert("slug", note_slug);
-
-        if let Some(note_date) = Self::parse_daily_note_slug(note_slug) {
-            let tomorrow = note_date + chrono::Duration::days(1);
-            let yesterday = note_date - chrono::Duration::days(1);
-            context.insert("date", &note_date.format("%Y-%m-%d").to_string());
-            context.insert("tomorrow", &tomorrow.format("%Y-%m-%d").to_string());
-            context.insert("yesterday", &yesterday.format("%Y-%m-%d").to_string());
-            context.insert("year", &note_date.year());
-            context.insert("month", &note_date.month());
-            context.insert("day", &note_date.day());
-            context.insert("weekday", &note_date.format("%A").to_string());
-            context.insert("weekday_short", &note_date.format("%a").to_string());
-        }
-
-        Ok(tera::Tera::one_off(&template_body, &context, false)?)
-    }
-
-    pub fn initial_body_for_new_note(
-        &self,
-        slug: &str,
-        template_slug: Option<&str>,
-    ) -> Result<String, CaveError> {
-        if let Some(template_slug) = template_slug {
-            return self.render_note_template(template_slug, slug);
-        }
-
-        Ok(String::new())
-    }
-
-    pub fn initial_icon_for_new_note(
-        &self,
-        template_slug: Option<&str>,
-    ) -> Result<Option<String>, CaveError> {
-        let Some(template_slug) = template_slug else {
-            return Ok(None);
-        };
-
-        let raw = self.read_template_raw(template_slug)?;
-        Ok(crate::markdown::Markdown::new(&raw).icon())
-    }
-
-    pub fn initial_presentation_for_new_note(
-        &self,
-        template_slug: Option<&str>,
-    ) -> Result<Option<String>, CaveError> {
-        let Some(template_slug) = template_slug else {
-            return Ok(None);
-        };
-
-        let raw = self.read_template_raw(template_slug)?;
-        Ok(crate::markdown::Markdown::new(&raw).presentation())
-    }
-
-    pub fn initial_tags_for_new_note(
-        &self,
-        template_slug: Option<&str>,
-    ) -> Result<Vec<String>, CaveError> {
-        let Some(template_slug) = template_slug else {
-            return Ok(Vec::new());
-        };
-
-        let raw = self.read_template_raw(template_slug)?;
-        Ok(crate::markdown::Markdown::new(&raw).tags())
+        render_template_body(&self.read_template_body(template_slug)?, note_slug)
     }
 
     /// Open or create today's daily note in the given folder.
@@ -352,8 +286,22 @@ impl Cave {
         folder: &str,
         template_slug: Option<&str>,
     ) -> Result<Document, CaveError> {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        self.open_daily_note_for_date(&today, folder, template_slug)
+        self.open_daily_note_for_date(&crate::calendar::today_slug(), folder, template_slug)
+    }
+
+    /// The absolute path of the daily-note folder `folder` (relative to the
+    /// cave root; empty for the root itself), created when missing. The
+    /// folder is validated and checked to stay inside the cave before
+    /// anything is created, so a symlink out of the cave is refused.
+    pub(super) fn daily_folder(&self, folder: &str) -> Result<PathBuf, CaveError> {
+        let folder_path = Path::new(folder);
+        if !folder.is_empty() {
+            validate_folder_path(folder_path)?;
+        }
+        let abs_folder = self.path.join(folder_path);
+        self.check_containment(&abs_folder)?;
+        std::fs::create_dir_all(&abs_folder)?;
+        Ok(abs_folder)
     }
 
     /// The slugs of the daily notes in `folder` (or its subfolders; an empty
@@ -364,7 +312,7 @@ impl Cave {
         let prefix = format!("{folder}/");
         self.notes
             .iter()
-            .filter(|(slug, _)| Self::parse_daily_note_slug(slug).is_some())
+            .filter(|(slug, _)| slug_date(slug).is_some())
             .filter(|(_, abs_path)| {
                 let dir = self.relative_dir(abs_path.parent().unwrap_or(&self.path));
                 folder.is_empty() || dir == folder || dir.starts_with(&prefix)
@@ -377,8 +325,12 @@ impl Cave {
     ///
     /// `date` must be in `YYYY-MM-DD` format.
     /// `folder` is a relative path from the cave root (e.g. `"Daily"` or `"Notes/Daily"`).
-    /// The folder is created if it does not yet exist.
-    /// If the note already exists it is read and returned without modification.
+    /// The folder is created if it does not yet exist, and must stay inside
+    /// the cave. If the note already exists it is read and returned without
+    /// modification; otherwise it is created as [`Cave::create_note`] creates
+    /// a note from `template_slug`, and a template that is missing or fails
+    /// to render is reported, creating nothing. The note takes the
+    /// template's icon, or the calendar icon when it has none.
     pub fn open_daily_note_for_date(
         &mut self,
         date: &str,
@@ -388,51 +340,52 @@ impl Cave {
         // `date` is an arbitrary IPC string that becomes a filename — require
         // a real date so it can never carry path separators (`../escape`)
         // or land an unreachable slug in the note index.
-        if Self::parse_daily_note_slug(date).is_none() {
+        if slug_date(date).is_none() {
             return Err(CaveError::InvalidName(format!(
                 "invalid daily-note date: {date}"
             )));
         }
 
-        // An empty folder means the cave root; anything else must be a valid
-        // relative subpath (validated even when the directory already exists,
-        // so an existing `../…` never slips through).
-        let folder_path = Path::new(folder);
-        if !folder.is_empty() {
-            super::helpers::validate_folder_path(folder_path)?;
-        }
+        // Validated even when the directory already exists, so an existing
+        // `../…` never slips through.
+        let abs_folder = self.daily_folder(folder)?;
 
-        // Ensure the daily folder exists.
-        let abs_folder = self.path.join(folder_path);
-        if !abs_folder.is_dir() {
-            std::fs::create_dir_all(&abs_folder)?;
-        }
-
-        // Create the note if it doesn't exist yet, rendering the configured template if possible.
         if !self.slug_taken(date) {
-            let body = template_slug
-                .and_then(|slug| self.render_note_template(slug, date).ok())
-                .unwrap_or_default();
-            let tags = template_slug
-                .and_then(|slug| self.initial_tags_for_new_note(Some(slug)).ok())
-                .unwrap_or_default();
-            let final_path = abs_folder.join(format!("{date}.md"));
-            let presentation = template_slug
-                .and_then(|slug| self.initial_presentation_for_new_note(Some(slug)).ok())
-                .flatten();
-            let initial_content = crate::markdown::Markdown::new_note_with_body(
-                &body,
-                tags,
-                Some("Calendar".to_string()),
-                presentation,
-            );
-            write_new(&final_path, initial_content)?;
-            self.notes.insert(date.to_string(), final_path);
-            self.rebuild_link_indexes();
+            self.create_note_in(&abs_folder, date, template_slug, Some(DAILY_NOTE_ICON))?;
         }
 
         self.read_note(date)
     }
+}
+
+/// The icon of a daily note whose template sets none.
+pub(super) const DAILY_NOTE_ICON: &str = "Calendar";
+
+/// `template_body` rendered with Tera for the note `note_slug`: `slug` is
+/// set for every note, and the date variables (`date`, `tomorrow`,
+/// `yesterday`, `year`, `month`, `day`, `weekday`, `weekday_short`) when
+/// the slug is a daily-note date.
+pub(super) fn render_template_body(
+    template_body: &str,
+    note_slug: &str,
+) -> Result<String, CaveError> {
+    let mut context = tera::Context::new();
+    context.insert("slug", note_slug);
+
+    if let Some(note_date) = slug_date(note_slug) {
+        let tomorrow = note_date + chrono::Duration::days(1);
+        let yesterday = note_date - chrono::Duration::days(1);
+        context.insert("date", &day_slug(note_date));
+        context.insert("tomorrow", &day_slug(tomorrow));
+        context.insert("yesterday", &day_slug(yesterday));
+        context.insert("year", &note_date.year());
+        context.insert("month", &note_date.month());
+        context.insert("day", &note_date.day());
+        context.insert("weekday", &note_date.format("%A").to_string());
+        context.insert("weekday_short", &note_date.format("%a").to_string());
+    }
+
+    Ok(tera::Tera::one_off(template_body, &context, false)?)
 }
 
 #[cfg(test)]
@@ -612,28 +565,147 @@ mod tests {
         assert!(dir.path().join(format!("Journal/{today}.md")).exists());
     }
 
+    /// A cave with the template `slug` holding `raw`.
+    fn cave_with_template(dir: &std::path::Path, slug: &str, raw: &str) -> Cave {
+        std::fs::create_dir_all(dir.join(".granit/templates")).unwrap();
+        std::fs::write(dir.join(format!(".granit/templates/{slug}.md")), raw).unwrap();
+        Cave::open(dir.to_path_buf()).unwrap()
+    }
+
     #[test]
-    fn test_open_daily_note_falls_back_when_template_missing_or_invalid() {
+    fn a_deleted_daily_note_template_is_reported_and_creates_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
-        let note_missing = cave
-            .open_daily_note("Daily", Some("missing-template"))
+        let err = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", Some("missing-template"))
+            .unwrap_err();
+
+        assert!(matches!(err, CaveError::TemplateNotFound(_)), "{err:?}");
+        assert!(!dir.path().join("Daily/2026-06-12.md").exists());
+        assert!(cave.notes.is_empty());
+    }
+
+    #[test]
+    fn a_daily_note_template_that_fails_to_render_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = cave_with_template(dir.path(), "bad-template", "{{ if broken }}");
+
+        let err = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", Some("bad-template"))
+            .unwrap_err();
+
+        assert!(matches!(err, CaveError::TemplateRender(_)), "{err:?}");
+        assert!(!dir.path().join("Daily/2026-06-12.md").exists());
+        assert!(cave.notes.is_empty());
+    }
+
+    #[test]
+    fn an_existing_daily_note_is_opened_without_rendering_its_template() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Daily")).unwrap();
+        std::fs::write(dir.path().join("Daily/2026-06-12.md"), "kept\n").unwrap();
+        let mut cave = cave_with_template(dir.path(), "bad-template", "{{ if broken }}");
+
+        let note = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", Some("bad-template"))
             .unwrap();
-        assert!(note_missing.content.is_empty());
 
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        cave.delete_note(&today).unwrap();
+        assert_eq!(note.content, "kept\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("Daily/2026-06-12.md")).unwrap(),
+            "kept\n"
+        );
+    }
 
-        std::fs::create_dir_all(dir.path().join(".granit/templates")).unwrap();
-        std::fs::write(
-            dir.path().join(".granit/templates/bad-template.md"),
-            "{{ if broken }}",
-        )
+    #[test]
+    fn a_daily_note_takes_its_templates_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave =
+            cave_with_template(dir.path(), "day", "---\nicon: Star\n---\n# {{ date }}\n");
+
+        let note = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", Some("day"))
+            .unwrap();
+
+        assert_eq!(note.meta.icon.as_deref(), Some("Star"));
+        assert_eq!(note.content, "# 2026-06-12\n");
+    }
+
+    #[test]
+    fn a_daily_note_without_a_template_icon_gets_the_calendar_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = cave_with_template(dir.path(), "day", "# {{ date }}\n");
+
+        let templated = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", Some("day"))
+            .unwrap();
+        let blank = cave
+            .open_daily_note_for_date("2026-06-13", "Daily", None)
+            .unwrap();
+
+        assert_eq!(templated.meta.icon.as_deref(), Some("Calendar"));
+        assert_eq!(blank.meta.icon.as_deref(), Some("Calendar"));
+    }
+
+    #[test]
+    fn a_dated_note_created_as_a_new_note_gets_the_calendar_icon_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = cave_with_template(dir.path(), "day", "# {{ date }}\n");
+        cave.save_config(&granit_types::AppConfig {
+            daily_note_template_slug: Some("day".to_string()),
+            ..granit_types::AppConfig::default()
+        })
         .unwrap();
-        cave.templates = Cave::scan_templates(&dir.path().join(".granit/templates")).unwrap();
 
-        let note_invalid = cave.open_daily_note("Daily", Some("bad-template")).unwrap();
-        assert!(note_invalid.content.is_empty());
+        let meta = cave.create_note("2026-06-12", None, None).unwrap();
+        let note = cave.read_note(&meta.slug).unwrap();
+
+        assert_eq!(meta.relative_path, "Daily/2026-06-12.md");
+        assert_eq!(note.meta.icon.as_deref(), Some("Calendar"));
+        assert_eq!(note.content, "# 2026-06-12\n");
+    }
+
+    #[test]
+    fn a_plain_note_gets_no_fallback_icon() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let meta = cave.create_note("groceries", None, None).unwrap();
+
+        assert_eq!(cave.read_note(&meta.slug).unwrap().meta.icon, None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_daily_folder_linked_out_of_the_cave_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("Daily")).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave
+            .open_daily_note_for_date("2026-06-12", "Daily", None)
+            .unwrap_err();
+
+        assert!(matches!(err, CaveError::InvalidName(_)), "{err:?}");
+        assert!(!outside.path().join("2026-06-12.md").exists());
+        assert!(cave.notes.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_daily_subfolder_under_a_link_out_of_the_cave_is_not_created() {
+        let dir = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), dir.path().join("Journal")).unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        let err = cave
+            .open_daily_note_for_date("2026-06-12", "Journal/Daily", None)
+            .unwrap_err();
+
+        assert!(matches!(err, CaveError::InvalidName(_)), "{err:?}");
+        assert!(!outside.path().join("Daily").exists());
     }
 }

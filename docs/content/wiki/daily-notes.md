@@ -16,7 +16,9 @@ The daily-note button at the top of the sidebar opens today's note if it already
 
 # Template seeding
 
-A new daily note can be seeded from a [[templates|template]]. Choose a daily-note template on the **Notes** page of the settings, and each freshly created daily note starts from that template's content — a heading layout, a task list, or whatever structure you want every day to begin with. Existing daily notes are never overwritten; seeding applies only when the note is first created.
+A new daily note can be seeded from a [[templates|template]]. Choose a daily-note template on the **Notes** page of the settings, and each freshly created daily note starts from that template's content — a heading layout, a task list, or whatever structure you want every day to begin with. The note takes the template's tags, icon and presentation as well; a daily note whose template sets no icon, or that has no template, gets the calendar icon. Existing daily notes are never overwritten; seeding applies only when the note is first created.
+
+If the chosen template has been deleted or fails to render (a Tera syntax error, say), Granit creates no note and shows the error instead, under the calendar; fix the template or choose another one in the settings, then open the day again. An existing daily note still opens either way.
 
 > [!TIP]
 > Pair a daily-note template with task lists so each day starts with a fresh checklist. Those tasks then flow into the Todos tab — see [[todos]].
