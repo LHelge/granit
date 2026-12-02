@@ -163,6 +163,12 @@ impl Cave {
         Ok(notes)
     }
 
+    /// How many notes the cave has, answered from the in-memory index
+    /// without touching the disk.
+    pub fn note_count(&self) -> usize {
+        self.notes.len()
+    }
+
     /// Read a note by slug. `content` is the body: the file minus its
     /// frontmatter block, byte for byte.
     pub fn read_note(&self, slug: &str) -> Result<Document, CaveError> {
@@ -1026,6 +1032,25 @@ mod tests {
 
         let beta = notes.iter().find(|n| n.slug == "beta").unwrap();
         assert_eq!(beta.relative_path, "sub/beta.md");
+    }
+
+    #[test]
+    fn note_count_follows_creates_and_deletes_and_ignores_non_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::create_dir(dir.path().join(".hidden")).unwrap();
+        std::fs::write(dir.path().join("alpha.md"), "# Alpha\n").unwrap();
+        std::fs::write(dir.path().join("sub/beta.md"), "# Beta\n").unwrap();
+        std::fs::write(dir.path().join(".hidden/secret.md"), "").unwrap();
+        std::fs::write(dir.path().join("not-a-note.txt"), "ignore").unwrap();
+        let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        assert_eq!(cave.note_count(), 2);
+
+        cave.create_note("gamma", None, None).unwrap();
+        assert_eq!(cave.note_count(), 3);
+        cave.delete_note("alpha").unwrap();
+        assert_eq!(cave.note_count(), 2);
+        assert_eq!(cave.note_count(), cave.list_notes().unwrap().len());
     }
 
     #[test]

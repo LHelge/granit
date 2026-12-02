@@ -900,6 +900,35 @@ fn the_brain_folder_picker_writes_the_config(cx: &mut TestAppContext) {
     assert!(!saved_config(&dir).contains("brain_folder"));
 }
 
+#[gpui::test]
+fn the_pickers_follow_new_folders_and_templates_once_read(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    let view = open_settings(&app, 1, cx);
+    let lists = |cx: &mut TestAppContext| cx.read_entity(&view, |view, _| view.cave_lists());
+    let (folders, templates) = lists(cx);
+    assert_eq!(folders, ["empty", "sub"]);
+    assert!(templates.is_empty(), "{templates:?}");
+
+    // Each change emits a cave event; the lists are reread off the UI
+    // thread, so they change only once that read lands.
+    let (folder, template) = cx.update(|cx| {
+        let folder = crate::cave_ops::create_folder(None, cx).unwrap();
+        let template = crate::cave_ops::create_template(cx).unwrap();
+        (folder, template.slug)
+    });
+    assert_eq!(
+        lists(cx).0,
+        ["empty", "sub"],
+        "not read on the event's thread"
+    );
+    cx.run_until_parked();
+    let (folders, templates) = lists(cx);
+    assert!(folders.contains(&folder), "{folders:?}");
+    assert_eq!(templates, [template]);
+    app.draw(cx);
+}
+
 /// The images folder picker offers "None" and the cave's folders, checks
 /// the configured one in any spelling, and keeps one that does not exist.
 #[test]

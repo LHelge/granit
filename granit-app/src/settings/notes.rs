@@ -6,16 +6,15 @@ use gpui_kit::component::setting::{SettingField, SettingGroup, SettingItem, Sett
 use granit_types::AppConfig;
 
 use super::fields::{folder_choices, folder_field, FolderChoices};
-use super::{getter, SettingsCtx};
+use super::{getter, CaveLists, SettingsCtx};
 use crate::assets::AppIcon;
 use crate::host::Host;
 
-pub fn page(ctx: &SettingsCtx, cx: &App) -> SettingPage {
-    let core = Host::core(cx);
-    let (folders, templates) = core
-        .with_cave(|cave| Ok((cave.list_folders()?, cave.list_templates()?)))
-        .unwrap_or_default();
-    let config = core.lock_config().clone();
+/// The Notes page; `lists` are the cave's folders and templates, read by
+/// the view off the UI thread.
+pub fn page(ctx: &SettingsCtx, lists: &CaveLists, cx: &App) -> SettingPage {
+    let folders = lists.folders.clone();
+    let config = Host::core(cx).lock_config().clone();
     let current = config.daily_note_folder.clone();
     let images = images_folder_choices(folders.clone(), &config);
 
@@ -34,9 +33,10 @@ pub fn page(ctx: &SettingsCtx, cx: &App) -> SettingPage {
     let mut template_options: Vec<(SharedString, SharedString)> =
         vec![(SharedString::default(), "No template".into())];
     template_options.extend(
-        templates
-            .into_iter()
-            .map(|template| (template.slug.clone().into(), template.slug.into())),
+        lists
+            .templates
+            .iter()
+            .map(|slug| (slug.clone().into(), slug.clone().into())),
     );
 
     SettingPage::new("Notes")

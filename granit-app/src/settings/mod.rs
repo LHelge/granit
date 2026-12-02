@@ -2,7 +2,10 @@
 //! main area with GPUI Kit's `Settings` component (a page list with search
 //! on the left, the selected page's groups on the right).
 //!
-//! Every field reads the core's config when it renders. Switches, pickers
+//! Every field reads the core's config when it renders; `render` reads no
+//! file. The cave's folders and templates the pickers offer are read on the
+//! background executor when the view is built and after every
+//! [`CaveEvent`], and handed to the page builders. Switches, pickers
 //! and buttons write through [`SettingsCtx::setter`] / [`SettingsCtx::update`]
 //! ([`config_ops::update_config`]): saved at once and applied live (theme,
 //! fonts, agent reset, RAG index), so there is no Save button. Text and
@@ -47,9 +50,11 @@ use gpui_kit::component::{
     setting::{SelectIndex, SettingPage, Settings},
     v_flex, ActiveTheme, IconName, Sizable,
 };
+use granit_core::cave::CaveError;
 use granit_types::AppConfig;
 
 use crate::config_ops::{self, ConfigEvent, ConfigEvents, ConfigSaveFailed};
+use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 
 /// What the settings view asks of the workspace.
@@ -74,8 +79,25 @@ pub struct SettingsView {
     cave: Option<PathBuf>,
     /// The page shown when the view opens.
     start_page: usize,
+    /// The cave's folders and note template slugs, for the folder and
+    /// template pickers: read off the UI thread when the view is built and
+    /// after every cave change ([`Self::read_cave_lists`]), never in
+    /// `render`.
+    cave_lists: CaveLists,
+    /// The read of `cave_lists` in flight; replacing it cancels the older
+    /// one.
+    _cave_lists_read: Option<Task<()>>,
     focus_handle: FocusHandle,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What the settings pages list from the cave.
+#[derive(Clone, Debug, Default)]
+struct CaveLists {
+    /// [`granit_core::cave::Cave::list_folders`].
+    folders: Vec<String>,
+    /// The slugs of [`granit_core::cave::Cave::list_templates`].
+    templates: Vec<String>,
 }
 
 impl gpui::EventEmitter<SettingsEvent> for SettingsView {}
@@ -136,6 +158,11 @@ impl SettingsView {
                 &ConfigEvents::entity(cx),
                 |this, _, failed: &ConfigSaveFailed, cx| this.report(Err(failed.0.clone()), cx),
             ),
+            // A folder or template made, renamed or removed shows in the
+            // pickers.
+            cx.subscribe(&CaveEvents::entity(cx), |this, _, _: &CaveEvent, cx| {
+                this.read_cave_lists(cx)
+            }),
             cx.on_release(|this, cx| this.flush_on_release(cx)),
             cx.on_app_quit(|this, cx| {
                 if let Err(err) = this.flush(cx) {
@@ -144,7 +171,7 @@ impl SettingsView {
                 async {}
             }),
         ];
-        Self {
+        let mut this = Self {
             error: prompt_error,
             fonts,
             prompt,
@@ -152,9 +179,44 @@ impl SettingsView {
             backup,
             cave: Host::cave_path(cx),
             start_page: 0,
+            cave_lists: CaveLists::default(),
+            _cave_lists_read: None,
             focus_handle: cx.focus_handle(),
             _subscriptions: subscriptions,
-        }
+        };
+        this.read_cave_lists(cx);
+        this
+    }
+
+    /// Reread the cave's folders and templates on the background executor
+    /// and redraw once they land. The pickers show the previous lists (empty
+    /// right after the view is built) until then.
+    fn read_cave_lists(&mut self, cx: &mut Context<Self>) {
+        let core = Host::core(cx);
+        let query = cx.background_spawn(async move {
+            core.with_cave(|cave| {
+                let templates = cave.list_templates()?;
+                Ok(CaveLists {
+                    folders: cave.list_folders()?,
+                    templates: templates.into_iter().map(|meta| meta.slug).collect(),
+                })
+            })
+        });
+        self._cave_lists_read = Some(cx.spawn(async move |this, cx| {
+            let result = query.await;
+            this.update(cx, |this, cx| {
+                this.cave_lists = match result {
+                    Ok(lists) => lists,
+                    Err(CaveError::NoCaveOpen) => CaveLists::default(),
+                    Err(err) => {
+                        log::warn!("Could not list the cave's folders and templates: {err}");
+                        CaveLists::default()
+                    }
+                };
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// The error shown above the pages, if any.
@@ -168,6 +230,15 @@ impl SettingsView {
     pub fn show_page(&mut self, index: usize, cx: &mut Context<Self>) {
         self.start_page = index;
         cx.notify();
+    }
+
+    /// The folders and template slugs the pickers offer, for tests.
+    #[cfg(test)]
+    pub fn cave_lists(&self) -> (Vec<String>, Vec<String>) {
+        (
+            self.cave_lists.folders.clone(),
+            self.cave_lists.templates.clone(),
+        )
     }
 
     /// The system prompt editor.
@@ -249,8 +320,8 @@ impl SettingsView {
         };
         vec![
             appearance::page(&ctx, &self.fonts),
-            notes::page(&ctx, cx),
-            agent::page(&ctx, &self.prompt, cx),
+            notes::page(&ctx, &self.cave_lists, cx),
+            agent::page(&ctx, &self.prompt, &self.cave_lists.folders, cx),
             agent::providers_page(&ctx, cx),
             backup::page(&ctx, &self.backup),
         ]

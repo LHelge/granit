@@ -2,14 +2,15 @@
 //! `favorite` frontmatter field, as the Tauri app's Favorites tab lists
 //! them. A click opens the note; the open note is highlighted.
 //!
-//! The list is [`cave_ops::list_favorites`], reread after every cave change
-//! while the panel is shown (a hidden panel is marked stale and rereads it
-//! once shown again).
+//! The list is [`cave_ops::list_favorites`], reread on the background
+//! executor after every cave change while the panel is shown (a hidden panel
+//! is marked stale and rereads it once shown again). The rows change when
+//! the read lands, not within the event; a newer refresh drops an older one.
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
     div, Context, EventEmitter, InteractiveElement as _, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Window,
+    SharedString, StatefulInteractiveElement as _, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::{CaveError, DocumentMeta};
@@ -32,6 +33,8 @@ pub struct FavoritesPanel {
     /// A cave change happened while hidden: reread the list once shown.
     stale: bool,
     error: Option<SharedString>,
+    /// The refresh in flight; replacing it cancels the older one.
+    _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -44,6 +47,8 @@ impl FavoritesPanel {
                 this.refresh(cx);
             } else {
                 this.stale = true;
+                // A result still in flight is out of date: drop it.
+                this._refresh = None;
             }
         })];
         Self {
@@ -53,6 +58,7 @@ impl FavoritesPanel {
             visible: false,
             stale: true,
             error: None,
+            _refresh: None,
             _subscriptions: subscriptions,
         }
     }
@@ -71,25 +77,35 @@ impl FavoritesPanel {
         cx.notify();
     }
 
-    /// Reread the favorite notes.
+    /// Reread the favorite notes on the background executor. Replacing
+    /// `_refresh` drops (cancels) a refresh still running, so an older
+    /// result, a previous cave's included, never lands after a newer one.
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.stale = false;
-        self.pending = crate::review_ops::pending_summary(cx)
-            .into_iter()
-            .map(|entry| entry.slug)
-            .collect();
-        match cave_ops::list_favorites(cx) {
-            Ok(favorites) => {
-                self.favorites = favorites;
-                self.error = None;
-            }
-            Err(CaveError::NoCaveOpen) => self.favorites.clear(),
-            Err(err) => {
-                warn!("Could not list the favorites: {err}");
-                self.error = Some(format!("Could not list the favorites: {err}").into());
-            }
-        }
-        cx.notify();
+        let query = cave_ops::list_favorites(cx);
+        self._refresh = Some(cx.spawn(async move |this, cx| {
+            let result = query.await;
+            this.update(cx, |this, cx| {
+                // Read with the list, so the dots match the rows shown.
+                this.pending = crate::review_ops::pending_summary(cx)
+                    .into_iter()
+                    .map(|entry| entry.slug)
+                    .collect();
+                match result {
+                    Ok(favorites) => {
+                        this.favorites = favorites;
+                        this.error = None;
+                    }
+                    Err(CaveError::NoCaveOpen) => this.favorites.clear(),
+                    Err(err) => {
+                        warn!("Could not list the favorites: {err}");
+                        this.error = Some(format!("Could not list the favorites: {err}").into());
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     /// Ask the workspace to open the note `slug`.

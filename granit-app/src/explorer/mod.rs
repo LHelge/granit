@@ -2,7 +2,9 @@
 //!
 //! The tree mirrors the core's note and folder lists and rebuilds itself on
 //! every [`CaveEvent`], keeping expanded folders expanded and the open note
-//! selected. Selecting a note emits [`ExplorerEvent::OpenNote`]; the
+//! selected. The lists are read on the background executor
+//! ([`cave_ops::list_tree`]), so the tree changes when the read lands, a
+//! moment after the event; a newer refresh drops an older one. Selecting a note emits [`ExplorerEvent::OpenNote`]; the
 //! workspace opens it and reports the open note back with
 //! [`Explorer::set_active`]. Folders and notes are created, renamed
 //! (inline), moved (drag and drop) and deleted through [`crate::cave_ops`].
@@ -22,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use gpui::{
     div, App, AppContext, Context, Entity, EventEmitter, InteractiveElement, IntoElement,
-    Modifiers, ParentElement, Render, SharedString, Styled, Subscription, Window,
+    Modifiers, ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{
     input::{InputEvent, InputState},
@@ -134,6 +136,8 @@ pub struct Explorer {
     error: Option<SharedString>,
     /// Whether a cave is open.
     cave_open: bool,
+    /// The refresh in flight; replacing it cancels the older one.
+    _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -184,24 +188,43 @@ impl Explorer {
             rename: None,
             error: None,
             cave_open: false,
+            _refresh: None,
             _subscriptions: subscriptions,
         };
         this.refresh(cx);
         this
     }
 
-    /// Rebuild the tree from the cave, keeping expansion and the selection
-    /// of the open note.
+    /// Reread the cave's notes and folders on the background executor, then
+    /// rebuild the tree ([`Self::show_tree`]). Replacing `_refresh` drops
+    /// (cancels) a refresh still running, so an older result, a previous
+    /// cave's included, never lands after a newer one.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
-        let (notes, folders) = match cave_ops::list_tree(cx) {
-            Ok(lists) => lists,
-            Err(CaveError::NoCaveOpen) => (Vec::new(), Vec::new()),
-            Err(err) => {
-                self.error = Some(format!("Could not list notes: {err}").into());
-                cx.notify();
-                return;
-            }
-        };
+        let query = cave_ops::list_tree(cx);
+        self._refresh = Some(cx.spawn(async move |this, cx| {
+            let result = query.await;
+            this.update(cx, |this, cx| match result {
+                Ok(cave_ops::CaveTree { notes, folders }) => this.show_tree(notes, folders, cx),
+                Err(CaveError::NoCaveOpen) => this.show_tree(Vec::new(), Vec::new(), cx),
+                Err(err) => {
+                    // The tree shown stays as it was.
+                    warn!("Could not list notes: {err}");
+                    this.error = Some(format!("Could not list notes: {err}").into());
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Rebuild the tree from `notes` and `folders`, keeping expansion, the
+    /// selection of the open note and an inline rename in progress.
+    fn show_tree(
+        &mut self,
+        notes: Vec<DocumentMeta>,
+        folders: Vec<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.cave_open = crate::host::Host::cave_path(cx).is_some();
         // Folders that no longer exist stop being expanded.
         self.expanded.retain(|path| folders.contains(path));

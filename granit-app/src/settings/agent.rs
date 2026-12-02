@@ -36,12 +36,15 @@ const DEFAULT_EMBEDDING_MODEL: &str = "default";
 
 /// The Agent page: conversation limits, note edits (review and the brain
 /// folder), system prompt, RAG and tools.
-pub fn page(ctx: &SettingsCtx, prompt: &Entity<TextareaState>, cx: &App) -> SettingPage {
-    let core = Host::core(cx);
-    let config = core.lock_config().clone();
-    let folders = core
-        .with_cave(|cave| cave.list_folders())
-        .unwrap_or_default();
+/// `folders` are the cave's, read by the view off the UI thread.
+pub fn page(
+    ctx: &SettingsCtx,
+    prompt: &Entity<TextareaState>,
+    folders: &[String],
+    cx: &App,
+) -> SettingPage {
+    let config = Host::core(cx).lock_config().clone();
+    let folders = folders.to_vec();
     let tools = granit_core::agent::tools::tool_info_list();
     SettingPage::new("Agent")
         .icon(AppIcon::Bot)
