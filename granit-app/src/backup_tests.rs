@@ -5,9 +5,8 @@
 //! No backend runs here: requests go to a local port nothing listens on,
 //! so they fail at once and the tests see the errors the UI shows, or to
 //! one that never answers ([`HangingBackend`]) while a test looks at a
-//! request in flight. The
-//! flows themselves are tested against a fake backend in
-//! `granit_core::backup::run`.
+//! request in flight. The flows themselves are tested against a fake
+//! backend in the core's `backup/run.rs`.
 
 use std::time::Duration;
 

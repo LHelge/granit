@@ -9,7 +9,7 @@ use granit_api::{
     ApiErrorBody, BackupInfo, CreateBackupRequest, CreateBackupResponse, DownloadBackupResponse,
     ListBackupsResponse,
 };
-use granit_types::Secret;
+use granit_types::{BackupConfig, Secret};
 use uuid::Uuid;
 
 use super::BackupError;
@@ -18,9 +18,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Generous overall timeout: covers uploading a whole archive on a slow link.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
-/// The backup backend as the backup and restore flows ([`super::run`]) use
+/// The backup backend as the backup and restore flows (`super::run`) use
 /// it: [`BackupApiClient`] in the app, an in-memory fake in tests.
-pub trait BackupApi: Send + Sync {
+pub(crate) trait BackupApi: Send + Sync {
     /// Announce a snapshot; the answer carries the presigned upload URL.
     fn create_backup(
         &self,
@@ -60,14 +60,26 @@ pub trait BackupApi: Send + Sync {
     ) -> impl Future<Output = Result<Vec<u8>, BackupError>> + Send;
 }
 
-pub struct BackupApiClient {
+/// The backup backend over HTTP, built from a cave's (or a disaster
+/// restore's) [`BackupConfig`].
+pub(crate) struct BackupApiClient {
     base_url: String,
     api_key: Secret,
     http: reqwest::Client,
 }
 
+impl TryFrom<&BackupConfig> for BackupApiClient {
+    type Error = BackupError;
+
+    /// Fails as [`BackupError::NotConfigured`] when the URL or the key is
+    /// blank.
+    fn try_from(config: &BackupConfig) -> Result<Self, Self::Error> {
+        Self::new(&config.backend_url, &config.api_key)
+    }
+}
+
 impl BackupApiClient {
-    pub fn new(base_url: &str, api_key: &Secret) -> Result<Self, BackupError> {
+    fn new(base_url: &str, api_key: &Secret) -> Result<Self, BackupError> {
         let base_url = base_url.trim().trim_end_matches('/').to_string();
         let api_key = Secret::from(api_key.expose().trim().to_string());
         if base_url.is_empty() || api_key.is_empty() {

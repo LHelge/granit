@@ -1,18 +1,21 @@
-//! The backup and restore flows a host runs.
+//! The backup and restore flows a host runs, as [`CoreState`] methods.
 //!
 //! A host takes an [`OperationTicket`] from [`CoreState::backup_guard`]
 //! (backups and restores never overlap: a backup snapshotting a
 //! half-restored cave, or a restore swapping directories mid-pack, would
-//! corrupt either result), then runs [`backup_now`] or [`restore_backup`]
-//! on a tokio runtime with a progress callback, and reports the outcome its
-//! own way (GPUI entity updates in the app). Opening a restored cave is
-//! the host's open-cave path, so [`restore_backup`] returns the cave to open
-//! instead of opening it.
+//! corrupt either result), then runs [`CoreState::backup_now`] or
+//! [`CoreState::restore_backup`] on a tokio runtime with a progress
+//! callback, and reports the outcome its own way (GPUI entity updates in the
+//! app). Opening a restored cave is the host's open-cave path, so
+//! `restore_backup` returns the cave to open instead of opening it.
 //!
 //! Credentials are the open cave's `backup` config, or an explicit
 //! [`BackupConfig`] for a disaster restore with no cave open (never saved).
 //! The passphrase is only passed through to key derivation: it is never
 //! stored and never logged.
+//!
+//! The backend is reached through the [`BackupApi`] trait, so the tests run
+//! the same flows against an in-memory fake.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,7 +27,8 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::client::{BackupApi, BackupApiClient};
-use super::{archive, crypto, restore, BackupError};
+use super::crypto::CachedKey;
+use super::{archive, granit_dir, restore, BackupError};
 use crate::CoreState;
 
 /// Keeps backups and restores from overlapping. One lives in [`CoreState`].
@@ -56,140 +60,6 @@ impl Drop for OperationTicket {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
     }
-}
-
-impl CoreState {
-    /// The guard every backup and restore holds while it runs.
-    pub fn backup_guard(&self) -> &OperationGuard {
-        &self.backup_guard
-    }
-}
-
-/// The backend credentials to use: an explicit override (disaster restore
-/// with no cave open) or the open cave's config.
-pub fn resolve_credentials(
-    state: &CoreState,
-    credentials: Option<BackupConfig>,
-) -> Result<BackupConfig, BackupError> {
-    let config = match credentials {
-        Some(given) => given,
-        None => state.lock_config().backup.clone(),
-    };
-    if !config.is_configured() {
-        return Err(BackupError::NotConfigured);
-    }
-    Ok(config)
-}
-
-/// A client for the backend `config` names.
-pub fn connect(config: &BackupConfig) -> Result<BackupApiClient, BackupError> {
-    BackupApiClient::new(&config.backend_url, &config.api_key)
-}
-
-/// Run blocking work (packing, Argon2, unpacking) off the async runtime.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
-) -> Result<T, BackupError> {
-    tokio::task::spawn_blocking(work).await?
-}
-
-fn granit_dir(cave_path: &Path) -> PathBuf {
-    cave_path.join(".granit")
-}
-
-/// The snapshot name of a cave: its directory name.
-fn cave_name(cave_path: &Path) -> String {
-    cave_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cave".to_string())
-}
-
-/// Whether the open cave has a cached backup key (a passphrase is set).
-pub fn cave_has_key(state: &CoreState) -> bool {
-    state
-        .active_cave_path()
-        .is_some_and(|path| crypto::has_key_file(&granit_dir(&path)))
-}
-
-/// Derive the open cave's backup key from `passphrase` and cache it in
-/// `.granit/backup.key`. Argon2id is deliberately slow; it runs on a
-/// blocking thread.
-pub async fn set_cave_passphrase(state: &CoreState, passphrase: Secret) -> Result<(), BackupError> {
-    let granit_dir = granit_dir(&state.active_cave_path().ok_or(BackupError::NoCave)?);
-    blocking(move || crypto::set_passphrase(&granit_dir, passphrase.expose())).await
-}
-
-/// Every snapshot on the backend, with the open cave's credentials or the
-/// given ones (disaster restore).
-pub async fn list_backups(
-    state: &CoreState,
-    credentials: Option<BackupConfig>,
-) -> Result<Vec<BackupInfo>, BackupError> {
-    let config = resolve_credentials(state, credentials)?;
-    connect(&config)?.list_backups().await
-}
-
-/// Delete one snapshot (object and record) with the open cave's
-/// credentials. Pending snapshots may be deleted too: that is how abandoned
-/// uploads are cleaned up.
-pub async fn delete_backup(state: &CoreState, id: Uuid) -> Result<(), BackupError> {
-    let config = resolve_credentials(state, None)?;
-    connect(&config)?.delete_backup(id).await
-}
-
-/// Take a snapshot of the open cave and upload it, with its saved
-/// credentials and cached key.
-pub async fn backup_now(
-    state: &CoreState,
-    _ticket: &OperationTicket,
-    progress: impl Fn(BackupStage) + Send + Sync,
-) -> Result<BackupInfo, BackupError> {
-    let cave_path = state.active_cave_path().ok_or(BackupError::NoCave)?;
-    let config = state.lock_config().backup.clone();
-    if !config.is_configured() {
-        return Err(BackupError::NotConfigured);
-    }
-    let client = connect(&config)?;
-    backup_cave(&client, &cave_path, progress).await
-}
-
-/// Pack, encrypt and upload the cave at `cave_path` through `api`.
-pub async fn backup_cave<A: BackupApi>(
-    api: &A,
-    cave_path: &Path,
-    progress: impl Fn(BackupStage) + Send + Sync,
-) -> Result<BackupInfo, BackupError> {
-    let granit_dir = granit_dir(cave_path);
-    // Check the key before the expensive packing step.
-    if !crypto::has_key_file(&granit_dir) {
-        return Err(BackupError::PassphraseNotSet);
-    }
-
-    progress(BackupStage::Packing);
-    let root = cave_path.to_path_buf();
-    let packed = blocking(move || archive::pack_cave(&root)).await?;
-
-    progress(BackupStage::Encrypting);
-    let (container, sha256_hex) = blocking(move || {
-        let key = crypto::load_key(&granit_dir)?;
-        let container = crypto::encrypt(&key, &packed)?;
-        let sha256_hex = hex::encode(Sha256::digest(&container));
-        Ok((container, sha256_hex))
-    })
-    .await?;
-
-    progress(BackupStage::Uploading);
-    let created = api
-        .create_backup(&CreateBackupRequest {
-            cave_name: cave_name(cave_path),
-            size_bytes: container.len() as u64,
-            sha256_hex,
-        })
-        .await?;
-    api.upload(&created.upload_url, &created.upload_headers, container)
-        .await?;
-    api.complete_backup(created.backup.id).await
 }
 
 /// What to restore, where, and with what. Its `Debug` shows neither the
@@ -234,116 +104,241 @@ impl From<BackupError> for RestoreFailure {
     }
 }
 
-/// Download, verify, decrypt and unpack one snapshot, into a new directory
-/// or over the open cave. The host then opens [`Restored::cave`].
-pub async fn restore_backup(
-    state: &CoreState,
-    _ticket: &OperationTicket,
-    request: RestoreRequest,
-    progress: impl Fn(RestoreStage) + Send + Sync,
-) -> Result<Restored, RestoreFailure> {
-    let config = resolve_credentials(state, request.credentials)?;
-    let client = connect(&config)?;
-    restore_with(
-        state,
-        &client,
-        request.id,
-        request.target,
-        request.passphrase,
-        progress,
-    )
-    .await
+/// Run blocking work (packing, Argon2, unpacking) off the async runtime.
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
+) -> Result<T, BackupError> {
+    tokio::task::spawn_blocking(work).await?
 }
 
-/// [`restore_backup`] through `api`.
+/// The snapshot name of a cave: its directory name.
+fn cave_name(cave_path: &Path) -> String {
+    cave_path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "cave".to_string())
+}
+
+/// Pack, encrypt and upload the cave at `cave_path` through `api`.
 ///
-/// The cave's cached key decrypts silently when it fits the archive;
-/// otherwise the passphrase is needed ([`BackupError::PassphraseRequired`]
-/// without one, so the host can ask for it). An in-place restore closes the
-/// cave (and resets the agent) before swapping directories, so nothing
-/// writes into the pre-restore copy.
-pub async fn restore_with<A: BackupApi>(
-    state: &CoreState,
+/// A free function rather than a [`CoreState`] method: it needs the cave's
+/// path and the backend, not the state, which lets the tests back up a cave
+/// that no core has open.
+async fn backup_cave<A: BackupApi>(
     api: &A,
-    id: Uuid,
-    target: RestoreTarget,
-    passphrase: Option<Secret>,
-    progress: impl Fn(RestoreStage) + Send + Sync,
-) -> Result<Restored, RestoreFailure> {
-    // The in-place target needs an open cave before any work starts.
-    let cave_path = state.active_cave_path();
-    if matches!(target, RestoreTarget::CurrentCave) && cave_path.is_none() {
-        return Err(BackupError::NoCave.into());
+    cave_path: &Path,
+    progress: impl Fn(BackupStage) + Send + Sync,
+) -> Result<BackupInfo, BackupError> {
+    let granit_dir = granit_dir(cave_path);
+    // Check the key before the expensive packing step.
+    if !CachedKey::exists(&granit_dir) {
+        return Err(BackupError::PassphraseNotSet);
     }
 
-    progress(RestoreStage::Downloading);
-    // The download endpoint validates existence and state (404/409); the
-    // list provides the recorded digest to verify the bytes against.
-    let download = api.download_backup(id).await?;
-    let record = api
-        .list_backups()
-        .await?
-        .into_iter()
-        .find(|backup| backup.id == id)
-        .ok_or(BackupError::SnapshotNotFound)?;
-    let container = api.download(&download.download_url).await?;
+    progress(BackupStage::Packing);
+    let root = cave_path.to_path_buf();
+    let packed = blocking(move || archive::pack_cave(&root)).await?;
 
-    progress(RestoreStage::Decrypting);
-    let cached_key = cave_path
-        .as_deref()
-        .map(granit_dir)
-        .filter(|dir| crypto::has_key_file(dir));
-    let plaintext = blocking(move || {
-        let cached = cached_key.map(|dir| crypto::load_key(&dir)).transpose()?;
-        restore::verify_and_decrypt(
-            &container,
-            &record.sha256_hex,
-            cached.as_ref(),
-            passphrase.as_ref().map(Secret::expose),
-        )
+    progress(BackupStage::Encrypting);
+    let (container, sha256_hex) = blocking(move || {
+        let container = CachedKey::load(&granit_dir)?.encrypt(&packed)?;
+        let sha256_hex = hex::encode(Sha256::digest(&container));
+        Ok((container, sha256_hex))
     })
     .await?;
 
-    progress(RestoreStage::Unpacking);
-    match target {
-        RestoreTarget::NewDirectory { path } => {
-            let target_dir = PathBuf::from(path);
-            let unpack_to = target_dir.clone();
-            blocking(move || restore::restore_to_new_dir(&plaintext, &unpack_to)).await?;
-            Ok(Restored {
-                cave: target_dir,
-                pre_restore: None,
-            })
+    progress(BackupStage::Uploading);
+    let created = api
+        .create_backup(&CreateBackupRequest {
+            cave_name: cave_name(cave_path),
+            size_bytes: container.len() as u64,
+            sha256_hex,
+        })
+        .await?;
+    api.upload(&created.upload_url, &created.upload_headers, container)
+        .await?;
+    api.complete_backup(created.backup.id).await
+}
+
+impl CoreState {
+    /// The guard every backup and restore holds while it runs.
+    pub fn backup_guard(&self) -> &OperationGuard {
+        &self.backup_guard
+    }
+
+    /// The backend credentials to use: an explicit override (disaster
+    /// restore with no cave open) or the open cave's config.
+    fn backup_credentials(
+        &self,
+        credentials: Option<BackupConfig>,
+    ) -> Result<BackupConfig, BackupError> {
+        let config = match credentials {
+            Some(given) => given,
+            None => self.lock_config().backup.clone(),
+        };
+        if !config.is_configured() {
+            return Err(BackupError::NotConfigured);
         }
-        RestoreTarget::CurrentCave => {
-            // Checked before the download too, so that it fails early.
-            let cave_path = cave_path.ok_or(BackupError::NoCave)?;
-            {
-                // The host may have opened another cave while the snapshot
-                // downloaded: never close (or replace) a cave other than the
-                // one the restore was asked for.
-                let mut open = state.lock_cave();
-                if open.as_ref().map(|cave| cave.path()) != Some(cave_path.as_path()) {
-                    return Err(BackupError::CaveChanged.into());
-                }
-                *open = None;
+        Ok(config)
+    }
+
+    /// Whether the open cave has a cached backup key (a passphrase is set).
+    pub fn has_backup_key(&self) -> bool {
+        self.active_cave_path()
+            .is_some_and(|path| CachedKey::exists(&granit_dir(&path)))
+    }
+
+    /// Derive the open cave's backup key from `passphrase` and cache it in
+    /// `.granit/backup.key`, replacing an earlier one (older snapshots keep
+    /// restoring with their own passphrase). Argon2id is deliberately slow;
+    /// it runs on a blocking thread.
+    pub async fn set_backup_passphrase(&self, passphrase: Secret) -> Result<(), BackupError> {
+        let granit_dir = granit_dir(&self.active_cave_path().ok_or(BackupError::NoCave)?);
+        blocking(move || CachedKey::from_passphrase(passphrase.expose())?.save(&granit_dir)).await
+    }
+
+    /// Every snapshot on the backend, with the open cave's credentials or
+    /// the given ones (disaster restore).
+    pub async fn list_backups(
+        &self,
+        credentials: Option<BackupConfig>,
+    ) -> Result<Vec<BackupInfo>, BackupError> {
+        let config = self.backup_credentials(credentials)?;
+        BackupApiClient::try_from(&config)?.list_backups().await
+    }
+
+    /// Delete one snapshot (object and record) with the open cave's
+    /// credentials. Pending snapshots may be deleted too: that is how
+    /// abandoned uploads are cleaned up.
+    pub async fn delete_backup(&self, id: Uuid) -> Result<(), BackupError> {
+        let config = self.backup_credentials(None)?;
+        BackupApiClient::try_from(&config)?.delete_backup(id).await
+    }
+
+    /// Take a snapshot of the open cave and upload it, with its saved
+    /// credentials and cached key.
+    pub async fn backup_now(
+        &self,
+        _ticket: &OperationTicket,
+        progress: impl Fn(BackupStage) + Send + Sync,
+    ) -> Result<BackupInfo, BackupError> {
+        let cave_path = self.active_cave_path().ok_or(BackupError::NoCave)?;
+        let config = self.backup_credentials(None)?;
+        let client = BackupApiClient::try_from(&config)?;
+        backup_cave(&client, &cave_path, progress).await
+    }
+
+    /// Download, verify, decrypt and unpack one snapshot, into a new
+    /// directory or over the open cave. The host then opens
+    /// [`Restored::cave`].
+    ///
+    /// The cave's cached key decrypts silently when it fits the archive;
+    /// otherwise the passphrase is needed ([`BackupError::PassphraseRequired`]
+    /// without one, so the host can ask for it). An in-place restore closes
+    /// the cave (and resets the agent) before swapping directories, so
+    /// nothing writes into the pre-restore copy.
+    pub async fn restore_backup(
+        &self,
+        _ticket: &OperationTicket,
+        request: RestoreRequest,
+        progress: impl Fn(RestoreStage) + Send + Sync,
+    ) -> Result<Restored, RestoreFailure> {
+        let config = self.backup_credentials(request.credentials)?;
+        let client = BackupApiClient::try_from(&config)?;
+        self.restore_through(
+            &client,
+            request.id,
+            request.target,
+            request.passphrase,
+            progress,
+        )
+        .await
+    }
+
+    /// [`Self::restore_backup`] through `api`.
+    async fn restore_through<A: BackupApi>(
+        &self,
+        api: &A,
+        id: Uuid,
+        target: RestoreTarget,
+        passphrase: Option<Secret>,
+        progress: impl Fn(RestoreStage) + Send + Sync,
+    ) -> Result<Restored, RestoreFailure> {
+        // The in-place target needs an open cave before any work starts.
+        let cave_path = self.active_cave_path();
+        if matches!(target, RestoreTarget::CurrentCave) && cave_path.is_none() {
+            return Err(BackupError::NoCave.into());
+        }
+
+        progress(RestoreStage::Downloading);
+        // The download endpoint validates existence and state (404/409); the
+        // list provides the recorded digest to verify the bytes against.
+        let download = api.download_backup(id).await?;
+        let record = api
+            .list_backups()
+            .await?
+            .into_iter()
+            .find(|backup| backup.id == id)
+            .ok_or(BackupError::SnapshotNotFound)?;
+        let container = api.download(&download.download_url).await?;
+
+        progress(RestoreStage::Decrypting);
+        let cached_key = cave_path
+            .as_deref()
+            .map(granit_dir)
+            .filter(|dir| CachedKey::exists(dir));
+        let plaintext = blocking(move || {
+            let cached = cached_key.map(|dir| CachedKey::load(&dir)).transpose()?;
+            restore::verify_and_decrypt(
+                &container,
+                &record.sha256_hex,
+                cached.as_ref(),
+                passphrase.as_ref().map(Secret::expose),
+            )
+        })
+        .await?;
+
+        progress(RestoreStage::Unpacking);
+        match target {
+            RestoreTarget::NewDirectory { path } => {
+                let target_dir = PathBuf::from(path);
+                let unpack_to = target_dir.clone();
+                blocking(move || restore::restore_to_new_dir(&plaintext, &unpack_to)).await?;
+                Ok(Restored {
+                    cave: target_dir,
+                    pre_restore: None,
+                })
             }
-            // The closed cave's staged agent edits go with it.
-            state.pending_edits().clear();
-            state.reset_agent();
-            let swap_root = cave_path.clone();
-            match blocking(move || restore::restore_in_place(&plaintext, &swap_root)).await {
-                Ok(pre_restore) => {
-                    log::info!("pre-restore cave kept at {}", pre_restore.display());
-                    Ok(Restored {
-                        cave: cave_path,
-                        pre_restore: Some(pre_restore),
-                    })
+            RestoreTarget::CurrentCave => {
+                // Checked before the download too, so that it fails early.
+                let cave_path = cave_path.ok_or(BackupError::NoCave)?;
+                {
+                    // The host may have opened another cave while the snapshot
+                    // downloaded: never close (or replace) a cave other than the
+                    // one the restore was asked for.
+                    let mut open = self.lock_cave();
+                    if open.as_ref().map(|cave| cave.path()) != Some(cave_path.as_path()) {
+                        return Err(BackupError::CaveChanged.into());
+                    }
+                    *open = None;
                 }
-                Err(error) => Err(RestoreFailure {
-                    error,
-                    reopen: Some(cave_path),
-                }),
+                // The closed cave's staged agent edits go with it.
+                self.pending_edits().clear();
+                self.reset_agent();
+                let swap_root = cave_path.clone();
+                match blocking(move || restore::restore_in_place(&plaintext, &swap_root)).await {
+                    Ok(pre_restore) => {
+                        log::info!("pre-restore cave kept at {}", pre_restore.display());
+                        Ok(Restored {
+                            cave: cave_path,
+                            pre_restore: Some(pre_restore),
+                        })
+                    }
+                    Err(error) => Err(RestoreFailure {
+                        error,
+                        reopen: Some(cave_path),
+                    }),
+                }
             }
         }
     }
@@ -359,6 +354,7 @@ mod tests {
     use parking_lot::Mutex;
 
     use super::*;
+    use crate::backup::crypto;
     use crate::cave::Cave;
 
     const PASSPHRASE: &str = "correct horse battery";
@@ -543,18 +539,18 @@ mod tests {
         // The cached key fits, so no passphrase is needed.
         let target = parent.path().join("restored");
         let (seen, progress) = stages();
-        let restored = restore_with(
-            &state,
-            &api,
-            info.id,
-            RestoreTarget::NewDirectory {
-                path: target.display().to_string(),
-            },
-            None,
-            progress,
-        )
-        .await
-        .unwrap();
+        let restored = state
+            .restore_through(
+                &api,
+                info.id,
+                RestoreTarget::NewDirectory {
+                    path: target.display().to_string(),
+                },
+                None,
+                progress,
+            )
+            .await
+            .unwrap();
         assert_eq!(
             restored,
             Restored {
@@ -581,47 +577,61 @@ mod tests {
         assert_eq!(state.active_cave_path(), Some(root), "the cave stays open");
     }
 
-    #[tokio::test]
-    async fn a_restore_with_no_cave_open_needs_the_passphrase() {
-        let parent = tempfile::tempdir().unwrap();
-        let (root, _) = open_cave(parent.path(), "lost", "# Lost\n");
+    /// A snapshot on a fake backend, and a fresh core with no cave open (so
+    /// no cached key) to restore it with.
+    async fn snapshot_on_a_fresh_machine(parent: &Path) -> (FakeApi, Uuid, CoreState) {
+        let (root, _) = open_cave(parent, "lost", "# Lost\n");
         let api = FakeApi::default();
         let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        (api, info.id, CoreState::new(AppConfig::default()))
+    }
 
-        // A fresh machine: no cave open, so no cached key.
-        let state = CoreState::new(AppConfig::default());
-        let target = parent.path().join("found");
-        let to_new_dir = || RestoreTarget::NewDirectory {
-            path: target.display().to_string(),
-        };
-        let failure = restore_with(&state, &api, info.id, to_new_dir(), None, |_| {})
+    fn into_new_folder(path: &Path) -> RestoreTarget {
+        RestoreTarget::NewDirectory {
+            path: path.display().to_string(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_restore_with_no_cave_open_asks_for_the_passphrase() {
+        let parent = tempfile::tempdir().unwrap();
+        let (api, id, state) = snapshot_on_a_fresh_machine(parent.path()).await;
+        let target = into_new_folder(&parent.path().join("found"));
+        let failure = state
+            .restore_through(&api, id, target, None, |_| {})
             .await
             .unwrap_err();
         assert!(matches!(failure.error, BackupError::PassphraseRequired));
         assert_eq!(failure.reopen, None);
+    }
 
-        let failure = restore_with(
-            &state,
-            &api,
-            info.id,
-            to_new_dir(),
-            Some(secret("not the passphrase")),
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+    #[tokio::test]
+    async fn a_restore_with_the_wrong_passphrase_fails_to_decrypt() {
+        let parent = tempfile::tempdir().unwrap();
+        let (api, id, state) = snapshot_on_a_fresh_machine(parent.path()).await;
+        let target = into_new_folder(&parent.path().join("found"));
+        let failure = state
+            .restore_through(&api, id, target, Some(secret("not the passphrase")), |_| {})
+            .await
+            .unwrap_err();
         assert!(matches!(failure.error, BackupError::Decrypt));
+    }
 
-        let restored = restore_with(
-            &state,
-            &api,
-            info.id,
-            to_new_dir(),
-            Some(secret(PASSPHRASE)),
-            |_| {},
-        )
-        .await
-        .unwrap();
+    #[tokio::test]
+    async fn a_restore_with_no_cave_open_succeeds_with_the_passphrase() {
+        let parent = tempfile::tempdir().unwrap();
+        let (api, id, state) = snapshot_on_a_fresh_machine(parent.path()).await;
+        let target = parent.path().join("found");
+        let restored = state
+            .restore_through(
+                &api,
+                id,
+                into_new_folder(&target),
+                Some(secret(PASSPHRASE)),
+                |_| {},
+            )
+            .await
+            .unwrap();
         assert_eq!(restored.cave, target);
         assert_eq!(
             std::fs::read_to_string(target.join("note.md")).unwrap(),
@@ -638,16 +648,10 @@ mod tests {
         std::fs::write(root.join("note.md"), "# Edited later\n").unwrap();
         let generation = state.agent_generation();
 
-        let restored = restore_with(
-            &state,
-            &api,
-            info.id,
-            RestoreTarget::CurrentCave,
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap();
+        let restored = state
+            .restore_through(&api, info.id, RestoreTarget::CurrentCave, None, |_| {})
+            .await
+            .unwrap();
 
         assert_eq!(restored.cave, root);
         assert_eq!(state.active_cave_path(), None, "the host reopens it");
@@ -673,8 +677,9 @@ mod tests {
         let (root, state) = open_cave(parent.path(), "cave", "# Original\n");
         // A snapshot that decrypts but is not an archive.
         let api = FakeApi::default();
-        let key = crypto::fast_key(PASSPHRASE);
-        let container = crypto::encrypt(&key, b"not a zstd stream").unwrap();
+        let container = crypto::fast_key(PASSPHRASE)
+            .encrypt(b"not a zstd stream")
+            .unwrap();
         let created = api
             .create_backup(&CreateBackupRequest {
                 cave_name: "cave".into(),
@@ -688,16 +693,16 @@ mod tests {
             .unwrap();
         api.complete_backup(created.backup.id).await.unwrap();
 
-        let failure = restore_with(
-            &state,
-            &api,
-            created.backup.id,
-            RestoreTarget::CurrentCave,
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let failure = state
+            .restore_through(
+                &api,
+                created.backup.id,
+                RestoreTarget::CurrentCave,
+                None,
+                |_| {},
+            )
+            .await
+            .unwrap_err();
 
         assert_eq!(failure.reopen, Some(root.clone()));
         assert_eq!(
@@ -724,16 +729,10 @@ mod tests {
             move || state.set_cave(Some(Cave::open(other).unwrap()))
         }));
 
-        let failure = restore_with(
-            &state,
-            &api,
-            info.id,
-            RestoreTarget::CurrentCave,
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let failure = state
+            .restore_through(&api, info.id, RestoreTarget::CurrentCave, None, |_| {})
+            .await
+            .unwrap_err();
 
         assert!(matches!(failure.error, BackupError::CaveChanged));
         assert_eq!(failure.reopen, None, "nothing to reopen");
@@ -748,16 +747,16 @@ mod tests {
     #[tokio::test]
     async fn an_in_place_restore_needs_an_open_cave() {
         let state = CoreState::new(AppConfig::default());
-        let failure = restore_with(
-            &state,
-            &FakeApi::default(),
-            Uuid::nil(),
-            RestoreTarget::CurrentCave,
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let failure = state
+            .restore_through(
+                &FakeApi::default(),
+                Uuid::nil(),
+                RestoreTarget::CurrentCave,
+                None,
+                |_| {},
+            )
+            .await
+            .unwrap_err();
         assert!(matches!(failure.error, BackupError::NoCave));
     }
 
@@ -771,24 +770,16 @@ mod tests {
         std::fs::create_dir(&busy).unwrap();
         std::fs::write(busy.join("keep.txt"), "keep").unwrap();
 
-        let failure = restore_with(
-            &state,
-            &api,
-            info.id,
-            RestoreTarget::NewDirectory {
-                path: busy.display().to_string(),
-            },
-            None,
-            |_| {},
-        )
-        .await
-        .unwrap_err();
+        let failure = state
+            .restore_through(&api, info.id, into_new_folder(&busy), None, |_| {})
+            .await
+            .unwrap_err();
         assert!(matches!(failure.error, BackupError::TargetNotEmpty));
         assert_eq!(state.active_cave_path(), Some(root));
     }
 
     #[tokio::test]
-    async fn a_backup_needs_a_passphrase_and_credentials() {
+    async fn a_backup_without_a_passphrase_is_refused_before_announcing_it() {
         let parent = tempfile::tempdir().unwrap();
         let root = parent.path().join("bare");
         std::fs::create_dir_all(&root).unwrap();
@@ -798,16 +789,25 @@ mod tests {
             Err(BackupError::PassphraseNotSet)
         ));
         assert!(api.records.lock().is_empty(), "nothing was announced");
+    }
 
+    #[tokio::test]
+    async fn a_backup_without_credentials_is_not_configured() {
+        let parent = tempfile::tempdir().unwrap();
         let (_, state) = open_cave(parent.path(), "cave", "# A\n");
         let ticket = state.backup_guard().start().unwrap();
         assert!(matches!(
-            backup_now(&state, &ticket, |_| {}).await,
+            state.backup_now(&ticket, |_| {}).await,
             Err(BackupError::NotConfigured)
         ));
-        let empty = CoreState::new(AppConfig::default());
+    }
+
+    #[tokio::test]
+    async fn a_backup_with_no_cave_open_is_refused() {
+        let state = CoreState::new(AppConfig::default());
+        let ticket = state.backup_guard().start().unwrap();
         assert!(matches!(
-            backup_now(&empty, &ticket, |_| {}).await,
+            state.backup_now(&ticket, |_| {}).await,
             Err(BackupError::NoCave)
         ));
     }
@@ -830,49 +830,78 @@ mod tests {
     }
 
     #[test]
-    fn credentials_come_from_the_override_or_the_cave_config() {
+    fn no_credentials_anywhere_is_not_configured() {
         let state = CoreState::new(AppConfig::default());
         assert!(matches!(
-            resolve_credentials(&state, None),
+            state.backup_credentials(None),
             Err(BackupError::NotConfigured)
         ));
+    }
+
+    #[test]
+    fn given_credentials_are_used_as_given() {
+        let state = CoreState::new(AppConfig::default());
         let given = BackupConfig {
             backend_url: "http://localhost:8080".into(),
             api_key: secret("grnt_given"),
         };
         assert_eq!(
-            resolve_credentials(&state, Some(given.clone())).unwrap(),
+            state.backup_credentials(Some(given.clone())).unwrap(),
             given
         );
+    }
+
+    #[test]
+    fn without_given_credentials_the_cave_config_is_used() {
+        let state = CoreState::new(AppConfig::default());
         state.lock_config().backup = BackupConfig {
             backend_url: "http://localhost:8080".into(),
             api_key: secret("grnt_saved"),
         };
         assert_eq!(
-            resolve_credentials(&state, None).unwrap().api_key,
+            state.backup_credentials(None).unwrap().api_key,
             secret("grnt_saved")
         );
+    }
+
+    /// A core with an empty cave open, which has no cached key.
+    fn core_with_a_keyless_cave(parent: &Path) -> CoreState {
+        let root = parent.join("cave");
+        std::fs::create_dir_all(root.join(".granit")).unwrap();
+        let state = CoreState::new(AppConfig::default());
+        state.set_cave(Some(Cave::open(root).unwrap()));
+        state
+    }
+
+    #[tokio::test]
+    async fn setting_a_passphrase_needs_an_open_cave() {
+        let state = CoreState::new(AppConfig::default());
+        assert!(matches!(
+            state.set_backup_passphrase(secret(PASSPHRASE)).await,
+            Err(BackupError::NoCave)
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_short_passphrase_caches_no_key() {
+        let parent = tempfile::tempdir().unwrap();
+        let state = core_with_a_keyless_cave(parent.path());
+        assert!(matches!(
+            state.set_backup_passphrase(secret("short")).await,
+            Err(BackupError::WeakPassphrase)
+        ));
+        assert!(!state.has_backup_key());
     }
 
     #[tokio::test]
     async fn setting_a_passphrase_caches_a_key_for_the_open_cave() {
         let parent = tempfile::tempdir().unwrap();
-        let root = parent.path().join("cave");
-        std::fs::create_dir_all(root.join(".granit")).unwrap();
-        let state = CoreState::new(AppConfig::default());
-        assert!(matches!(
-            set_cave_passphrase(&state, secret(PASSPHRASE)).await,
-            Err(BackupError::NoCave)
-        ));
-        state.set_cave(Some(Cave::open(root).unwrap()));
-        assert!(!cave_has_key(&state));
-        assert!(matches!(
-            set_cave_passphrase(&state, secret("short")).await,
-            Err(BackupError::WeakPassphrase)
-        ));
-        set_cave_passphrase(&state, secret(PASSPHRASE))
+        let state = core_with_a_keyless_cave(parent.path());
+        assert!(!state.has_backup_key());
+        state
+            .set_backup_passphrase(secret(PASSPHRASE))
             .await
             .unwrap();
-        assert!(cave_has_key(&state));
+        assert!(state.has_backup_key());
     }
 }

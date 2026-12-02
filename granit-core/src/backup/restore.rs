@@ -10,14 +10,14 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use super::{archive, crypto, BackupError};
-use crate::backup::crypto::{CachedKey, KEY_FILE_NAME};
+use super::crypto::{CachedKey, ParsedContainer};
+use super::{archive, granit_dir, BackupError};
 
 /// Check the downloaded container against the record's digest, then decrypt
-/// it — silently with the cave's cached key when its salt and KDF parameters
-/// match the archive header, with the passphrase otherwise. With neither, the
-/// caller must prompt ([`BackupError::PassphraseRequired`]).
-pub fn verify_and_decrypt(
+/// it: silently with the cave's cached key when it fits the archive header,
+/// with the passphrase otherwise. With neither, the caller must prompt
+/// ([`BackupError::PassphraseRequired`]).
+pub(crate) fn verify_and_decrypt(
     container: &[u8],
     expected_sha256_hex: &str,
     cached: Option<&CachedKey>,
@@ -26,20 +26,21 @@ pub fn verify_and_decrypt(
     if hex::encode(Sha256::digest(container)) != expected_sha256_hex {
         return Err(BackupError::ChecksumMismatch);
     }
+    let parsed = ParsedContainer::try_from(container)?;
     if let Some(cached) = cached {
-        if crypto::key_matches(cached, container)? {
-            return crypto::decrypt_with_cached(cached, container);
+        if let Some(plaintext) = cached.decrypt(&parsed)? {
+            return Ok(plaintext);
         }
     }
     match passphrase {
-        Some(passphrase) => crypto::decrypt(passphrase, container),
+        Some(passphrase) => parsed.decrypt_with_passphrase(passphrase),
         None => Err(BackupError::PassphraseRequired),
     }
 }
 
 /// Unpack into `target`, which must be a nonexistent path or an empty
 /// directory. Creates the directory (and parents) as needed.
-pub fn restore_to_new_dir(plaintext: &[u8], target: &Path) -> Result<(), BackupError> {
+pub(crate) fn restore_to_new_dir(plaintext: &[u8], target: &Path) -> Result<(), BackupError> {
     if target.exists() {
         if !target.is_dir() {
             return Err(BackupError::TargetNotEmpty);
@@ -60,7 +61,7 @@ pub fn restore_to_new_dir(plaintext: &[u8], target: &Path) -> Result<(), BackupE
 /// the old cave to `<name>.pre-restore-<timestamp>` and moves the new tree
 /// into place. Returns the pre-restore path — the old contents are left
 /// there as the user's escape hatch.
-pub fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, BackupError> {
+pub(crate) fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, BackupError> {
     let no_staging_dir = || BackupError::NoStagingDir(cave_root.to_path_buf());
     let parent = cave_root.parent().ok_or_else(no_staging_dir)?;
     let name = cave_root
@@ -80,11 +81,11 @@ pub fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, B
     let staged = (|| -> Result<(), BackupError> {
         std::fs::create_dir(&temp)?;
         archive::unpack_cave(plaintext, &temp)?;
-        let key_file = cave_root.join(".granit").join(KEY_FILE_NAME);
+        let key_file = CachedKey::path(&granit_dir(cave_root));
         if key_file.is_file() {
-            let target_granit = temp.join(".granit");
+            let target_granit = granit_dir(&temp);
             std::fs::create_dir_all(&target_granit)?;
-            std::fs::copy(&key_file, target_granit.join(KEY_FILE_NAME))?;
+            std::fs::copy(&key_file, CachedKey::path(&target_granit))?;
         }
         Ok(())
     })();
@@ -107,6 +108,9 @@ pub fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, B
 mod tests {
     use super::*;
     use crate::backup::archive::pack_cave;
+    use crate::backup::crypto::{fast_key, fast_key_with_salt};
+
+    const PASSPHRASE: &str = "correct horse battery";
 
     fn packed_fixture() -> (tempfile::TempDir, Vec<u8>) {
         let dir = tempfile::tempdir().unwrap();
@@ -119,55 +123,138 @@ mod tests {
         (dir, archive)
     }
 
-    #[test]
-    fn verify_and_decrypt_checks_digest_then_picks_key_source() {
-        let cached = crypto::fast_key("correct horse battery");
-        let container = crypto::encrypt(&cached, b"cave contents").unwrap();
+    /// A container made with [`fast_key`], and its digest.
+    fn encrypted_fixture() -> (Vec<u8>, String) {
+        let container = fast_key(PASSPHRASE).encrypt(b"cave contents").unwrap();
         let sha = hex::encode(Sha256::digest(&container));
+        (container, sha)
+    }
 
-        // Tampered bytes are rejected before any decryption is attempted.
+    /// A key cached under another salt than the fixture's container.
+    fn mismatched_key() -> CachedKey {
+        fast_key_with_salt(PASSPHRASE, [9u8; 16])
+    }
+
+    #[test]
+    fn bytes_that_do_not_match_the_digest_are_refused_before_decrypting() {
+        let (_, sha) = encrypted_fixture();
         assert!(matches!(
-            verify_and_decrypt(b"tampered", &sha, Some(&cached), None),
+            verify_and_decrypt(b"tampered", &sha, Some(&fast_key(PASSPHRASE)), None),
             Err(BackupError::ChecksumMismatch)
         ));
+    }
 
-        // Matching cached key decrypts silently, no passphrase needed.
+    #[test]
+    fn a_fitting_cached_key_decrypts_without_the_passphrase() {
+        let (container, sha) = encrypted_fixture();
         assert_eq!(
-            verify_and_decrypt(&container, &sha, Some(&cached), None).unwrap(),
+            verify_and_decrypt(&container, &sha, Some(&fast_key(PASSPHRASE)), None).unwrap(),
             b"cave contents"
         );
+    }
 
-        // Mismatched cached key (different salt) falls back to the
-        // passphrase, and without one asks the caller to prompt.
-        let mismatched = CachedKey {
-            key: cached.key,
-            salt: [9u8; 16],
-            params: cached.params,
-        };
+    #[test]
+    fn a_cached_key_that_does_not_fit_asks_for_the_passphrase() {
+        let (container, sha) = encrypted_fixture();
         assert!(matches!(
-            verify_and_decrypt(&container, &sha, Some(&mismatched), None),
+            verify_and_decrypt(&container, &sha, Some(&mismatched_key()), None),
             Err(BackupError::PassphraseRequired)
         ));
+    }
+
+    #[test]
+    fn a_cached_key_that_does_not_fit_falls_back_to_the_passphrase() {
+        let (container, sha) = encrypted_fixture();
         assert_eq!(
-            verify_and_decrypt(
-                &container,
-                &sha,
-                Some(&mismatched),
-                Some("correct horse battery")
-            )
-            .unwrap(),
+            verify_and_decrypt(&container, &sha, Some(&mismatched_key()), Some(PASSPHRASE))
+                .unwrap(),
             b"cave contents"
         );
+    }
 
-        // No cached key at all (fresh machine): passphrase or prompt.
+    #[test]
+    fn with_no_cached_key_and_no_passphrase_the_caller_must_prompt() {
+        let (container, sha) = encrypted_fixture();
         assert!(matches!(
             verify_and_decrypt(&container, &sha, None, None),
             Err(BackupError::PassphraseRequired)
         ));
+    }
+
+    #[test]
+    fn with_no_cached_key_a_wrong_passphrase_fails_to_decrypt() {
+        let (container, sha) = encrypted_fixture();
         assert!(matches!(
             verify_and_decrypt(&container, &sha, None, Some("wrong passphrase!")),
             Err(BackupError::Decrypt)
         ));
+    }
+
+    /// Append an entry whose name is written into the header as is, since
+    /// `tar::Builder` refuses `..` and absolute names.
+    fn append_raw<W: std::io::Write>(builder: &mut tar::Builder<W>, name: &[u8], data: &[u8]) {
+        let mut header = tar::Header::new_gnu();
+        header.as_gnu_mut().unwrap().name[..name.len()].copy_from_slice(name);
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, data).unwrap();
+    }
+
+    /// A tar.zst archive that tries to write into `outside` three ways: a
+    /// `..` entry, an absolute path, and a file through a symlink.
+    fn hostile_archive(outside: &Path) -> Vec<u8> {
+        let mut builder = tar::Builder::new(zstd::Encoder::new(Vec::new(), 3).unwrap());
+        append_raw(&mut builder, b"../outside/dotdot", b"bad");
+        let absolute = outside.join("absolute");
+        append_raw(&mut builder, absolute.to_string_lossy().as_bytes(), b"bad");
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        builder.append_link(&mut link, "link", outside).unwrap();
+        append_raw(&mut builder, b"link/through-link", b"bad");
+        builder.into_inner().unwrap().finish().unwrap()
+    }
+
+    /// A parent folder holding an empty `outside` folder beside the target.
+    fn hostile_fixture() -> (tempfile::TempDir, PathBuf, Vec<u8>) {
+        let parent = tempfile::tempdir().unwrap();
+        let outside = parent.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        let archive = hostile_archive(&outside);
+        (parent, outside, archive)
+    }
+
+    fn assert_empty(dir: &Path) {
+        let entries: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(
+            entries.is_empty(),
+            "written outside the target: {entries:?}"
+        );
+    }
+
+    #[test]
+    fn a_hostile_archive_writes_nothing_outside_a_new_folder() {
+        let (parent, outside, archive) = hostile_fixture();
+        let target = parent.path().join("restored");
+        // It may fail part-way; what matters is where it wrote.
+        let _ = restore_to_new_dir(&archive, &target);
+        assert_empty(&outside);
+        assert!(!parent.path().join("dotdot").exists());
+    }
+
+    #[test]
+    fn a_hostile_archive_writes_nothing_outside_the_cave_in_place() {
+        let (parent, outside, archive) = hostile_fixture();
+        let cave = parent.path().join("cave");
+        std::fs::create_dir(&cave).unwrap();
+        let _ = restore_in_place(&archive, &cave);
+        assert_empty(&outside);
+        assert!(!parent.path().join("dotdot").exists());
     }
 
     #[test]

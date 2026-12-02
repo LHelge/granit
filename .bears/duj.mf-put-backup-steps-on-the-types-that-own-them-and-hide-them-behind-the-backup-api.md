@@ -1,15 +1,16 @@
 ---
 id: duj.mf
 title: Put backup steps on the types that own them and hide them behind the backup API
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:51.893518650Z"
-updated: "2026-12-02T20:17:51.893518650Z"
+updated: "2026-12-02T21:28:40.609639747Z"
 tags:
   - backend
 depends_on:
   - duj.ps
   - duj.9a
+attempts: 1
 ---
 
 ## Summary
