@@ -18,6 +18,7 @@
 //! restore, given with the request and never saved. The passphrase is
 //! never stored or logged.
 
+use std::fmt;
 use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
@@ -362,23 +363,42 @@ pub fn is_configured(cx: &App) -> bool {
     Host::core(cx).lock_config().backup.is_configured()
 }
 
-/// A byte count for people.
-pub fn format_size(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
-    } else if bytes >= 1024 {
-        format!("{:.1} KiB", bytes as f64 / 1024.0)
-    } else {
-        format!("{bytes} B")
+/// A count of bytes, displayed for people: `512 B`, `1.5 KiB`, `1.2 MiB`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ByteSize(pub u64);
+
+impl fmt::Display for ByteSize {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = self.0;
+        if bytes >= 1024 * 1024 {
+            write!(f, "{:.1} MiB", bytes as f64 / (1024.0 * 1024.0))
+        } else if bytes >= 1024 {
+            write!(f, "{:.1} KiB", bytes as f64 / 1024.0)
+        } else {
+            write!(f, "{bytes} B")
+        }
     }
 }
 
-/// "2026-11-27 10:00 (my-cave, 1.2 MiB)": a snapshot in one line.
-pub fn summary(info: &BackupInfo) -> String {
-    format!(
-        "{} ({}, {})",
-        info.created_at.format("%Y-%m-%d %H:%M"),
-        info.cave_name,
-        format_size(info.size_bytes)
-    )
+/// A snapshot as people read it. Its `Display` is the snapshot in one
+/// line, "2026-11-27 10:00 (my-cave, 1.2 MiB)".
+#[derive(Clone, Copy, Debug)]
+pub struct Snapshot<'a>(pub &'a BackupInfo);
+
+impl Snapshot<'_> {
+    /// When the snapshot was made, "2026-11-27 10:00".
+    pub fn time(&self) -> impl fmt::Display + '_ {
+        self.0.created_at.format("%Y-%m-%d %H:%M")
+    }
+
+    /// The snapshot's size.
+    pub fn size(&self) -> ByteSize {
+        ByteSize(self.0.size_bytes)
+    }
+}
+
+impl fmt::Display for Snapshot<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({}, {})", self.time(), self.0.cave_name, self.size())
+    }
 }

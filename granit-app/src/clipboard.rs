@@ -80,7 +80,7 @@ pub struct RichClipboard {
 impl Global for RichClipboard {}
 
 /// An image read from the clipboard, before it is saved
-/// ([`encode_for_saving`]).
+/// ([`ClipboardImage::encode_for_saving`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ClipboardImage {
     /// An image file's bytes, in `format` (GPUI's clipboard).
@@ -245,46 +245,48 @@ pub fn pasted_paths(cx: &App) -> Option<Vec<PathBuf>> {
     (!paths.is_empty()).then_some(paths)
 }
 
-/// The bytes to save for a pasted image and their file extension.
-/// Formats a browser and the editor show (PNG, JPEG, GIF, WebP, SVG) are
-/// kept as they are; the others (BMP, TIFF, ICO, PNM, and raw pixels) are
-/// encoded as PNG. Blocking: run it off the UI thread.
-pub fn encode_for_saving(image: ClipboardImage) -> Result<(Vec<u8>, &'static str), ClipboardError> {
-    let (format, bytes) = match image {
-        ClipboardImage::Encoded { format, bytes } => (format, bytes),
-        ClipboardImage::Rgba {
-            width,
-            height,
-            bytes,
-        } => {
-            let (width, height) = (
-                u32::try_from(width).map_err(|_| ClipboardError::TooWide)?,
-                u32::try_from(height).map_err(|_| ClipboardError::TooTall)?,
-            );
-            let pixels = image::RgbaImage::from_raw(width, height, bytes)
-                .ok_or(ClipboardError::PixelsMissing)?;
-            return Ok((encode_png(&pixels.into())?, "png"));
+impl ClipboardImage {
+    /// The bytes to save for the pasted image and their file extension.
+    /// Formats a browser and the editor show (PNG, JPEG, GIF, WebP, SVG)
+    /// are kept as they are; the others (BMP, TIFF, ICO, PNM, and raw
+    /// pixels) are encoded as PNG. Blocking: run it off the UI thread.
+    pub fn encode_for_saving(self) -> Result<(Vec<u8>, &'static str), ClipboardError> {
+        let (format, bytes) = match self {
+            ClipboardImage::Encoded { format, bytes } => (format, bytes),
+            ClipboardImage::Rgba {
+                width,
+                height,
+                bytes,
+            } => {
+                let (width, height) = (
+                    u32::try_from(width).map_err(|_| ClipboardError::TooWide)?,
+                    u32::try_from(height).map_err(|_| ClipboardError::TooTall)?,
+                );
+                let pixels = image::RgbaImage::from_raw(width, height, bytes)
+                    .ok_or(ClipboardError::PixelsMissing)?;
+                return Ok((encode_png(&pixels.into())?, "png"));
+            }
+        };
+        let keep = match format {
+            ImageFormat::Png => Some("png"),
+            ImageFormat::Jpeg => Some("jpg"),
+            ImageFormat::Gif => Some("gif"),
+            ImageFormat::Webp => Some("webp"),
+            ImageFormat::Svg => Some("svg"),
+            ImageFormat::Bmp | ImageFormat::Tiff | ImageFormat::Ico | ImageFormat::Pnm => None,
+        };
+        if let Some(extension) = keep {
+            return Ok((bytes, extension));
         }
-    };
-    let keep = match format {
-        ImageFormat::Png => Some("png"),
-        ImageFormat::Jpeg => Some("jpg"),
-        ImageFormat::Gif => Some("gif"),
-        ImageFormat::Webp => Some("webp"),
-        ImageFormat::Svg => Some("svg"),
-        ImageFormat::Bmp | ImageFormat::Tiff | ImageFormat::Ico | ImageFormat::Pnm => None,
-    };
-    if let Some(extension) = keep {
-        return Ok((bytes, extension));
+        let decoder_format = match format {
+            ImageFormat::Bmp => image::ImageFormat::Bmp,
+            ImageFormat::Tiff => image::ImageFormat::Tiff,
+            ImageFormat::Ico => image::ImageFormat::Ico,
+            _ => image::ImageFormat::Pnm,
+        };
+        let decoded = image::load_from_memory_with_format(&bytes, decoder_format)?;
+        Ok((encode_png(&decoded)?, "png"))
     }
-    let decoder_format = match format {
-        ImageFormat::Bmp => image::ImageFormat::Bmp,
-        ImageFormat::Tiff => image::ImageFormat::Tiff,
-        ImageFormat::Ico => image::ImageFormat::Ico,
-        _ => image::ImageFormat::Pnm,
-    };
-    let decoded = image::load_from_memory_with_format(&bytes, decoder_format)?;
-    Ok((encode_png(&decoded)?, "png"))
 }
 
 /// `image` as a PNG file.
@@ -305,7 +307,7 @@ mod tests {
             bytes: b"png bytes".to_vec(),
         };
         assert_eq!(
-            encode_for_saving(png).unwrap(),
+            png.encode_for_saving().unwrap(),
             (b"png bytes".to_vec(), "png")
         );
 
@@ -314,7 +316,7 @@ mod tests {
             height: 1,
             bytes: vec![255, 0, 0, 255, 0, 0, 255, 128],
         };
-        let (bytes, extension) = encode_for_saving(pixels).unwrap();
+        let (bytes, extension) = pixels.encode_for_saving().unwrap();
         assert_eq!(extension, "png");
         let decoded = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
             .unwrap()
@@ -327,10 +329,11 @@ mod tests {
         image::DynamicImage::ImageRgb8(image::RgbImage::new(3, 2))
             .write_to(&mut bmp, image::ImageFormat::Bmp)
             .unwrap();
-        let (bytes, extension) = encode_for_saving(ClipboardImage::Encoded {
+        let (bytes, extension) = ClipboardImage::Encoded {
             format: ImageFormat::Bmp,
             bytes: bmp.into_inner(),
-        })
+        }
+        .encode_for_saving()
         .unwrap();
         assert_eq!(extension, "png");
         assert!(bytes.starts_with(b"\x89PNG"));
@@ -341,7 +344,7 @@ mod tests {
             bytes: vec![0; 4],
         };
         assert!(matches!(
-            encode_for_saving(short),
+            short.encode_for_saving(),
             Err(ClipboardError::PixelsMissing)
         ));
 
@@ -351,7 +354,7 @@ mod tests {
             bytes: b"not a bmp".to_vec(),
         };
         assert!(matches!(
-            encode_for_saving(broken),
+            broken.encode_for_saving(),
             Err(ClipboardError::Image(_))
         ));
     }

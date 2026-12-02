@@ -1,15 +1,16 @@
 ---
 id: duj.vg
 title: Put theme and explorer helpers on their types and use standard traits for their conversions
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:20:26.251636686Z"
-updated: "2026-12-02T20:20:54.098997644Z"
+updated: "2026-12-02T23:18:10.331082398Z"
 tags:
   - frontend
 depends_on:
   - duj.mh
   - duj.xh
+attempts: 1
 ---
 
 ## Summary

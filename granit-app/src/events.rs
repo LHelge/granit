@@ -74,6 +74,15 @@ impl AgentDocKind {
             AgentDocKind::Task => "task",
         }
     }
+
+    /// The name a new document of the kind starts with; the core numbers
+    /// duplicates (`untitled-skill-2`, …).
+    pub(crate) fn new_doc_name(self) -> &'static str {
+        match self {
+            AgentDocKind::Skill => "untitled-skill",
+            AgentDocKind::Task => "untitled-task",
+        }
+    }
 }
 
 /// The app-wide emitter of [`CaveEvent`]s.

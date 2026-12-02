@@ -31,7 +31,7 @@ use gpui_kit::component::{
     tree::{tree, TreeEntry, TreeEvent, TreeState},
     ActiveTheme, Icon,
 };
-use granit_core::cave::{ancestor_folders, entry_name, path_below_folder, CaveError, DocumentMeta};
+use granit_core::cave::{ancestor_folders, path_below_folder, CaveError, DocumentMeta};
 use log::warn;
 
 use crate::assets::{note_icon_path, AppIcon};
@@ -40,9 +40,9 @@ use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::panels::{report, InlineRename};
 use crate::ui;
+pub use tree_model::Entry;
 use tree_model::{
-    build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs, FolderRole, ItemKind,
-    SpecialFolders, TreeNode,
+    build_tree, to_tree_items, visible_note_slugs, FolderRole, SpecialFolders, TreeNode,
 };
 
 /// How a click on a note row changes the selection.
@@ -58,10 +58,10 @@ pub enum ClickKind {
     Extend,
 }
 
-impl ClickKind {
-    /// The kind of a click made with `modifiers` held. Ctrl and Cmd both
-    /// toggle on every platform, as in the Tauri app.
-    pub fn from_modifiers(modifiers: Modifiers) -> Self {
+/// The kind of a click made with the modifiers held. Ctrl and Cmd both
+/// toggle on every platform, as in the Tauri app.
+impl From<Modifiers> for ClickKind {
+    fn from(modifiers: Modifiers) -> Self {
         if modifiers.control || modifiers.platform {
             ClickKind::Toggle
         } else if modifiers.shift {
@@ -77,32 +77,6 @@ impl ClickKind {
 pub enum ExplorerEvent {
     /// The user selected this note.
     OpenNote(String),
-}
-
-/// A tree entry that can be renamed, moved or deleted.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Entry {
-    /// A note, by slug.
-    Note(String),
-    /// A folder, by its cave-relative path.
-    Folder(String),
-}
-
-impl Entry {
-    fn from_item_id(id: &str) -> Option<Self> {
-        match item_kind(id)? {
-            ItemKind::Note(slug) => Some(Entry::Note(slug.to_string())),
-            ItemKind::Folder(path) => Some(Entry::Folder(path.to_string())),
-        }
-    }
-
-    /// The name shown in the tree (and edited by a rename).
-    fn name(&self) -> &str {
-        match self {
-            Entry::Note(slug) => slug,
-            Entry::Folder(path) => entry_name(path),
-        }
-    }
 }
 
 pub struct Explorer {
@@ -144,11 +118,11 @@ impl Explorer {
             cx.observe(&tree, |this, tree, cx| this.follow_selection(&tree, cx)),
             cx.subscribe(&tree, |this, _, event: &TreeEvent, _| match event {
                 TreeEvent::Expanded(id) | TreeEvent::Collapsed(id) => {
-                    if let Some(ItemKind::Folder(path)) = item_kind(id) {
+                    if let Ok(Entry::Folder(path)) = id.parse() {
                         if matches!(event, TreeEvent::Expanded(_)) {
-                            this.expanded.insert(path.to_string());
+                            this.expanded.insert(path);
                         } else {
-                            this.expanded.remove(path);
+                            this.expanded.remove(&path);
                         }
                     }
                 }
@@ -281,7 +255,7 @@ impl Explorer {
     #[cfg(test)]
     pub fn selected(&self, cx: &App) -> Option<Entry> {
         let tree = self.tree.read(cx);
-        Entry::from_item_id(&tree.selected_item()?.id)
+        tree.selected_item()?.id.parse().ok()
     }
 
     /// The entry being renamed, and the text typed so far.
@@ -315,11 +289,12 @@ impl Explorer {
         let tree = self.tree.read(cx);
         (0..)
             .map_while(|ix| tree.entry(ix))
-            .filter_map(|entry| match item_kind(&entry.item().id)? {
-                ItemKind::Note(slug) => {
-                    Some((slug.to_string(), row::note_decoration(self.notes.get(slug))))
+            .filter_map(|entry| match entry.item().id.parse().ok()? {
+                Entry::Note(slug) => {
+                    let decoration = self.notes.get(&slug).into();
+                    Some((slug, decoration))
                 }
-                ItemKind::Folder(_) => None,
+                Entry::Folder(_) => None,
             })
             .collect()
     }
@@ -341,7 +316,7 @@ impl Explorer {
         if let Some(meta) = self.notes.get(&slug) {
             self.expanded.extend(ancestor_folders(&meta.relative_path));
         }
-        let id = SharedString::from(note_item_id(&slug));
+        let id = SharedString::from(Entry::Note(slug).to_string());
         self.tree.update(cx, |tree, cx| {
             tree.reveal_item(&id, gpui::ScrollStrategy::Center, cx);
             let ix = tree.index_of(&id);
@@ -354,7 +329,7 @@ impl Explorer {
         let Some(Entry::Note(slug)) = tree
             .read(cx)
             .selected_item()
-            .and_then(|item| Entry::from_item_id(&item.id))
+            .and_then(|item| item.id.parse().ok())
         else {
             return;
         };
@@ -715,7 +690,7 @@ impl Explorer {
         window: &mut Window,
         cx: &mut App,
     ) -> PopupMenu {
-        let Some(target) = Entry::from_item_id(&entry.item().id) else {
+        let Ok(target) = entry.item().id.parse::<Entry>() else {
             return menu;
         };
         let action = |f: fn(&mut Self, Entry, &mut Window, &mut Context<Self>)| {

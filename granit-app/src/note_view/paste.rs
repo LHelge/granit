@@ -4,7 +4,7 @@
 //! clipboard holds none, so the note view handles it on its root, in the
 //! `NoteView` key context: an image on the clipboard ([`clipboard::image_source`];
 //! the `arboard` fallback read off the UI thread) is encoded off the UI thread
-//! too ([`clipboard::encode_for_saving`]), saved by
+//! too ([`clipboard::ClipboardImage::encode_for_saving`]), saved by
 //! the core into the cave's images folder or beside the note, written off
 //! the UI thread and outside the cave's lock ([`cave_ops::save_image`]), and
 //! its link inserted on a line of its own at the caret
@@ -160,7 +160,7 @@ impl NoteView {
             if !is_note {
                 return Pasted::NotANote;
             }
-            Pasted::Encoded(clipboard::encode_for_saving(image))
+            Pasted::Encoded(image.encode_for_saving())
         });
         cx.spawn_in(window, async move |this, cx| {
             let pasted = reading.await;

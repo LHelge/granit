@@ -63,6 +63,20 @@ fn snapshot() -> BackupInfo {
     .unwrap()
 }
 
+#[test]
+fn byte_sizes_and_snapshots_read_as_people_write_them() {
+    use crate::backup_ops::{ByteSize, Snapshot};
+    assert_eq!(ByteSize(512).to_string(), "512 B");
+    assert_eq!(ByteSize(1536).to_string(), "1.5 KiB");
+    assert_eq!(ByteSize(1_258_291).to_string(), "1.2 MiB");
+    let info = snapshot();
+    assert_eq!(Snapshot(&info).time().to_string(), "2026-11-27 10:00");
+    assert_eq!(
+        Snapshot(&info).to_string(),
+        "2026-11-27 10:00 (cave, 2.0 KiB)"
+    );
+}
+
 /// Let tokio work finish, until `done` holds (real time passes). Call
 /// `cx.executor().allow_parking()` before starting the work: a tokio thread
 /// that wakes a GPUI task is outside the deterministic test scheduler.
