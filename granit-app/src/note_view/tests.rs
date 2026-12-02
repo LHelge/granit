@@ -1427,6 +1427,31 @@ fn relative_images_load_from_the_note_directory(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn images_written_in_code_are_not_loaded(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#;
+    for name in ["span.svg", "fenced.svg", "shown.svg"] {
+        std::fs::write(dir.path().join(name), svg).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("code.md"),
+        "`![span](span.svg)`\n\n```\n![fenced](fenced.svg)\n```\n\n![shown](<shown.svg> \"Title\")\n",
+    )
+    .unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "code", cx);
+    cx.run_until_parked();
+    let view = view(&app, cx);
+    let loaded = |name: &str| {
+        let path = dir.path().join(name);
+        cx.read_entity(&view, |view, _| view.image_cache.get(&path).is_some())
+    };
+    assert!(loaded("shown.svg"), "an image outside code is decoded");
+    assert!(!loaded("span.svg"), "not in a code span");
+    assert!(!loaded("fenced.svg"), "not in a code block");
+}
+
+#[gpui::test]
 fn images_follow_a_moved_note(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let svg = |side: u32| {

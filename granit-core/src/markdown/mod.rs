@@ -1,3 +1,4 @@
+mod alerts;
 mod builder;
 mod frontmatter;
 mod highlight;
@@ -9,9 +10,12 @@ mod render;
 mod stream;
 mod tasks;
 
+pub use alerts::{AlertKind, AlertQuery};
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
-pub use links::{AnchorHeading, Heading, LinkSpans, TagQuery, TagSpan, WikiLinkSpan};
+pub use links::{
+    AnchorHeading, Heading, ImageSpan, LinkQuery, LinkSpans, TagQuery, TagSpan, WikiLinkSpan,
+};
 pub use mermaid::{mermaid_svg_size, MermaidError, MermaidTheme, MERMAID_FONT};
 pub use passages::Passage;
 pub(crate) use presentation::DeckBody;

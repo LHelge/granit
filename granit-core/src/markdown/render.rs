@@ -1,5 +1,5 @@
 use chrono::{Local, Utc};
-use pulldown_cmark::{html, BlockQuoteKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{html, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
 
 use super::links::link_options;
@@ -316,13 +316,18 @@ pub(super) struct ImageBase<'a> {
 /// [`cave_image_path`]: the `granit://` cave route, or `url_prefix` followed
 /// by the percent-encoded cave-relative path.
 fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
-    cave_image_path(base.dir, src).map(|path| match base.url_prefix {
+    cave_path(base.dir, src).map(|path| match base.url_prefix {
         Some(prefix) => format!("{prefix}{}", crate::urls::encode_path(&path)),
         None => crate::urls::cave_file_url(&path),
     })
 }
 
 /// The cave-relative path (forward slashes) a note's image source points at.
+///
+/// `src` is the source as written between the parentheses of
+/// `![alt](src)` (what [`super::ImageSpan::source`] holds and an editor
+/// hands its image provider): `<my image.png>` stands for the path inside
+/// the angle brackets, and a `"title"` after the path is left out.
 ///
 /// `base` is the cave-relative directory of the document (forward slashes,
 /// `""` for the root). A source with a scheme (`https:`, `data:`, …), a
@@ -332,6 +337,23 @@ fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
 /// segments are folded lexically; a path that would climb above the cave
 /// root yields `None`.
 pub fn cave_image_path(base: &str, src: &str) -> Option<String> {
+    cave_path(base, link_destination(src))
+}
+
+/// The destination of a raw `(src)`: `<a b.png>` without the angle
+/// brackets, or the part before an optional title.
+fn link_destination(src: &str) -> &str {
+    let src = src.trim();
+    if let Some(inner) = src.strip_prefix('<') {
+        return inner.split_once('>').map_or(inner, |(dest, _)| dest);
+    }
+    src.split_once([' ', '\t', '\n'])
+        .map_or(src, |(dest, _)| dest)
+}
+
+/// [`cave_image_path`] of a destination the parser has read already (no
+/// angle brackets, no title), as the renderer has it.
+fn cave_path(base: &str, src: &str) -> Option<String> {
     if src.is_empty() || src.starts_with('#') || src.starts_with("//") || has_url_scheme(src) {
         return None;
     }
@@ -382,45 +404,6 @@ pub(super) fn sanitize_html_event_vec(raw: pulldown_cmark::CowStr) -> Vec<Event>
         Event::Text(raw),
         Event::End(TagEnd::CodeBlock),
     ]
-}
-
-/// Emit the opening HTML for a GitHub-style blockquote alert.
-pub(super) fn alert_open_html(kind: BlockQuoteKind) -> String {
-    let (class, label, icon) = alert_meta(kind);
-    format!(
-        r#"<div class="markdown-alert {class}"><p class="markdown-alert-title">{icon} {label}</p>"#,
-    )
-}
-
-/// Return (CSS class, display label, inline SVG icon) for each alert type.
-fn alert_meta(kind: BlockQuoteKind) -> (&'static str, &'static str, &'static str) {
-    match kind {
-        BlockQuoteKind::Note => (
-            "markdown-alert-note",
-            "Note",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>"#,
-        ),
-        BlockQuoteKind::Tip => (
-            "markdown-alert-tip",
-            "Tip",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/></svg>"#,
-        ),
-        BlockQuoteKind::Important => (
-            "markdown-alert-important",
-            "Important",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>"#,
-        ),
-        BlockQuoteKind::Warning => (
-            "markdown-alert-warning",
-            "Warning",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>"#,
-        ),
-        BlockQuoteKind::Caution => (
-            "markdown-alert-caution",
-            "Caution",
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>"#,
-        ),
-    }
 }
 
 #[cfg(test)]
@@ -662,6 +645,40 @@ mod tests {
         assert_eq!(cave_image_path("", "../x.png"), None);
         assert_eq!(cave_image_path("sub", "https://x/y.png"), None);
         assert_eq!(cave_image_path("sub", ""), None);
+    }
+
+    #[test]
+    fn test_cave_image_path_reads_the_source_as_written() {
+        use super::cave_image_path;
+        assert_eq!(
+            cave_image_path("sub", "<my image.png>").as_deref(),
+            Some("sub/my image.png")
+        );
+        assert_eq!(
+            cave_image_path("sub", "<my image.png> \"Title\"").as_deref(),
+            Some("sub/my image.png")
+        );
+        assert_eq!(
+            cave_image_path("sub", "my%20image.png \"Title\"").as_deref(),
+            Some("sub/my image.png")
+        );
+        assert_eq!(
+            cave_image_path("sub", " a.png 'Title' ").as_deref(),
+            Some("sub/a.png")
+        );
+        assert_eq!(cave_image_path("sub", "<https://x/y.png>"), None);
+    }
+
+    #[test]
+    fn test_a_bracketed_source_with_spaces_renders_whole() {
+        let html = Markdown::new("![a](<my image.png>)")
+            .with_image_base("")
+            .render_deck("t", None)
+            .slides
+            .remove(0)
+            .html;
+        let expected = crate::urls::cave_file_url("my image.png");
+        assert!(html.contains(&expected), "got: {html}");
     }
 
     #[test]

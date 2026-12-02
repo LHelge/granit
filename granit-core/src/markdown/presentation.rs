@@ -176,12 +176,13 @@ use granit_types::Frontmatter;
 use pulldown_cmark::{html, CodeBlockKind, Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
 
+use super::alerts::AlertKind;
 use super::highlight;
 use super::links::link_options;
 use super::mermaid::{forget_slide_time_outs, render_slide_mermaid};
 use super::render::{
-    alert_open_html, disabled_checkbox_html, escape_html, info_language, rewrite_image_tag,
-    sanitize_html_event_vec, ImageBase,
+    disabled_checkbox_html, escape_html, info_language, rewrite_image_tag, sanitize_html_event_vec,
+    ImageBase,
 };
 use super::Markdown;
 
@@ -607,11 +608,11 @@ fn render_slide(
                 lang.into(),
             )))]
         }
-        // GitHub alerts render as boxes (`alert_open_html`).
+        // GitHub alerts render as boxes (`AlertKind::open_html`).
         Event::Start(Tag::BlockQuote(kind)) => {
             quotes.push(kind.is_some());
             match kind {
-                Some(kind) => vec![Event::InlineHtml(alert_open_html(kind).into())],
+                Some(kind) => vec![Event::InlineHtml(AlertKind::from(kind).open_html().into())],
                 None => vec![Event::Start(Tag::BlockQuote(None))],
             }
         }
@@ -684,7 +685,6 @@ fn is_html_comment(raw: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pulldown_cmark::BlockQuoteKind;
 
     // ── Splitting ─────────────────────────────────────────────────────
 
@@ -977,17 +977,12 @@ mod tests {
 
     #[test]
     fn test_alerts_render_as_markdown_alert_boxes() {
-        let types = [
-            ("NOTE", BlockQuoteKind::Note, "note"),
-            ("TIP", BlockQuoteKind::Tip, "tip"),
-            ("IMPORTANT", BlockQuoteKind::Important, "important"),
-            ("WARNING", BlockQuoteKind::Warning, "warning"),
-            ("CAUTION", BlockQuoteKind::Caution, "caution"),
-        ];
-        for (tag, kind, class) in types {
+        for kind in AlertKind::ALL {
+            let tag = kind.marker();
+            let class = tag.to_lowercase();
             let md = format!("> [!{tag}]\n> Mind **this**.\n");
             let html = &Markdown::new(&md).render_slides()[0].html;
-            let open = alert_open_html(kind);
+            let open = kind.open_html();
             assert!(
                 open.starts_with(&format!(
                     r#"<div class="markdown-alert markdown-alert-{class}"><p class="markdown-alert-title">"#

@@ -1,15 +1,16 @@
 ---
 id: duj.w5
 title: Find images, link completions and alert completions with the core's parser
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:03.324461677Z"
-updated: "2026-12-02T20:19:03.324461677Z"
+updated: "2026-12-02T23:18:21.903445697Z"
 tags:
   - editor
   - backend
 depends_on:
   - duj.z5
+attempts: 1
 ---
 
 ## Summary
