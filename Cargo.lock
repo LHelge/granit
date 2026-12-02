@@ -4420,7 +4420,7 @@ checksum = "85701631a9bbecf47e6d19f145e85e57767e7c50f7192d5b1bf65b5ef43cb373"
 
 [[package]]
 name = "granit-api"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4430,7 +4430,7 @@ dependencies = [
 
 [[package]]
 name = "granit-app"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "arboard",
  "dirs 6.0.0",
@@ -4456,7 +4456,7 @@ dependencies = [
 
 [[package]]
 name = "granit-core"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "argon2",
  "atomic-write-file",
@@ -4522,7 +4522,7 @@ dependencies = [
 
 [[package]]
 name = "granit-server"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "aws-sdk-s3",
  "axum",
@@ -4548,7 +4548,7 @@ dependencies = [
 
 [[package]]
 name = "granit-types"
-version = "0.14.0"
+version = "0.15.0"
 dependencies = [
  "chrono",
  "icondata_core",
