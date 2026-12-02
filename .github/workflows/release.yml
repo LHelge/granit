@@ -183,11 +183,25 @@ jobs:
       # AppImage; its strip only fails on libraries with `.relr.dyn`
       # sections (Arch's, hence NO_STRIP there), and the Tauri AppImage went
       # through the same linuxdeploy on this runner, so no NO_STRIP here.
+      #
+      # cargo-packager downloads the AppImage's AppRun into its tools cache
+      # with mode 0764 and copies it into the AppDir as it is, which
+      # appimagetool now refuses (AppRun must be executable by everyone,
+      # 0755). It downloads only what the cache lacks, so the same file is
+      # put there first with the mode appimagetool wants.
       - name: Package and sign
         env:
           CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo packager --release -p granit-app --formats deb,appimage
+        run: |
+          set -euo pipefail
+          tools="$HOME/.cache/.cargo-packager/AppImage"
+          mkdir -p "$tools"
+          curl --fail --silent --show-error --location --retry 3 \
+            -o "$tools/AppRun-x86_64" \
+            https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-x86_64
+          chmod 0755 "$tools/AppRun-x86_64"
+          cargo packager --release -p granit-app --formats deb,appimage
 
       # GPUI dlopens Wayland and the Vulkan loader, so the AppImage must not
       # carry its own: a bundled libwayland breaks the host's EGL/Vulkan
