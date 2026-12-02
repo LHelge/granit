@@ -665,35 +665,49 @@ impl Cave {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use granit_types::ReasoningEffort;
 
-    #[test]
-    fn a_stored_auto_reads_as_medium_once_and_a_later_auto_sticks() {
-        use granit_types::ReasoningEffort;
-
+    /// A cave whose config holds what Granit 0.13 wrote, the user never
+    /// having picked a reasoning effort.
+    fn cave_with_unmigrated_auto_effort() -> (tempfile::TempDir, Cave) {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         std::fs::create_dir_all(dir.path().join(".granit")).unwrap();
-        // What Granit 0.13 wrote, the user never having picked an effort.
         std::fs::write(
             cave.config_path(),
             "agent:\n  max_turns: 9\n  reasoning: auto\n",
         )
         .unwrap();
+        (dir, cave)
+    }
+
+    #[test]
+    fn an_unmigrated_stored_auto_effort_loads_as_medium() {
+        let (_dir, cave) = cave_with_unmigrated_auto_effort();
 
         assert_eq!(
             cave.load_config().unwrap().agent.reasoning,
             ReasoningEffort::Medium
         );
-        // The open flow writes the migration, marker and all.
+    }
+
+    #[test]
+    fn migrating_a_stored_auto_effort_writes_medium_and_the_marker() {
+        let (_dir, cave) = cave_with_unmigrated_auto_effort();
+
         let config = cave.load_and_migrate_config().unwrap();
         assert_eq!(config.agent.reasoning, ReasoningEffort::Medium);
         assert_eq!(config.agent.max_turns, 9, "nothing else changes");
         let yaml = std::fs::read_to_string(cave.config_path()).unwrap();
         assert!(yaml.contains("reasoning: medium"), "{yaml}");
         assert!(yaml.contains("reasoning_migrated: true"), "{yaml}");
+    }
 
-        // Auto picked afterwards is kept across reopening.
-        let mut config = config;
+    #[test]
+    fn auto_picked_after_the_migration_survives_reopening() {
+        let (_dir, cave) = cave_with_unmigrated_auto_effort();
+        let mut config = cave.load_and_migrate_config().unwrap();
+
         config.agent.reasoning = ReasoningEffort::Auto;
         cave.save_config(&config).unwrap();
         let reopened = cave.load_and_migrate_config().unwrap();
@@ -701,19 +715,26 @@ mod tests {
         assert!(std::fs::read_to_string(cave.config_path())
             .unwrap()
             .contains("reasoning: auto"));
+    }
 
-        // A stored effort other than auto stays, only marked.
+    #[test]
+    fn a_stored_effort_other_than_auto_loads_unchanged() {
+        let (_dir, cave) = cave_with_unmigrated_auto_effort();
+
         std::fs::write(cave.config_path(), "agent:\n  reasoning: high\n").unwrap();
         assert_eq!(
             cave.load_config().unwrap().agent.reasoning,
             ReasoningEffort::High
         );
-        // A new cave's config carries the marker.
+    }
+
+    #[test]
+    fn a_new_caves_config_is_already_marked_migrated() {
         assert!(AppConfig::default().agent.reasoning_migrated);
     }
 
     #[test]
-    fn test_ensure_config_bootstraps_default_yaml() {
+    fn ensuring_the_config_writes_a_default_yaml() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -728,7 +749,7 @@ mod tests {
     }
 
     #[test]
-    fn test_load_config_empty_file_uses_defaults() {
+    fn an_empty_config_file_loads_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         std::fs::create_dir_all(dir.path().join(".granit")).unwrap();
@@ -740,7 +761,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_config_does_not_persist_active_cave() {
+    fn saving_the_config_leaves_out_the_active_cave() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         cave.ensure_config().unwrap();
@@ -763,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cave_configs_are_isolated_per_cave() {
+    fn each_cave_keeps_its_own_config() {
         let dir_a = tempfile::tempdir().unwrap();
         let dir_b = tempfile::tempdir().unwrap();
 
@@ -797,7 +818,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_cave_rejects_duplicate_slugs() {
+    fn open_refuses_two_notes_with_the_same_name_in_different_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("dup.md"), "root").unwrap();
@@ -845,7 +866,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relative_dir_and_note_dir() {
+    fn note_and_relative_dirs_are_slash_paths_from_the_cave_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
         std::fs::write(dir.path().join("root.md"), "").unwrap();
@@ -919,7 +940,7 @@ mod tests {
     // ── resolve_slug / lookup_slug ─────────────────────────────────────────
 
     #[test]
-    fn test_resolve_slug_exact_match() {
+    fn resolving_an_exact_slug_returns_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("my-note.md"), "").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -927,7 +948,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_slug_case_insensitive() {
+    fn resolving_a_slug_in_any_case_returns_the_stored_spelling() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("my-note.md"), "").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -938,7 +959,7 @@ mod tests {
     }
 
     #[test]
-    fn test_resolve_slug_not_found() {
+    fn resolving_a_missing_slug_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         let err = cave.resolve_slug("missing").unwrap_err();
@@ -971,7 +992,7 @@ mod tests {
     }
 
     #[test]
-    fn test_lookup_slug_case_insensitive_returns_canonical() {
+    fn looking_up_a_slug_ignores_case_and_returns_the_stored_spelling() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Project-Alpha.md"), "").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -984,7 +1005,7 @@ mod tests {
     // ── Heading anchors ────────────────────────────────────────────────────
 
     #[test]
-    fn test_anchor_index_built_on_scan_and_resolves_to_note_fragment() {
+    fn a_heading_anchor_resolves_to_its_note_and_fragment() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("Car brands.md"),
@@ -1047,7 +1068,7 @@ mod tests {
     // ── Broken links ───────────────────────────────────────────────────────
 
     #[test]
-    fn test_broken_link_index_built_on_scan() {
+    fn opening_lists_unresolved_link_targets_once_each_sorted() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("Home.md"),
@@ -1089,7 +1110,7 @@ mod tests {
     }
 
     #[test]
-    fn test_broken_link_index_updates_when_note_is_created() {
+    fn creating_the_missing_note_mends_its_broken_link() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Home.md"), "[[Missing]]").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1100,7 +1121,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_cave_rejects_anchor_colliding_with_note() {
+    fn open_refuses_an_anchor_named_like_a_note() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("Volvo.md"), "the car").unwrap();
         std::fs::write(dir.path().join("Brands.md"), "# Volvo {#volvo}\n").unwrap();
@@ -1113,7 +1134,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_cave_rejects_duplicate_anchors_across_notes() {
+    fn open_refuses_one_anchor_declared_in_two_notes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.md"), "# X {#dup}\n").unwrap();
         std::fs::write(dir.path().join("b.md"), "# Y {#dup}\n").unwrap();

@@ -68,7 +68,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_resolve_refuses_escapes_and_hidden_paths() {
+    fn resolve_refuses_escapes_and_hidden_paths() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("cave");
         std::fs::create_dir_all(root.join("img")).unwrap();
@@ -101,7 +101,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn test_resolve_refuses_a_symlink_out_of_the_root() {
+    fn resolve_refuses_a_symlink_out_of_the_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("cave");
         std::fs::create_dir_all(&root).unwrap();
@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[test]
-    fn test_content_type() {
+    fn content_type_follows_the_extension_case_insensitively() {
         assert_eq!(content_type(Path::new("a.CSS")), "text/css; charset=utf-8");
         assert_eq!(content_type(Path::new("a.jpeg")), "image/jpeg");
         assert_eq!(content_type(Path::new("a")), "application/octet-stream");

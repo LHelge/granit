@@ -2855,14 +2855,14 @@ mod tests {
     }
 
     #[test]
-    fn test_build_agent_prompt_without_attachment() {
+    fn a_prompt_without_attachments_is_the_message_alone() {
         let prompt = build_agent_prompt("Summarize this", &[]);
 
         assert_eq!(prompt, "Summarize this");
     }
 
     #[test]
-    fn test_build_agent_prompt_with_attachments_and_selection() {
+    fn a_prompt_wraps_each_attached_note_and_its_selection() {
         let prompt = build_agent_prompt(
             "Summarize this",
             &[

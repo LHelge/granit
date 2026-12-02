@@ -1787,9 +1787,10 @@ pub(crate) fn note_count_label(count: usize) -> String {
     format!("{count} {}", if count == 1 { "note" } else { "notes" })
 }
 
-/// Bind the workspace's keys. Call once at startup.
+/// Bind the app's keys, quitting included. Call once at startup.
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
+        gpui::KeyBinding::new(QUIT_KEY, crate::Quit, None),
         gpui::KeyBinding::new(OPEN_CAVE_KEY, OpenCave, None),
         gpui::KeyBinding::new(TOGGLE_CHAT_KEY, ToggleChat, None),
         gpui::KeyBinding::new(TOGGLE_SIDEBAR_KEY, ToggleSidebar, None),

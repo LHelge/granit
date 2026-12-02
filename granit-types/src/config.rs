@@ -648,7 +648,7 @@ mod tests {
     }
 
     #[test]
-    fn test_default_has_ollama_provider() {
+    fn the_default_config_has_one_ollama_provider_and_the_system_theme() {
         let config = AppConfig::default();
         assert_eq!(config.agent.providers.len(), 1);
         assert!(matches!(
@@ -662,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_yaml_uses_all_defaults() {
+    fn an_empty_mapping_reads_as_the_default_config() {
         // serde_yml 0.0.13 rejects fully empty documents, so an empty mapping
         // is the minimal input; empty-file handling lives in Cave::load_config.
         let config: AppConfig = serde_yml::from_str("{}").unwrap();
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn test_partial_yaml_overrides_only_specified_fields() {
+    fn a_partial_config_overrides_only_the_fields_it_sets() {
         let yaml = "theme: catppuccin-mocha\n";
         let config: AppConfig = serde_yml::from_str(yaml).unwrap();
         assert_eq!(config.theme, "catppuccin-mocha");
@@ -684,7 +684,7 @@ mod tests {
     }
 
     #[test]
-    fn test_legacy_recent_caves_field_is_ignored() {
+    fn a_legacy_recent_caves_field_is_ignored() {
         let yaml = "recent_caves:\n  - /old/cave\ntheme: latte\n";
         let config: AppConfig = serde_yml::from_str(yaml).unwrap();
         assert_eq!(config.theme, "latte");
@@ -694,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn test_yaml_with_provider_deserializes() {
+    fn a_configured_provider_is_read_with_defaults_beside_it() {
         let yaml = "agent:\n  providers:\n    - provider: anthropic\n      api_key: sk-test\n";
         let config: AppConfig = serde_yml::from_str(yaml).unwrap();
         assert!(matches!(
@@ -705,7 +705,7 @@ mod tests {
     }
 
     #[test]
-    fn test_yaml_without_font_keys_uses_defaults() {
+    fn missing_font_keys_read_as_the_default_fonts() {
         let yaml = "agent:\n  selected_provider: 0\n";
         let config: AppConfig = serde_yml::from_str(yaml).unwrap();
         assert_eq!(config.markdown_font, FontConfig::markdown_default());
@@ -714,13 +714,13 @@ mod tests {
     }
 
     #[test]
-    fn test_active_cave_none_is_not_serialized() {
+    fn an_unset_active_cave_is_not_written() {
         let yaml = serde_yml::to_string(&AppConfig::default()).unwrap();
         assert!(!yaml.contains("active_cave"));
     }
 
     #[test]
-    fn test_daisyui_theme_names_map_to_the_nearest_catppuccin_flavour() {
+    fn daisyui_theme_names_map_to_the_nearest_catppuccin_flavour() {
         for dark in [
             "dark",
             "dracula",
@@ -739,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn test_reading_a_daisyui_theme_keeps_its_name() {
+    fn reading_a_daisyui_theme_keeps_its_name() {
         let config: AppConfig = serde_yml::from_str("theme: dracula\n").unwrap();
         assert_eq!(config.theme_choice(), ThemeChoice::Dark);
         let yaml = serde_yml::to_string(&config).unwrap();
@@ -747,7 +747,7 @@ mod tests {
     }
 
     #[test]
-    fn test_choosing_a_theme_writes_a_name_the_tauri_app_accepts() {
+    fn choosing_a_theme_writes_a_name_the_tauri_app_accepts() {
         let mut config: AppConfig = serde_yml::from_str("theme: dracula\n").unwrap();
         // Re-picking what the name reads as keeps it.
         config.set_theme_choice(ThemeChoice::Dark);
@@ -768,7 +768,7 @@ mod tests {
     }
 
     #[test]
-    fn test_full_config_round_trips_without_active_cave() {
+    fn a_full_config_round_trips_through_yaml() {
         let mut config = AppConfig {
             theme: "light".into(),
             daily_note_folder: "Journal".into(),
@@ -809,7 +809,7 @@ backup:
 ";
 
     #[test]
-    fn test_debug_output_holds_no_key() {
+    fn debug_output_holds_no_key() {
         let config: AppConfig = serde_yml::from_str(CONFIG_WITH_KEYS).unwrap();
         let debug = format!("{config:?}");
         for key in ["sk-ant-old", "sk-local-old", "BSA-old", "grnt_old"] {
@@ -819,7 +819,7 @@ backup:
     }
 
     #[test]
-    fn test_keys_written_before_load_and_save_unchanged() {
+    fn keys_written_before_secrets_load_and_save_unchanged() {
         let config: AppConfig = serde_yml::from_str(CONFIG_WITH_KEYS).unwrap();
         assert_eq!(
             config.agent.providers[0]
@@ -841,7 +841,7 @@ backup:
     }
 
     #[test]
-    fn test_a_sidebar_without_calendar_visible_shows_the_calendar() {
+    fn a_sidebar_without_calendar_visible_shows_the_calendar() {
         let config: AppConfig =
             serde_yml::from_str("sidebar:\n  visible: false\n  width: 400\n").unwrap();
         assert!(config.sidebar.calendar_visible);
@@ -897,14 +897,14 @@ backup:
     }
 
     #[test]
-    fn test_a_config_without_dark_flavour_reads_as_frappe() {
+    fn a_config_without_dark_flavour_reads_as_frappe() {
         let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
         assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
         assert_eq!(AppConfig::default().dark_flavour, DarkFlavour::Frappe);
     }
 
     #[test]
-    fn test_dark_flavour_round_trips() {
+    fn every_dark_flavour_round_trips_through_yaml() {
         for flavour in DarkFlavour::ALL {
             let config = AppConfig {
                 dark_flavour: flavour,
@@ -921,7 +921,7 @@ backup:
     }
 
     #[test]
-    fn test_an_unknown_dark_flavour_reads_as_the_default() {
+    fn an_unknown_dark_flavour_reads_as_the_default() {
         for yaml in [
             "dark_flavour: espresso\n",
             "dark_flavour: 3\n",
@@ -936,14 +936,14 @@ backup:
     }
 
     #[test]
-    fn test_a_config_without_accent_reads_as_mauve() {
+    fn a_config_without_accent_reads_as_mauve() {
         let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
         assert_eq!(config.accent, Accent::Mauve);
         assert_eq!(AppConfig::default().accent, Accent::Mauve);
     }
 
     #[test]
-    fn test_accent_round_trips() {
+    fn every_accent_round_trips_through_yaml() {
         for accent in Accent::ALL {
             let config = AppConfig {
                 accent,
@@ -960,7 +960,7 @@ backup:
     }
 
     #[test]
-    fn test_an_unknown_accent_reads_as_the_default() {
+    fn an_unknown_accent_reads_as_the_default() {
         for yaml in [
             "accent: purple\n",
             "accent: 7\n",
@@ -975,7 +975,7 @@ backup:
     }
 
     #[test]
-    fn test_every_accent_has_its_own_value_and_label() {
+    fn every_accent_has_its_own_value_and_label() {
         let mut values: Vec<_> = Accent::ALL.iter().map(|a| a.config_value()).collect();
         values.sort();
         values.dedup();
@@ -987,7 +987,7 @@ backup:
     }
 
     #[test]
-    fn test_a_tauri_mocha_theme_does_not_choose_the_flavour() {
+    fn a_tauri_mocha_theme_does_not_choose_the_flavour() {
         let config: AppConfig = serde_yml::from_str("theme: catppuccin-mocha\n").unwrap();
         assert_eq!(config.theme_choice(), ThemeChoice::Dark);
         assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
@@ -1035,7 +1035,7 @@ backup:
     }
 
     #[test]
-    fn test_daily_note_template_slug_round_trips() {
+    fn the_daily_note_template_round_trips_through_yaml() {
         let yaml = "daily_note_template_slug: daily-template\n";
         let config: AppConfig = serde_yml::from_str(yaml).unwrap();
         assert_eq!(

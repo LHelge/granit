@@ -76,13 +76,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_cave_file_url_encodes_segments() {
+    fn a_cave_file_url_percent_encodes_each_segment() {
         let url = cave_file_url("sub/pic ture#1.jpg");
         assert_eq!(url, format!("{}cave/sub/pic%20ture%231.jpg", base_url()));
     }
 
     #[test]
-    fn test_route_url_drops_empty_segments() {
+    fn a_cave_file_url_drops_empty_segments() {
         assert_eq!(
             cave_file_url("/a//b.png"),
             format!("{}cave/a/b.png", base_url())
@@ -90,7 +90,7 @@ mod tests {
     }
 
     #[test]
-    fn test_encode_path() {
+    fn encode_path_escapes_segments_and_drops_empty_ones() {
         assert_eq!(encode_path("a b/ö:c.png"), "a%20b/%C3%B6%3Ac.png");
         assert_eq!(encode_path("/x//y/"), "x/y");
         assert_eq!(encode_path(""), "");

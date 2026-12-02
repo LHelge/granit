@@ -493,7 +493,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_folder() {
+    fn creating_a_folder_makes_the_directory() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_folder_nested() {
+    fn creating_a_nested_folder_makes_every_level() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -511,7 +511,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_folder_already_exists() {
+    fn creating_an_existing_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -523,7 +523,7 @@ mod tests {
     // ── delete_folder ──────────────────────────────────────────────
 
     #[test]
-    fn test_delete_folder() {
+    fn deleting_a_folder_removes_it_with_its_notes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("trash")).unwrap();
         std::fs::write(dir.path().join("trash/note.md"), "").unwrap();
@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_folder_not_found() {
+    fn deleting_a_missing_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -555,7 +555,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_folder_rejects_path_traversal() {
+    fn deleting_a_folder_outside_the_cave_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -566,14 +566,14 @@ mod tests {
     // ── list_folders ───────────────────────────────────────────────
 
     #[test]
-    fn test_list_folders_empty_cave() {
+    fn an_empty_cave_lists_no_folders() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         assert!(cave.list_folders().unwrap().is_empty());
     }
 
     #[test]
-    fn test_list_folders_includes_empty_folder() {
+    fn a_folder_without_notes_is_listed() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("empty")).unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -584,7 +584,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_folders_nested() {
+    fn nested_folders_are_listed_with_their_parents() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("a/b")).unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -595,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_folders_skips_hidden_and_granit() {
+    fn hidden_folders_and_granit_are_not_listed() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".hidden")).unwrap();
         std::fs::create_dir(dir.path().join(".granit")).unwrap();
@@ -609,7 +609,7 @@ mod tests {
     // ── move_folder ────────────────────────────────────────────────
 
     #[test]
-    fn test_move_folder() {
+    fn moving_a_folder_puts_it_and_its_notes_in_the_destination() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::create_dir(dir.path().join("dest")).unwrap();
@@ -623,7 +623,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_folder_to_root() {
+    fn moving_a_folder_without_a_destination_puts_it_at_the_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("parent/child")).unwrap();
         std::fs::write(dir.path().join("parent/child/note.md"), "").unwrap();
@@ -635,7 +635,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_folder_noop() {
+    fn moving_a_root_folder_to_the_root_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("folder")).unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -645,7 +645,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_folder_into_itself_rejected() {
+    fn moving_a_folder_into_itself_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -657,7 +657,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_folder_not_found() {
+    fn moving_a_missing_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -670,7 +670,7 @@ mod tests {
     // ── relocate_folder ────────────────────────────────────────────
 
     #[test]
-    fn test_relocate_folder_renames_moves_or_both() {
+    fn relocating_a_folder_renames_moves_or_does_both() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("a/src")).unwrap();
         std::fs::create_dir(dir.path().join("dest")).unwrap();
@@ -694,7 +694,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_folder_changes_only_the_case_of_the_name() {
+    fn relocating_a_folder_can_change_only_the_case_of_its_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         std::fs::write(dir.path().join("work/note.md"), "x").unwrap();
@@ -709,7 +709,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_folder_refusals_change_nothing() {
+    fn a_refused_folder_relocation_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("a/inner")).unwrap();
         std::fs::create_dir(dir.path().join("b")).unwrap();
@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_folder_dest_already_exists() {
+    fn moving_a_folder_onto_an_existing_one_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
         std::fs::create_dir(dir.path().join("dest")).unwrap();

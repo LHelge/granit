@@ -224,7 +224,7 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_todo_keeps_line_endings_and_frontmatter() {
+    fn toggling_a_todo_keeps_line_endings_and_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         let raw = "---\r\n# kept\r\ntags: [a, b]\r\n---\r\n- [ ] one\r\n- [ ] two\r\n";
         std::fs::write(dir.path().join("note.md"), raw).unwrap();
@@ -250,7 +250,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_finds_checkboxes() {
+    fn checked_and_unchecked_boxes_list_as_completed_and_incomplete() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
@@ -266,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_empty_cave() {
+    fn a_note_without_checkboxes_lists_no_todos() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "# No todos here\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -276,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_multiple_markers() {
+    fn todos_are_found_under_every_list_marker() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [ ] a\n* [x] b\n+ [ ] c\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -288,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_uppercase_x() {
+    fn an_uppercase_x_lists_as_completed() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [X] done\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -300,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_line_numbers() {
+    fn listed_todos_carry_their_one_based_line() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
@@ -317,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_strips_markdown() {
+    fn listed_todo_text_has_its_markdown_stripped() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
@@ -332,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_todos_strips_wikilinks() {
+    fn listed_todo_text_shows_a_wiki_link_as_its_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
@@ -348,7 +348,7 @@ mod tests {
     // ── toggle_todo ────────────────────────────────────────────────
 
     #[test]
-    fn test_toggle_todo_unchecked_to_checked() {
+    fn toggling_an_open_todo_checks_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [ ] task\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -360,7 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_todo_checked_to_unchecked() {
+    fn toggling_a_done_todo_unchecks_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [x] done\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -372,7 +372,7 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_todo_uppercase_x() {
+    fn toggling_an_uppercase_x_todo_unchecks_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [X] DONE\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -384,7 +384,7 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_todo_invalid_line_returns_error() {
+    fn toggling_a_line_without_a_checkbox_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "no checkboxes\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn test_toggle_todo_out_of_bounds_line() {
+    fn toggling_a_line_past_the_end_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [ ] only line\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -406,7 +406,7 @@ mod tests {
     // ── locate_todo / todo_body_line ───────────────────────────────
 
     #[test]
-    fn test_locate_todo_follows_a_moved_line() {
+    fn locating_a_todo_follows_its_line_when_it_moved() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "- [ ] a\n- [ ] b\n- [x] b\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -427,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn test_todo_body_line_skips_the_frontmatter() {
+    fn a_todo_body_line_does_not_count_the_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),

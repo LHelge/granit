@@ -261,11 +261,28 @@ fn the_settings_key_opens_and_closes_the_settings(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn every_page_draws(cx: &mut TestAppContext) {
+fn every_page_draws_its_own_fields(cx: &mut TestAppContext) {
     let dir = fixture_cave();
     let app = App::with_cave(dir.path(), cx);
-    for page in 0..5 {
-        open_settings(&app, page, cx);
+    // A field only its page draws; the Backup page has none of these.
+    let marks = [
+        Some("flavour-card-latte"),
+        Some("images-folder"),
+        Some("brain-folder"),
+        Some("provider-0-type"),
+        None,
+    ];
+    for (page, mark) in marks.into_iter().enumerate() {
+        let view = open_settings(&app, page, cx);
+        assert_eq!(cx.read_entity(&view, |view, _| view.error().cloned()), None);
+        let mut window = gpui::VisualTestContext::from_window(app.window, cx);
+        for other in marks.into_iter().flatten() {
+            assert_eq!(
+                window.debug_bounds(other).is_some(),
+                Some(other) == mark,
+                "page {page}: {other}"
+            );
+        }
         cx.update_window(app.window, |_, window, cx| {
             app.workspace
                 .update(cx, |workspace, cx| workspace.toggle_settings(window, cx))

@@ -238,6 +238,19 @@ mod tests {
         prepared.config.agent.rag.enabled = false;
         let state = Arc::new(CoreState::new(AppConfig::default()));
         state.install_cave(prepared);
+        // An index built while RAG was on, with the model the app ships.
+        let bundled_model_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../granit-app/resources/models/all-MiniLM-L6-v2-onnx");
+        let models = tempfile::tempdir().unwrap();
+        let index = CaveVectorIndex::new(
+            state.shared_cave(),
+            None,
+            models.path(),
+            Some(&bundled_model_dir),
+        )
+        .unwrap();
+        state.set_vector_index(Some(index));
+        assert!(state.vector_index().is_some());
         let dirs = EmbeddingModelDirs {
             models_dir: dir.path().join("models"),
             bundled_model_dir: None,

@@ -689,7 +689,7 @@ mod tests {
     // ── Splitting ─────────────────────────────────────────────────────
 
     #[test]
-    fn test_all_thematic_break_variants_split() {
+    fn every_thematic_break_variant_starts_a_new_slide() {
         let slides = Markdown::new("# One\n\n---\n\n# Two\n\n***\n\n# Three\n\n___\n\n# Four\n")
             .render_slides();
         assert_eq!(slides.len(), 4, "got: {slides:?}");
@@ -698,7 +698,7 @@ mod tests {
     }
 
     #[test]
-    fn test_separator_inside_code_block_does_not_split() {
+    fn separator_inside_code_block_does_not_split() {
         let md = "# One\n\n```\n---\n***\n```\n\n~~~\n___\n~~~\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides.len(), 1, "got: {slides:?}");
@@ -706,7 +706,7 @@ mod tests {
     }
 
     #[test]
-    fn test_table_separator_row_does_not_split() {
+    fn table_separator_row_does_not_split() {
         let md = "| A | B |\n|---|---|\n| 1 | 2 |\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides.len(), 1, "got: {slides:?}");
@@ -714,7 +714,7 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_slides_are_dropped() {
+    fn empty_slides_are_dropped() {
         let md = "---\n\n# One\n\n---\n\n---\n\n# Two\n\n---\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides.len(), 2, "got: {slides:?}");
@@ -723,14 +723,14 @@ mod tests {
     }
 
     #[test]
-    fn test_no_separator_is_one_slide_and_no_title_slide_is_added() {
+    fn no_separator_is_one_slide_and_no_title_slide_is_added() {
         let slides = Markdown::new("Just a paragraph.").render_slides();
         assert_eq!(slides.len(), 1);
         assert!(slides[0].html.contains("<p>Just a paragraph.</p>"));
     }
 
     #[test]
-    fn test_empty_body_has_no_slides() {
+    fn empty_body_has_no_slides() {
         assert!(Markdown::new("").render_slides().is_empty());
         assert!(Markdown::new("---\n\n---\n").render_slides().is_empty());
     }
@@ -738,7 +738,7 @@ mod tests {
     // ── Slide of an offset ────────────────────────────────────────────
 
     #[test]
-    fn test_slide_at_maps_offsets_to_the_slide_holding_them() {
+    fn slide_at_maps_offsets_to_the_slide_holding_them() {
         let md = "# One\n\ntext\n\n---\n\n# Two\n\n---\n\n# Three\n";
         let doc = Markdown::new(md).render_deck("t", None);
         let at = |needle: &str| md.find(needle).unwrap();
@@ -755,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn test_slide_at_ignores_separators_in_code_and_tables() {
+    fn slide_at_ignores_separators_in_code_and_tables() {
         let md = "# One\n\n```\n---\n```\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n---\n\n# Two\n";
         let doc = Markdown::new(md).render_deck("t", None);
         assert_eq!(doc.slide_at(md.find("|---|").unwrap()), Some(0));
@@ -765,7 +765,7 @@ mod tests {
     }
 
     #[test]
-    fn test_slide_at_maps_an_empty_slide_to_the_next_kept_one() {
+    fn slide_at_maps_an_empty_slide_to_the_next_kept_one() {
         // Slides: (empty) | One | (comment only) | Two | (empty)
         let md = "\n\n---\n\n# One\n\n---\n\n<!-- notes -->\n\n---\n\n# Two\n\n---\n\n";
         let doc = Markdown::new(md).render_deck("t", None);
@@ -784,7 +784,7 @@ mod tests {
     }
 
     #[test]
-    fn test_slide_at_counts_from_the_body_after_frontmatter() {
+    fn slide_at_counts_from_the_body_after_frontmatter() {
         let md = "---\npresentation: x\n---\n# One\n\n---\n\n# Two\n";
         let doc = Markdown::new(md);
         let body = doc.body();
@@ -803,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_is_stripped() {
+    fn frontmatter_is_not_rendered_on_a_slide() {
         let md = "---\ntags: [x]\npresentation: dark\n---\n# Title\n\n---\n\nBody\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides.len(), 2, "got: {slides:?}");
@@ -815,7 +815,7 @@ mod tests {
     }
 
     #[test]
-    fn test_separator_directly_under_text_is_a_setext_heading() {
+    fn separator_directly_under_text_is_a_setext_heading() {
         // CommonMark: `---` right under a paragraph underlines it as an h2,
         // so it does not split. Documented behaviour, not a bug.
         let slides = Markdown::new("Text\n---\nMore\n").render_slides();
@@ -830,7 +830,7 @@ mod tests {
     // ── Content rules ─────────────────────────────────────────────────
 
     #[test]
-    fn test_wiki_links_flatten_to_label_text() {
+    fn wiki_links_flatten_to_label_text() {
         let slides = Markdown::new("See [[Other Note]] and [[note|the label]].").render_slides();
         assert!(
             slides[0].html.contains("See Other Note and the label."),
@@ -841,7 +841,7 @@ mod tests {
     }
 
     #[test]
-    fn test_regular_links_are_kept() {
+    fn regular_links_are_kept() {
         let slides = Markdown::new("[ext](https://example.com)").render_slides();
         assert!(
             slides[0]
@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn test_checkboxes_render_disabled() {
+    fn checkboxes_render_disabled() {
         let slides = Markdown::new("- [ ] open\n- [x] done\n").render_slides();
         assert_eq!(
             slides[0].html.matches("disabled").count(),
@@ -874,7 +874,7 @@ mod tests {
     }
 
     #[test]
-    fn test_heading_anchor_attributes_are_stripped() {
+    fn heading_anchor_attributes_are_stripped() {
         let slides = Markdown::new("# Volvo {#volvo .title key=val}").render_slides();
         assert!(
             slides[0].html.contains("<h1>Volvo</h1>"),
@@ -884,7 +884,7 @@ mod tests {
     }
 
     #[test]
-    fn test_first_heading_classes_become_slide_classes() {
+    fn first_heading_classes_become_slide_classes() {
         let md = "# Intro {.section .dark}\n\n---\n\ntext\n\n## Later {.first}\n\n### Sub {.ignored}\n\n---\n\n## Two {.two-column .slide .active .1bad .ok_1 .two-column}\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides[0].classes, vec!["section", "dark"]);
@@ -907,7 +907,7 @@ mod tests {
     }
 
     #[test]
-    fn test_steps_class_marks_the_section_and_leaves_the_list_plain() {
+    fn steps_class_marks_the_section_and_leaves_the_list_plain() {
         let md = "## Plan {.steps}\n\n- One\n  - nested\n- Two\n\n---\n\n## No list {.steps .dark}\n\ntext\n";
         let deck = Markdown::new(md).render_deck("t", None);
         assert_eq!(deck.slides[0].classes, vec!["steps"]);
@@ -937,7 +937,7 @@ mod tests {
     }
 
     #[test]
-    fn test_base_css_layers_and_transition_defaults() {
+    fn base_css_declares_layers_first_and_styles_what_the_script_sets() {
         // The layer order is declared before any rule, so a later layer
         // (components) slots in after the base and templates stay unlayered.
         let first_rule = BASE_CSS.find('{').unwrap();
@@ -976,7 +976,7 @@ mod tests {
     // ── Components: boxes and layouts ─────────────────────────────────
 
     #[test]
-    fn test_alerts_render_as_markdown_alert_boxes() {
+    fn alerts_render_as_markdown_alert_boxes() {
         for kind in AlertKind::ALL {
             let tag = kind.marker();
             let class = tag.to_lowercase();
@@ -1002,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn test_plain_and_nested_blockquotes_close_with_their_own_tags() {
+    fn plain_and_nested_blockquotes_close_with_their_own_tags() {
         let html = &Markdown::new("> plain\n").render_slides()[0].html;
         assert_eq!(html, "<blockquote>\n<p>plain</p>\n</blockquote>\n");
 
@@ -1023,7 +1023,7 @@ mod tests {
     }
 
     #[test]
-    fn test_alert_in_a_steps_list_item_stays_inside_the_item() {
+    fn alert_in_a_steps_list_item_stays_inside_the_item() {
         let md = "## Plan {.split .steps}\n\n- One\n\n  > [!WARNING]\n  > Careful\n\n- Two\n";
         let deck = Markdown::new(md).render_deck("t", None);
         assert_eq!(deck.slides[0].classes, vec!["split", "steps"]);
@@ -1037,7 +1037,7 @@ mod tests {
     }
 
     #[test]
-    fn test_layout_classes_reach_the_section() {
+    fn layout_classes_reach_the_section() {
         for class in ["title", "section", "center", "split", "quote", "image"] {
             let md = format!("# Heading {{.{class}}}\n\ntext\n");
             let deck = Markdown::new(&md).render_deck("t", None);
@@ -1062,7 +1062,7 @@ mod tests {
     }
 
     #[test]
-    fn test_components_layer_is_declared_after_base_and_holds_the_components() {
+    fn components_layer_is_declared_after_base_and_holds_the_components() {
         let order = BASE_CSS
             .find("@layer granit-base, granit-components;")
             .unwrap();
@@ -1140,7 +1140,7 @@ mod tests {
     }
 
     #[test]
-    fn test_code_block_keeps_reader_language_class() {
+    fn code_block_keeps_reader_language_class() {
         let slides = Markdown::new("```rust\nfn main() {}\n```").render_slides();
         assert!(
             slides[0]
@@ -1152,7 +1152,7 @@ mod tests {
     }
 
     #[test]
-    fn test_known_language_is_highlighted_with_token_spans() {
+    fn known_language_is_highlighted_with_token_spans() {
         let md = "# Code\n\n```rust title=\"x\"\nfn main() {\n    let x = \"<b>&\"; // done\n}\n```\n\nafter\n";
         let html = &Markdown::new(md).render_slides()[0].html;
         let block = html
@@ -1184,7 +1184,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unknown_or_missing_language_is_plain_escaped_code() {
+    fn unknown_or_missing_language_is_plain_escaped_code() {
         for (md, open) in [
             (
                 "```nosuchlang\nlet a = \"<b>\";\n```\n",
@@ -1203,7 +1203,7 @@ mod tests {
     }
 
     #[test]
-    fn test_highlighting_is_for_slides_only_and_in_the_hash() {
+    fn highlighting_is_for_slides_only_and_in_the_hash() {
         let md = "```rust\nfn main() {}\n```\n";
         // The clipboard export is unchanged.
         assert!(!Markdown::new(md).render_for_export().contains("tok-"));
@@ -1251,7 +1251,7 @@ mod tests {
     // ── Diagrams ──────────────────────────────────────────────────────
 
     #[test]
-    fn test_mermaid_block_is_an_inline_svg_in_the_slides_colours() {
+    fn mermaid_block_is_an_inline_svg_in_the_slides_colours() {
         let md = "# One\n\n```mermaid\nflowchart LR\n  A[Write] --> B{Review?}\n```\n\nafter\n";
         let doc = Markdown::new(md);
         let html = &doc.render_slides()[0].html;
@@ -1301,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_language_followed_by_a_tab_or_words_is_still_found() {
+    fn a_language_followed_by_a_tab_or_words_is_still_found() {
         // The language is the first whitespace-separated word, as the
         // editor's `fenced_block_starts` reads it.
         for info in ["mermaid\ttitle", "mermaid title=\"x\" more"] {
@@ -1338,7 +1338,7 @@ mod tests {
     }
 
     #[test]
-    fn test_an_invalid_diagram_stays_the_code_block() {
+    fn an_invalid_diagram_stays_the_code_block() {
         for (md, block) in [
             (
                 "```mermaid\nflowchart TD\n  A[unclosed --> B\n```\n",
@@ -1355,7 +1355,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_diagram_label_is_escaped() {
+    fn a_diagram_label_is_escaped() {
         let md = "```mermaid\nflowchart TD\n  A[\"a < b & c\"] --> B[\"<script>alert(1)</script>\"]\n```\n";
         let html = &Markdown::new(md).render_slides()[0].html;
         assert!(
@@ -1369,7 +1369,7 @@ mod tests {
     }
 
     #[test]
-    fn test_diagram_ids_are_unique_and_the_hash_covers_the_svg() {
+    fn diagram_ids_are_unique_and_the_hash_covers_the_svg() {
         let diagram = "```mermaid\nflowchart LR\n  A --> B\n```\n";
         let md = format!("# One\n\n{diagram}\n---\n\n# Two\n\n{diagram}");
         let deck = Markdown::new(&md).render_deck("t", None);
@@ -1392,7 +1392,7 @@ mod tests {
     }
 
     #[test]
-    fn test_diagrams_in_split_and_steps_slides() {
+    fn diagrams_stay_in_their_step_item_and_split_half() {
         let md = "## Flow {.split .steps}\n\n- One\n\n  ```mermaid\n  flowchart LR\n    A --> B\n  ```\n\n- Two\n\n---\n\n## Right {.split}\n\ntext\n\n```mermaid\nflowchart LR\n  A --> B\n```\n";
         let deck = Markdown::new(md).render_deck("t", None);
         let html = &deck.slides[0].html;
@@ -1404,7 +1404,7 @@ mod tests {
     }
 
     #[test]
-    fn test_components_layer_sizes_diagrams() {
+    fn components_layer_fits_diagrams_to_the_slide() {
         let layer = components_layer();
         assert!(layer.contains(".slide:has(> .mermaid) {"));
         assert!(layer.contains(".slide .mermaid > svg {"));
@@ -1464,7 +1464,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relative_images_use_cave_route() {
+    fn relative_images_use_the_cave_route() {
         let slides = Markdown::new("![](img/a.png)")
             .with_image_base("talks")
             .render_slides();
@@ -1477,7 +1477,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relative_images_use_the_given_url_prefix() {
+    fn relative_images_use_the_given_url_prefix() {
         let slides = Markdown::new("![](<img/a b.png>) ![](https://x.org/y.png)")
             .with_image_base("my talks")
             .with_image_url_prefix("/tok/cave/")
@@ -1497,7 +1497,7 @@ mod tests {
     }
 
     #[test]
-    fn test_body_only_reads_no_frontmatter() {
+    fn body_only_renders_a_leading_block_as_content() {
         let body = "---\ntitle: x\n---\n# One\n";
         let slides = Markdown::body_only(body).render_slides();
         assert!(slides[0].html.contains("title: x"), "got: {slides:?}");
@@ -1509,7 +1509,7 @@ mod tests {
     // ── Live fragment ─────────────────────────────────────────────────
 
     #[test]
-    fn test_fragment_hashes_are_stable_for_unchanged_slides() {
+    fn fragment_hashes_are_stable_for_unchanged_slides() {
         let before = Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three {.dark}\n")
             .render_deck("t", None);
         let after = Markdown::new(
@@ -1536,7 +1536,7 @@ mod tests {
     }
 
     #[test]
-    fn test_fragment_carries_sections_and_body_style() {
+    fn fragment_carries_the_sections_and_the_body_style() {
         let deck = Markdown::new("# One\n\n---\n\n# Two\n").render_deck("Talk", None);
         let fragment = deck.fragment("/t/a&b.css");
         assert!(
@@ -1558,7 +1558,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_deck_takes_dates_from_the_given_frontmatter() {
+    fn render_deck_takes_dates_from_the_given_frontmatter() {
         let frontmatter = granit_types::Frontmatter {
             created_at: Some("2026-09-01T10:00:00Z".parse().unwrap()),
             ..Default::default()
@@ -1572,7 +1572,7 @@ mod tests {
     }
 
     #[test]
-    fn test_html_comments_are_dropped_and_other_html_escaped() {
+    fn html_comments_are_dropped_and_other_html_escaped() {
         let md = "# Slide\n\n<!-- speaker notes: breathe -->\n\n<script>alert(1)</script>\n";
         let slides = Markdown::new(md).render_slides();
         assert_eq!(slides.len(), 1);
@@ -1594,14 +1594,14 @@ mod tests {
     }
 
     #[test]
-    fn test_slide_with_only_a_comment_is_empty() {
+    fn slide_with_only_a_comment_is_dropped_as_empty() {
         let slides =
             Markdown::new("# One\n\n---\n\n<!-- notes only -->\n\n---\n\n# Two\n").render_slides();
         assert_eq!(slides.len(), 2, "got: {slides:?}");
     }
 
     #[test]
-    fn test_is_html_comment() {
+    fn only_whole_terminated_comments_count_as_an_html_comment() {
         assert!(is_html_comment("<!-- a -->"));
         assert!(is_html_comment("<!-- a -->\n<!-- b -->\n"));
         assert!(!is_html_comment("<!-- a --><b>x</b>"));
@@ -1613,7 +1613,7 @@ mod tests {
     // ── Page assembly (DOM contract) ──────────────────────────────────
 
     #[test]
-    fn test_page_dom_contract() {
+    fn page_keeps_the_dom_contract_with_templates() {
         let page = Markdown::new("# One\n\n---\n\n# Two\n\n---\n\n# Three\n")
             .render_deck("My <Talk>", None)
             .page("granit://localhost/presentation/dark.css");
@@ -1676,7 +1676,7 @@ mod tests {
     }
 
     #[test]
-    fn test_slide_heading_and_chapter_metadata() {
+    fn each_slide_carries_its_heading_and_the_chapter_it_falls_in() {
         let md = "# Intro\n\n---\n\n## Agenda\n\ntext\n\n---\n\nNo heading here\n\n---\n\n# Part `two`\n\n## Detail\n\n---\n\n## More *detail*\n";
         let slides = Markdown::new(md).render_slides();
         let meta: Vec<(Option<&str>, Option<&str>)> = slides
@@ -1701,7 +1701,7 @@ mod tests {
     }
 
     #[test]
-    fn test_page_exposes_dates_and_escapes_strings() {
+    fn page_exposes_dates_and_escapes_strings() {
         let md = "---\ncreated_at: \"2026-09-01T10:00:00Z\"\nmodified_at: \"2026-09-09T10:00:00Z\"\n---\n# It's \"quoted\" \\ back\n";
         let doc = Markdown::new(md);
         let page = doc
@@ -1723,20 +1723,20 @@ mod tests {
     }
 
     #[test]
-    fn test_css_string() {
+    fn css_string_quotes_and_escapes_its_text() {
         assert_eq!(css_string(""), "''");
         assert_eq!(css_string("plain"), "'plain'");
         assert_eq!(css_string("a'b\\c\nd"), "'a\\'b\\\\c d'");
     }
 
     #[test]
-    fn test_page_escapes_template_href() {
+    fn page_escapes_the_template_href() {
         let page = Markdown::new("x").render_deck("t", None).page("a\"b<c");
         assert!(page.contains(r#"href="a&quot;b&lt;c""#), "got: {page}");
     }
 
     #[test]
-    fn test_canvas_size_matches_the_module_docs() {
+    fn canvas_size_matches_the_module_docs() {
         assert!(BASE_CSS.contains("--slide-width: 1280px"));
         assert!(BASE_CSS.contains("--slide-height: 720px"));
     }

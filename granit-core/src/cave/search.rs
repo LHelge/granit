@@ -125,7 +125,7 @@ mod tests {
     use crate::cave::Cave;
 
     #[test]
-    fn test_search_content_finds_match() {
+    fn searching_finds_the_note_holding_the_text() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "Hello world\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn test_search_content_case_insensitive() {
+    fn searching_ignores_case() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "Hello WORLD\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -146,7 +146,7 @@ mod tests {
     }
 
     #[test]
-    fn test_search_content_no_match() {
+    fn searching_for_absent_text_finds_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "Hello world\n").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -156,7 +156,7 @@ mod tests {
     }
 
     #[test]
-    fn test_search_lines_counts_body_lines_without_frontmatter() {
+    fn line_matches_count_body_lines_without_the_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("note.md"),
@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn test_search_content_respects_max_results() {
+    fn searching_returns_at_most_max_results_notes() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..5 {
             std::fs::write(dir.path().join(format!("note-{i}.md")), "findme\n").unwrap();
@@ -188,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn test_search_content_bounded_returns_the_first_notes_by_slug() {
+    fn a_bounded_search_returns_the_first_notes_by_slug_and_the_total() {
         let dir = tempfile::tempdir().unwrap();
         for i in 0..8 {
             std::fs::write(dir.path().join(format!("note-{i}.md")), "findme\n").unwrap();

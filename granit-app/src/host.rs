@@ -68,7 +68,7 @@ impl HostOptions {
     /// comes from the command line.
     pub fn from_environment(remember_cave: bool) -> Self {
         Self {
-            last_cave: remember_cave.then(LastCaveStore::in_config_dir).flatten(),
+            last_cave: last_cave_store(remember_cave, LastCaveStore::in_config_dir),
             embedding_models: default_embedding_models(),
             list_models: true,
             pending_update: PendingUpdateStore::in_config_dir(),
@@ -77,6 +77,15 @@ impl HostOptions {
             open_browser: true,
         }
     }
+}
+
+/// The store `store` finds when the cave is to be remembered, else none, so
+/// a cave from the command line never replaces the remembered one.
+pub(crate) fn last_cave_store(
+    remember_cave: bool,
+    store: impl FnOnce() -> Option<LastCaveStore>,
+) -> Option<LastCaveStore> {
+    remember_cave.then(store).flatten()
 }
 
 /// Embedding models are cached in `<data dir>/se.lhelge.granit/models`, the
