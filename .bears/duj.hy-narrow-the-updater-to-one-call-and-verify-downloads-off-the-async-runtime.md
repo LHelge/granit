@@ -1,14 +1,15 @@
 ---
 id: duj.hy
 title: Narrow the updater to one call and verify downloads off the async runtime
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:13.737701346Z"
-updated: "2026-12-02T20:17:13.737701346Z"
+updated: "2026-12-02T21:24:06.254376501Z"
 tags:
   - backend
 depends_on:
   - duj.v4
+attempts: 1
 ---
 
 ## Summary

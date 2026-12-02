@@ -23,7 +23,7 @@ fn package(message: impl Into<String>) -> UpdateError {
 /// installed by another user), the archive is unpacked in the temp
 /// directory and, on macOS, the swap runs with administrator rights after
 /// a password prompt, as the Tauri updater does.
-pub fn replace_bundle(bundle: &Path, archive: &[u8]) -> Result<(), UpdateError> {
+pub(super) fn replace_bundle(bundle: &Path, archive: &[u8]) -> Result<(), UpdateError> {
     let parent = bundle
         .parent()
         .ok_or_else(|| package("the app bundle has no parent folder"))?;
@@ -180,7 +180,7 @@ fn is_app_image(bytes: &[u8]) -> bool {
 /// Replace the AppImage at `app_image` with `bytes`, keeping its
 /// permissions. The new file is written beside it and renamed over it, so
 /// a failure leaves the old one in place.
-pub fn replace_app_image(app_image: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+pub(super) fn replace_app_image(app_image: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
     if !is_app_image(bytes) {
         return Err(package("the download is not an AppImage"));
     }
@@ -208,7 +208,11 @@ pub fn replace_app_image(app_image: &Path, bytes: &[u8]) -> Result<(), UpdateErr
 
 /// Keep the downloaded Windows installer as `dir/file_name`, replacing
 /// whatever an earlier update left there, for [`launch_installer`].
-pub fn stage_installer(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf, UpdateError> {
+pub(super) fn stage_installer(
+    dir: &Path,
+    file_name: &str,
+    bytes: &[u8],
+) -> Result<PathBuf, UpdateError> {
     if !bytes.starts_with(b"MZ") {
         return Err(package("the download is not a Windows installer"));
     }
