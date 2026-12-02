@@ -237,14 +237,14 @@ mod tests {
     }
 
     #[test]
-    fn test_validate_name_valid() {
+    fn plain_note_names_are_valid() {
         assert!(validate_name("my-note").is_ok());
         assert!(validate_name("Note Title").is_ok());
         assert!(validate_name("2024-01-01").is_ok());
     }
 
     #[test]
-    fn test_validate_name_invalid() {
+    fn empty_hidden_or_path_like_note_names_are_invalid() {
         assert!(validate_name("").is_err());
         assert!(validate_name("../escape").is_err());
         assert!(validate_name("sub/path").is_err());
@@ -252,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn test_ensure_md_extension() {
+    fn a_name_gains_the_md_extension_once() {
         assert_eq!(ensure_md_extension("note"), "note.md");
         assert_eq!(ensure_md_extension("note.md"), "note.md");
     }
@@ -274,21 +274,21 @@ mod tests {
     }
 
     #[test]
-    fn test_template_meta_from_path_has_no_favorite() {
+    fn a_template_meta_has_the_stem_and_no_favorite() {
         let meta = template_meta_from_path(Path::new("daily.md"));
         assert_eq!(meta.slug, "daily");
         assert!(meta.favorite.is_none());
     }
 
     #[test]
-    fn test_validate_folder_path_valid() {
+    fn plain_and_nested_folder_paths_are_valid() {
         assert!(validate_folder_path(Path::new("notes")).is_ok());
         assert!(validate_folder_path(Path::new("a/b/c")).is_ok());
         assert!(validate_folder_path(Path::new("My Folder")).is_ok());
     }
 
     #[test]
-    fn test_validate_folder_path_invalid() {
+    fn empty_hidden_or_parent_folder_paths_are_invalid() {
         assert!(validate_folder_path(Path::new("")).is_err());
         assert!(validate_folder_path(Path::new("..")).is_err());
         assert!(validate_folder_path(Path::new("a/../b")).is_err());
@@ -296,7 +296,7 @@ mod tests {
     }
 
     #[test]
-    fn test_write_atomic_creates_file() {
+    fn an_atomic_write_creates_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.md");
         write_atomic(&target, b"hello").unwrap();
@@ -304,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn test_write_atomic_overwrites_existing_file() {
+    fn an_atomic_write_replaces_an_existing_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.md");
         std::fs::write(&target, "old").unwrap();
@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    fn test_write_atomic_leaves_no_tmp_files_on_success() {
+    fn an_atomic_write_leaves_no_temporary_file() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("note.md");
         write_atomic(&target, b"payload").unwrap();

@@ -777,7 +777,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cave_roundtrip() {
+    fn a_note_survives_create_read_save_rename_and_delete() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -804,7 +804,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_with_md_suffix_normalizes_slug() {
+    fn creating_a_name_ending_in_md_drops_the_suffix() {
         // "foo.md" must create the note "foo" — indexing it under the slug
         // "foo.md" would desync from the file stem on the next rescan.
         let dir = tempfile::tempdir().unwrap();
@@ -822,7 +822,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_with_md_suffix_rewrites_links_to_real_slug() {
+    fn renaming_to_a_name_ending_in_md_points_links_at_the_bare_name() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "body").unwrap();
         std::fs::write(dir.path().join("linker.md"), "See [[target]].").unwrap();
@@ -838,7 +838,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note() {
+    fn creating_a_note_writes_a_file_with_created_at() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -851,7 +851,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_in_folder() {
+    fn creating_a_note_in_a_folder_puts_the_file_there() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         std::fs::create_dir(dir.path().join("notes")).unwrap();
@@ -865,7 +865,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_folder_not_found() {
+    fn creating_a_note_in_a_missing_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -876,7 +876,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_already_exists() {
+    fn creating_a_note_whose_name_exists_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -886,7 +886,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_duplicate_slug_across_folders() {
+    fn creating_a_note_whose_name_exists_in_another_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_untitled_auto_numbering() {
+    fn repeated_untitled_notes_are_numbered_from_two() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -938,7 +938,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_uses_explicit_template_body() {
+    fn a_note_from_a_template_takes_its_body_tags_and_icon() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -967,7 +967,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_inherits_presentation_from_template() {
+    fn a_note_from_a_template_inherits_its_presentation() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -993,7 +993,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_daily_slug_uses_configured_daily_template() {
+    fn a_daily_note_uses_the_configured_daily_template() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         cave.ensure_config().unwrap();
@@ -1022,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_note_explicit_template_overrides_daily_template() {
+    fn a_chosen_template_wins_over_the_daily_template() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         cave.ensure_config().unwrap();
@@ -1055,7 +1055,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_notes_recursive() {
+    fn listing_finds_notes_in_subfolders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("alpha.md"), "# Alpha\n").unwrap();
@@ -1093,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_notes_skips_hidden_dirs() {
+    fn listing_skips_hidden_folders() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join(".hidden")).unwrap();
         std::fs::write(dir.path().join("visible.md"), "").unwrap();
@@ -1106,7 +1106,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_notes_skips_non_md_files() {
+    fn listing_skips_files_that_are_not_markdown() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "").unwrap();
         std::fs::write(dir.path().join("image.png"), "").unwrap();
@@ -1119,7 +1119,7 @@ mod tests {
     }
 
     #[test]
-    fn test_list_notes_reads_favorite_frontmatter() {
+    fn listing_carries_the_favorite_and_icon_of_the_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("favorite.md"),
@@ -1137,7 +1137,7 @@ mod tests {
     /// A note whose _content_ cannot be read still appears in list_notes.
     #[test]
     #[cfg(unix)]
-    fn test_list_notes_includes_unreadable_file() {
+    fn listing_includes_a_note_that_cannot_be_read() {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().unwrap();
@@ -1154,7 +1154,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_note() {
+    fn reading_a_note_returns_its_body() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "# Test Note\nBody").unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1165,7 +1165,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_note_nested() {
+    fn reading_a_nested_note_gives_its_relative_path() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/deep.md"), "# Deep\nContent").unwrap();
@@ -1177,7 +1177,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_note_not_found() {
+    fn reading_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1186,7 +1186,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_note_rejects_path_traversal() {
+    fn reading_a_name_that_leaves_the_cave_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1195,7 +1195,7 @@ mod tests {
     }
 
     #[test]
-    fn test_read_note_reads_favorite_frontmatter() {
+    fn reading_a_note_gives_its_favorite_and_a_body_without_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(
             dir.path().join("favorite.md"),
@@ -1210,7 +1210,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_note() {
+    fn saving_a_note_writes_its_body() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "# Old\n").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1223,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_note_not_found() {
+    fn saving_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1232,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_note_rejects_path_traversal() {
+    fn saving_a_name_that_leaves_the_cave_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1241,7 +1241,7 @@ mod tests {
     }
 
     #[test]
-    fn test_edit_note() {
+    fn editing_a_note_replaces_the_text() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "# Hello\nold text here").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1255,7 +1255,7 @@ mod tests {
     }
 
     #[test]
-    fn test_edit_note_not_found() {
+    fn editing_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1264,7 +1264,7 @@ mod tests {
     }
 
     #[test]
-    fn test_edit_note_text_not_found() {
+    fn editing_text_the_note_lacks_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "# Hello\nsome content").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1276,7 +1276,7 @@ mod tests {
     }
 
     #[test]
-    fn test_edit_note_replaces_first_occurrence_only() {
+    fn editing_replaces_only_the_first_occurrence() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("test.md"), "AAA BBB AAA").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_note() {
+    fn deleting_a_note_removes_its_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("doomed.md"), "# Bye\n").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1298,7 +1298,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_note_not_found() {
+    fn deleting_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1307,7 +1307,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_note_rejects_path_traversal() {
+    fn deleting_a_name_that_leaves_the_cave_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1318,7 +1318,7 @@ mod tests {
     // ── move_note ──────────────────────────────────────────────────
 
     #[test]
-    fn test_move_note_to_subfolder() {
+    fn moving_a_note_into_a_subfolder_moves_its_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "# Note").unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
@@ -1332,7 +1332,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_note_to_root() {
+    fn moving_a_note_without_a_folder_puts_it_at_the_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/note.md"), "# Note").unwrap();
@@ -1345,7 +1345,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_note_noop() {
+    fn moving_a_note_to_its_own_folder_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/note.md"), "# Note").unwrap();
@@ -1356,7 +1356,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_note_not_found() {
+    fn moving_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1366,7 +1366,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_note_dest_not_found() {
+    fn moving_a_note_into_a_missing_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1378,7 +1378,7 @@ mod tests {
     }
 
     #[test]
-    fn test_move_note_file_already_exists_at_dest() {
+    fn moving_onto_a_file_already_in_the_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1392,7 +1392,7 @@ mod tests {
     // ── relocate_note ──────────────────────────────────────────────
 
     #[test]
-    fn test_relocate_note_renames_in_place() {
+    fn relocating_with_a_new_name_renames_in_place_and_rewrites_links() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("sub/old.md"), "# Old\n").unwrap();
@@ -1410,7 +1410,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_note_moves_and_to_the_root() {
+    fn relocating_moves_to_a_folder_and_an_empty_folder_is_the_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("a")).unwrap();
         std::fs::create_dir(dir.path().join("b")).unwrap();
@@ -1429,7 +1429,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_note_renames_and_moves_keeping_staged_edits() {
+    fn relocating_renames_and_moves_at_once_keeping_staged_edits() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("dest")).unwrap();
         std::fs::write(dir.path().join("old.md"), "Body\n").unwrap();
@@ -1451,7 +1451,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_note_changes_only_the_case_of_the_name() {
+    fn relocating_to_a_new_case_of_the_name_leaves_one_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("volvo.md"), "x").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1484,7 +1484,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_note_without_a_change_is_refused() {
+    fn relocating_without_a_name_or_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "x").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1494,7 +1494,7 @@ mod tests {
     }
 
     #[test]
-    fn test_relocate_note_refused_changes_nothing() {
+    fn a_refused_relocation_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("dest")).unwrap();
         std::fs::write(dir.path().join("note.md"), "x").unwrap();
@@ -1528,7 +1528,7 @@ mod tests {
     // ── rename_note ────────────────────────────────────────────────
 
     #[test]
-    fn test_rename_note() {
+    fn renaming_a_note_renames_its_file() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("old.md"), "# Old Note\n").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1541,7 +1541,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_noop() {
+    fn renaming_a_note_to_its_own_name_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("same.md"), "# Same\n").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1552,7 +1552,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_target_exists() {
+    fn renaming_onto_an_existing_name_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("a.md"), "# A\n").unwrap();
         std::fs::write(dir.path().join("b.md"), "# B\n").unwrap();
@@ -1563,7 +1563,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_target_exists_in_other_folder() {
+    fn renaming_onto_a_name_in_another_folder_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("a.md"), "# A\n").unwrap();
@@ -1602,7 +1602,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_source_missing() {
+    fn renaming_a_missing_note_is_not_found() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -1611,7 +1611,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_updates_inbound_wiki_links() {
+    fn renaming_rewrites_links_to_the_note_and_its_backlinks() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(
@@ -1635,7 +1635,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_updates_self_links() {
+    fn renaming_rewrites_a_note_s_links_to_itself() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("foo.md"), "I link to [[foo]] myself.\n").unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
@@ -1647,7 +1647,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_leaves_code_block_links_intact() {
+    fn renaming_leaves_links_in_code_blocks_alone() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(
@@ -1664,7 +1664,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_leaves_unrelated_note_unchanged() {
+    fn renaming_leaves_a_note_without_links_to_it_byte_identical() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         let other = "---\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nLinks to [[elsewhere]].\n";
@@ -1680,7 +1680,7 @@ mod tests {
     // ── header edits ───────────────────────────────────────────────
 
     #[test]
-    fn test_header_edits_add_frontmatter_to_legacy_note() {
+    fn header_edits_give_a_note_without_frontmatter_a_full_block() {
         use crate::cave::HeaderEdit;
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("legacy.md"), "Legacy body").unwrap();
@@ -1767,7 +1767,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unedited_save_leaves_fixtures_byte_identical() {
+    fn an_unedited_save_leaves_every_fixture_byte_identical() {
         let (_dir, mut cave, notes) = fixture_cave();
         for (slug, path, original) in &notes {
             let body = cave.read_note(slug).unwrap().content;
@@ -1784,7 +1784,7 @@ mod tests {
     }
 
     #[test]
-    fn test_body_edit_changes_only_body_and_modified_at() {
+    fn a_body_edit_changes_only_the_body_and_modified_at() {
         let (_dir, mut cave, notes) = fixture_cave();
         for (slug, path, original) in &notes {
             let original = String::from_utf8(original.clone()).unwrap();
@@ -1818,7 +1818,7 @@ mod tests {
     }
 
     #[test]
-    fn test_fixture_edge_cases_read_as_expected() {
+    fn fixture_edge_cases_read_with_the_expected_body() {
         let (_dir, cave, _notes) = fixture_cave();
         // A body starting with its own fenced block keeps it.
         let body = cave
@@ -1838,7 +1838,7 @@ mod tests {
     }
 
     #[test]
-    fn test_tag_edit_rewrites_only_the_tags_key() {
+    fn a_tag_edit_rewrites_only_the_tags_key() {
         let (_dir, mut cave, notes) = fixture_cave();
         let (slug, path, original) = notes
             .iter()
@@ -1865,7 +1865,7 @@ mod tests {
     }
 
     #[test]
-    fn test_created_at_with_zero_fraction_is_not_reformatted() {
+    fn a_created_at_with_a_zero_fraction_is_not_reformatted() {
         let dir = tempfile::tempdir().unwrap();
         let raw = "---\ncreated_at: \"2026-11-26T14:00:00.000000Z\"\nmodified_at: \"2026-11-26T14:00:00.000000Z\"\n---\nBody\n";
         std::fs::write(dir.path().join("note.md"), raw).unwrap();
@@ -1883,7 +1883,7 @@ mod tests {
     // ── backlinks ──────────────────────────────────────────────────
 
     #[test]
-    fn test_open_builds_backlinks() {
+    fn opening_a_cave_indexes_its_backlinks() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(dir.path().join("source-a.md"), "[[target]]\n").unwrap();
@@ -1898,7 +1898,7 @@ mod tests {
     }
 
     #[test]
-    fn test_anchor_link_backlinks_are_note_level() {
+    fn a_link_to_an_anchor_backlinks_the_note_holding_it() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Section {#section}\n").unwrap();
         std::fs::write(dir.path().join("source.md"), "[[section]]\n").unwrap();
@@ -1927,7 +1927,7 @@ mod tests {
     }
 
     #[test]
-    fn test_backlinks_deduplicate_repeated_links_from_same_note() {
+    fn repeated_links_from_one_note_give_one_backlink() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(
@@ -1945,7 +1945,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_note_rebuilds_backlinks() {
+    fn saving_a_note_updates_the_backlinks() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(dir.path().join("source.md"), "No links yet\n").unwrap();
@@ -1962,7 +1962,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_note_rebuilds_backlink_source_slug() {
+    fn renaming_a_linking_note_updates_the_backlink_source() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(dir.path().join("source.md"), "[[target]]\n").unwrap();
@@ -1977,7 +1977,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_note_rebuilds_backlinks() {
+    fn deleting_a_linking_note_drops_its_backlinks() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();
         std::fs::write(dir.path().join("source.md"), "[[target]]\n").unwrap();
@@ -1989,7 +1989,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_folder_rebuilds_backlinks() {
+    fn deleting_a_folder_drops_the_backlinks_of_its_notes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("sub")).unwrap();
         std::fs::write(dir.path().join("target.md"), "# Target\n").unwrap();

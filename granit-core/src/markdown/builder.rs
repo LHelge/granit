@@ -438,7 +438,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_keeps_a_leading_block_in_the_new_body() {
+    fn rebuild_keeps_a_leading_block_in_the_new_body() {
         let existing =
             "---\ntags:\n- original\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nOld body";
         let new_body = "---\nkey: value\n---\nNew body content";
@@ -450,7 +450,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_unchanged_is_identical() {
+    fn rebuilding_with_nothing_changed_returns_the_note_unchanged() {
         let existing = "---\r\n# comment\r\ntags: [a, b]\r\ncustom: 1\r\ncreated_at: 2026-01-01T00:00:00Z\r\n---\r\nBody\r\n";
         let body = Markdown::new(existing).body().to_string();
         // The values the editor sends on every save equal the current ones.
@@ -466,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_body_change_only_stamps_modified_at() {
+    fn a_body_change_only_restamps_modified_at() {
         let existing = "---\r\n# comment\r\ntitle: Custom\r\ntags: [a, b]\r\ncreated_at: 2026-01-01T00:00:00.000Z\r\nmodified_at: '2026-01-01T00:00:00Z'\r\nz: last\r\n---\r\nBody\r\n";
         let result = rebuild(existing, "New\r\n", None, None, None, None);
         let (head, rest) = result.split_once("modified_at: '").unwrap();
@@ -484,7 +484,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_adds_modified_at_in_created_at_style() {
+    fn a_missing_modified_at_is_added_in_the_created_at_style() {
         let existing = "---\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(existing, "New", None, None, None, None);
         assert!(
@@ -500,7 +500,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_tags_keep_their_style() {
+    fn rewritten_tags_keep_their_flow_or_block_style() {
         let flow = "---\nx: 1\ntags: [a, b] \nmodified_at: x\n---\nBody";
         let result = rebuild(
             flow,
@@ -531,7 +531,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_empty_icon_and_presentation_are_unchanged() {
+    fn empty_icon_and_presentation_values_stay_as_written() {
         let existing =
             "---\nicon: \"\"\npresentation: ''\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         // The editor sends `Some("")` for an absent icon or presentation.
@@ -547,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_malformed_frontmatter_is_kept_verbatim() {
+    fn malformed_frontmatter_is_kept_verbatim() {
         let existing = "---\ntags: [unclosed\ncreated_at: \"2026-11-26T14:00:00Z\"\n---\n# Title\n";
         assert!(Markdown::new(existing).frontmatter().is_none());
         assert_eq!(Markdown::new(existing).body(), "# Title\n");
@@ -559,7 +559,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_with_tags_override() {
+    fn given_tags_replace_the_old_ones() {
         let existing =
             "---\ntags:\n- old\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(existing, "Body", Some(vec!["new".into()]), None, None, None);
@@ -568,7 +568,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_with_icon_set_and_clear() {
+    fn an_icon_can_be_set_then_cleared_with_an_empty_string() {
         let existing =
             "---\ntags: []\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let with_icon = rebuild(existing, "Body", None, Some("Star".into()), None, None);
@@ -582,13 +582,13 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_no_frontmatter_returns_body_unchanged() {
+    fn a_note_without_frontmatter_or_metadata_is_the_body_alone() {
         let result = rebuild("No frontmatter here", "new body", None, None, None, None);
         assert_eq!(result, "new body");
     }
 
     #[test]
-    fn test_new_note_closing_fence_on_own_line() {
+    fn a_new_note_puts_the_closing_fence_on_its_own_line() {
         // Guards against the YAML serializer dropping its trailing newline,
         // which would glue the closing fence onto the last frontmatter line.
         let result = Markdown::new_note_with_body("Body", vec![], Some("Star".into()), None);
@@ -599,7 +599,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_preserves_icon() {
+    fn rebuilding_without_an_icon_keeps_the_stored_icon() {
         let existing = "---\ntags:\n  - old\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nOld body";
         let result = rebuild(existing, "New body", None, None, None, None);
         assert!(
@@ -610,7 +610,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_overrides_icon() {
+    fn a_given_icon_replaces_the_stored_one() {
         let existing = "---\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(
             existing,
@@ -631,7 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_clears_icon() {
+    fn an_empty_icon_removes_the_icon_key() {
         let existing = "---\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(existing, "Body", None, Some(String::new()), None, None);
         assert!(
@@ -641,7 +641,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_preserves_favorite() {
+    fn rebuilding_without_a_favorite_keeps_the_stored_one() {
         let existing = "---\nfavorite: true\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(existing, "New body", None, None, None, None);
         assert!(
@@ -652,7 +652,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_overrides_favorite() {
+    fn a_given_favorite_replaces_the_stored_one() {
         let existing = "---\nfavorite: true\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let result = rebuild(existing, "Body", None, None, Some(false), None);
         assert!(
@@ -666,7 +666,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_creates_frontmatter_when_missing() {
+    fn metadata_on_a_note_without_frontmatter_creates_it() {
         let result = rebuild(
             "Legacy body",
             "Updated body",
@@ -707,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_preserves_sets_and_clears_presentation() {
+    fn the_presentation_is_kept_replaced_or_cleared_as_asked() {
         let existing =
             "---\npresentation: corporate\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         let preserved = rebuild(existing, "New body", None, None, None, None);
@@ -737,7 +737,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rebuild_creates_frontmatter_for_presentation() {
+    fn a_presentation_on_a_note_without_frontmatter_creates_it() {
         let result = rebuild(
             "Legacy body",
             "Legacy body",
@@ -754,7 +754,7 @@ mod tests {
     }
 
     #[test]
-    fn test_new_note_with_body_writes_presentation() {
+    fn a_new_note_writes_its_presentation() {
         let result =
             Markdown::new_note_with_body("Body", vec![], None, Some("default-dark".to_string()));
         assert!(

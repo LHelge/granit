@@ -232,7 +232,7 @@ mod tests {
     }
 
     #[test]
-    fn test_choices_list_default_then_the_templates() {
+    fn choices_list_default_then_the_templates_with_the_current_checked() {
         let (_dir, cave) =
             cave_with_presentations(&[("corporate.css", "a"), ("brand.css", "b"), ("x.png", "")]);
         let row = |label: &str, current: bool| (label.to_string(), current, false);
@@ -257,7 +257,7 @@ mod tests {
     }
 
     #[test]
-    fn test_choices_keep_a_missing_template_checked() {
+    fn choices_keep_a_missing_template_checked_and_marked_missing() {
         let (_dir, cave) = cave_with_presentations(&[("corporate.css", "a")]);
         // Matched as `presentation_path` matches: exactly.
         assert_eq!(
@@ -278,7 +278,7 @@ mod tests {
     // ── Scanning ────────────────────────────────────────────────────
 
     #[test]
-    fn test_scan_lists_css_files_and_ignores_assets() {
+    fn only_css_files_are_listed_as_presentations() {
         let (_dir, cave) = cave_with_presentations(&[
             ("corporate.css", "body{}"),
             ("Zebra.css", "body{}"),
@@ -301,7 +301,7 @@ mod tests {
     }
 
     #[test]
-    fn test_scan_missing_directory_is_empty() {
+    fn a_cave_without_a_presentations_folder_lists_none_and_creates_none() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
         assert!(cave.list_presentations().unwrap().is_empty());
@@ -311,7 +311,7 @@ mod tests {
     // ── Built-in template ───────────────────────────────────────────
 
     #[test]
-    fn test_builtin_template_is_layered_and_uses_only_system_fonts() {
+    fn the_builtin_template_is_layered_and_uses_only_system_fonts() {
         // In its own layer, so any rule of a cave template that imports it
         // wins without a specificity fight.
         assert!(BUILTIN_CSS.contains("@layer granit-template {"));
@@ -351,7 +351,7 @@ mod tests {
     }
 
     #[test]
-    fn test_builtin_template_code_tokens_are_legible_on_the_code_surface() {
+    fn the_builtin_code_tokens_are_legible_on_the_code_surface() {
         let (surface_light, surface_dark) = light_dark("--surface");
         for token in [
             "comment",
@@ -370,7 +370,7 @@ mod tests {
     }
 
     #[test]
-    fn test_starter_imports_the_builtin_template_first() {
+    fn the_starter_imports_the_builtin_template_first() {
         // `@import` only works before every other rule.
         let first_rule = STARTER_CSS
             .lines()
@@ -383,7 +383,7 @@ mod tests {
     // ── CRUD ────────────────────────────────────────────────────────
 
     #[test]
-    fn test_read_presentation_returns_raw_css() {
+    fn reading_a_presentation_returns_its_raw_css() {
         let (_dir, cave) = cave_with_presentations(&[("corporate.css", "body { color: red }")]);
         let doc = cave.read_presentation("corporate").unwrap();
         assert_eq!(doc.meta.slug, "corporate");
@@ -397,7 +397,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_presentation_starts_from_the_starter() {
+    fn a_new_presentation_starts_from_the_starter() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -416,7 +416,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_presentation_untitled_auto_numbers() {
+    fn creating_untitled_presentations_numbers_them() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -435,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_presentation_overwrites_content() {
+    fn saving_a_presentation_overwrites_its_css() {
         let (dir, cave) = cave_with_presentations(&[("corporate.css", "old")]);
         let meta = cave.save_presentation("corporate", "new { }").unwrap();
         assert_eq!(meta.slug, "corporate");
@@ -451,7 +451,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_presentation_moves_file_and_index() {
+    fn renaming_a_presentation_moves_its_file() {
         let (dir, mut cave) =
             cave_with_presentations(&[("corporate.css", "a"), ("other.css", "b")]);
 
@@ -478,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_presentation_removes_file() {
+    fn deleting_a_presentation_removes_its_file() {
         let (dir, mut cave) = cave_with_presentations(&[("corporate.css", "a")]);
         cave.delete_presentation("corporate").unwrap();
         assert!(!dir
@@ -494,7 +494,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_and_delete_leave_referencing_notes_untouched() {
+    fn renaming_or_deleting_a_presentation_leaves_its_notes_untouched() {
         let dir = tempfile::tempdir().unwrap();
         let note = "---\npresentation: corporate\n---\n# Talk\n";
         std::fs::write(dir.path().join("talk.md"), note).unwrap();
@@ -510,7 +510,7 @@ mod tests {
     // ── Name validation ─────────────────────────────────────────────
 
     #[test]
-    fn test_presentation_name_validation() {
+    fn an_empty_hidden_or_path_like_presentation_name_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         for bad in ["", "../escape", "sub/dir", ".hidden", ".css"] {
@@ -534,7 +534,7 @@ mod tests {
     }
 
     #[test]
-    fn test_normalize_presentation_name() {
+    fn a_presentation_name_loses_its_css_extensions() {
         assert_eq!(normalize_presentation_name("a.css"), "a");
         assert_eq!(normalize_presentation_name("a.css.css"), "a");
         assert_eq!(normalize_presentation_name("a"), "a");

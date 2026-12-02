@@ -432,12 +432,12 @@ mod tests {
     // ── Heading anchors ───────────────────────────────────────────────
 
     #[test]
-    fn test_plain_heading_has_no_anchor() {
+    fn a_plain_heading_has_no_anchor() {
         assert!(Markdown::new("# Volvo").anchor_ids().is_empty());
     }
 
     #[test]
-    fn test_anchor_ids_collects_marked_headings_only() {
+    fn anchor_ids_holds_only_the_marked_headings() {
         let md = Markdown::new("# Volvo {#volvo}\n\nbody\n\n## SAAB\n\n### Ford {#ford}");
         assert_eq!(
             md.anchor_ids(),
@@ -446,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn test_mermaid_block_stays_code_in_export() {
+    fn a_mermaid_block_stays_a_code_block_in_the_export() {
         let html = Markdown::new("```mermaid\ngraph TD\n  A --> B\n```").render_for_export();
         assert!(
             html.contains(r#"<pre><code class="language-mermaid">"#),
@@ -458,14 +458,14 @@ mod tests {
     // ── word_count / reading_minutes ─────────────────────────────────
 
     #[test]
-    fn test_word_count_ignores_markdown_syntax() {
+    fn the_word_count_leaves_out_markdown_syntax() {
         let md = Markdown::new("# Heading\n\nSome **bold** text with [a link](https://x.se).");
         // Heading, Some, bold, text, with, a, link
         assert_eq!(md.word_count(), 7);
     }
 
     #[test]
-    fn test_word_count_does_not_fuse_adjacent_blocks() {
+    fn the_word_count_keeps_adjacent_blocks_apart() {
         // Regression guard: counting over `strip()` output would fuse
         // "Heading" and "World" into one word.
         let md = Markdown::new("# Heading\n\nWorld");
@@ -473,26 +473,26 @@ mod tests {
     }
 
     #[test]
-    fn test_word_count_excludes_frontmatter() {
+    fn the_word_count_leaves_out_the_frontmatter() {
         let md = Markdown::new("---\ntags:\n  - one\n  - two\n---\nJust three words");
         assert_eq!(md.word_count(), 3);
     }
 
     #[test]
-    fn test_word_count_counts_code_and_wiki_links() {
+    fn the_word_count_includes_code_and_wiki_link_labels() {
         let md = Markdown::new("Run `cargo test` then see [[other-note|the docs]]");
         // Run, cargo, test, then, see, the, docs
         assert_eq!(md.word_count(), 7);
     }
 
     #[test]
-    fn test_word_count_empty_body_is_zero() {
+    fn an_empty_body_counts_zero_words() {
         assert_eq!(Markdown::new("").word_count(), 0);
         assert_eq!(Markdown::new("---\ntags: []\n---\n").word_count(), 0);
     }
 
     #[test]
-    fn test_reading_minutes_rounds_up() {
+    fn reading_minutes_round_up_to_the_next_minute() {
         use super::reading_minutes;
         assert_eq!(reading_minutes(0), 0);
         assert_eq!(reading_minutes(1), 1);
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn test_stats_carry_word_count_and_reading_time() {
+    fn stats_carry_the_word_count_and_reading_time() {
         let stats = Markdown::new("five words in this note").stats();
         assert_eq!(stats.word_count, 5);
         assert_eq!(stats.reading_minutes, 1);
@@ -511,32 +511,32 @@ mod tests {
     // ── wiki_link_targets ────────────────────────────────────────────
 
     #[test]
-    fn test_wiki_link_targets_collects_raw_targets() {
+    fn wiki_link_targets_are_the_raw_targets_without_labels() {
         let targets = Markdown::new("[[Target]] and [[Other|label]]").wiki_link_targets();
         assert_eq!(targets, vec!["Target".to_string(), "Other".to_string()]);
     }
 
     #[test]
-    fn test_wiki_link_targets_ignores_code_spans() {
+    fn a_wiki_link_in_a_code_span_is_no_target() {
         let targets =
             Markdown::new("[[Target]] and [[Other|label]] but not `[[code]]`").wiki_link_targets();
         assert_eq!(targets, vec!["Target".to_string(), "Other".to_string()]);
     }
 
     #[test]
-    fn test_wiki_link_targets_ignore_fenced_and_tilde_code_blocks() {
+    fn a_wiki_link_in_a_fenced_or_tilde_block_is_no_target() {
         let md = "```\n[[fenced]]\n```\n\n~~~\n[[tilde]]\n~~~\n\nafter [[real]]";
         assert_eq!(Markdown::new(md).wiki_link_targets(), ["real"]);
     }
 
     #[test]
-    fn test_wiki_link_targets_ignore_double_backtick_code() {
+    fn a_wiki_link_in_double_backtick_code_is_no_target() {
         let md = "See ``[[not-a-link]]`` here";
         assert!(Markdown::new(md).wiki_link_targets().is_empty());
     }
 
     #[test]
-    fn test_empty_wiki_link_brackets_are_no_link() {
+    fn empty_wiki_link_brackets_are_no_link() {
         assert!(Markdown::new("[[]] is not a link.")
             .wiki_link_targets()
             .is_empty());
@@ -547,7 +547,7 @@ mod tests {
     // ── Image sources (through the slides, the one HTML path with a base) ──
 
     #[test]
-    fn test_relative_image_resolves_against_note_directory() {
+    fn a_relative_image_resolves_against_the_note_directory() {
         let html = Markdown::new("![logo](img/logo.png)")
             .with_image_base("projects/alpha")
             .render_deck("t", None)
@@ -563,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn test_image_at_cave_root_and_leading_slash() {
+    fn a_root_note_image_and_a_leading_slash_resolve_from_the_cave_root() {
         let root = Markdown::new("![](logo.png)")
             .with_image_base("")
             .render_deck("t", None)
@@ -588,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn test_image_parent_segments_fold_and_cannot_escape_root() {
+    fn image_parent_segments_fold_but_never_climb_above_the_cave() {
         let html = Markdown::new("![](../shared/a.png)")
             .with_image_base("sub")
             .render_deck("t", None)
@@ -615,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn test_image_with_encoded_name_is_encoded_once() {
+    fn an_image_with_an_encoded_name_is_encoded_once() {
         let html = Markdown::new("![](my%20img.png) ![](<my img.png>)")
             .with_image_base("")
             .render_deck("t", None)
@@ -628,7 +628,7 @@ mod tests {
     }
 
     #[test]
-    fn test_absolute_and_data_image_sources_untouched() {
+    fn absolute_and_data_image_sources_stay_as_written() {
         let md = "![](https://example.com/a.png) ![](http://x/b.png) ![](data:image/png;base64,AAAA) ![](//cdn/c.png)";
         let html = Markdown::new(md)
             .with_image_base("sub")
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cave_image_path_resolves_against_the_note_dir() {
+    fn cave_image_path_resolves_against_the_note_dir() {
         use super::cave_image_path;
         assert_eq!(
             cave_image_path("sub/deep", "img/a%20b.png").as_deref(),
@@ -667,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn test_cave_image_path_reads_the_source_as_written() {
+    fn cave_image_path_reads_brackets_titles_and_encoding() {
         use super::cave_image_path;
         assert_eq!(
             cave_image_path("sub", "<my image.png>").as_deref(),
@@ -689,7 +689,7 @@ mod tests {
     }
 
     #[test]
-    fn test_a_bracketed_source_with_spaces_renders_whole() {
+    fn a_bracketed_image_source_with_spaces_renders_whole() {
         let html = Markdown::new("![a](<my image.png>)")
             .with_image_base("")
             .render_deck("t", None)
@@ -701,7 +701,7 @@ mod tests {
     }
 
     #[test]
-    fn test_images_untouched_without_image_base() {
+    fn images_stay_as_written_without_an_image_base() {
         let html = Markdown::new("![](img.png)")
             .render_deck("t", None)
             .slides
@@ -711,7 +711,7 @@ mod tests {
     }
 
     #[test]
-    fn test_has_url_scheme() {
+    fn has_url_scheme_tells_urls_from_cave_paths() {
         use super::has_url_scheme;
         assert!(has_url_scheme("https://x"));
         assert!(has_url_scheme("data:image/png;base64,AA"));
@@ -724,7 +724,7 @@ mod tests {
     // ── render_for_export ────────────────────────────────────────────
 
     #[test]
-    fn test_render_for_export_flattens_wiki_links_to_text() {
+    fn the_export_flattens_wiki_links_to_text() {
         let html = Markdown::new("See [[Other Note]] and [[note|the label]].").render_for_export();
         assert!(
             html.contains("See Other Note and the label."),
@@ -735,7 +735,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_for_export_keeps_regular_links() {
+    fn the_export_keeps_regular_links() {
         let html = Markdown::new("[ext](https://example.com)").render_for_export();
         assert!(
             html.contains(r#"<a href="https://example.com">ext</a>"#),
@@ -744,7 +744,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_for_export_renders_checkboxes_as_text() {
+    fn the_export_renders_checkboxes_as_text() {
         let html = Markdown::new("- [ ] open\n- [x] done\n").render_for_export();
         assert!(html.contains("☐ open"), "got: {html}");
         assert!(html.contains("☑ done"), "got: {html}");
@@ -758,51 +758,51 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_wiki_links_bare() {
+    fn renaming_rewrites_a_bare_wiki_link() {
         let out = rename_wiki_links("See [[old]] here.", "old", "new").unwrap();
         assert_eq!(out, "See [[new]] here.");
     }
 
     #[test]
-    fn test_rename_wiki_links_preserves_label() {
+    fn renaming_keeps_a_wiki_link_label() {
         let out = rename_wiki_links("See [[old|My Label]].", "old", "new").unwrap();
         assert_eq!(out, "See [[new|My Label]].");
     }
 
     #[test]
-    fn test_rename_wiki_links_case_insensitive_target() {
+    fn renaming_matches_the_target_case_insensitively() {
         let out = rename_wiki_links("See [[Old]] here.", "old", "new").unwrap();
         assert_eq!(out, "See [[new]] here.");
     }
 
     #[test]
-    fn test_rename_wiki_links_multiple_in_one_note() {
+    fn renaming_rewrites_every_link_in_a_note() {
         let out = rename_wiki_links("[[old]] and [[old|again]] and [[old]]", "old", "new").unwrap();
         assert_eq!(out, "[[new]] and [[new|again]] and [[new]]");
     }
 
     #[test]
-    fn test_rename_wiki_links_only_matched_target() {
+    fn renaming_leaves_links_to_other_notes_alone() {
         let out = rename_wiki_links("[[old]] and [[other]]", "old", "new").unwrap();
         assert_eq!(out, "[[new]] and [[other]]");
     }
 
     #[test]
-    fn test_rename_wiki_links_skips_code_block() {
+    fn renaming_leaves_a_link_in_a_code_block_alone() {
         let input = "```\n[[old]]\n```\nthen [[old]]";
         let out = rename_wiki_links(input, "old", "new").unwrap();
         assert_eq!(out, "```\n[[old]]\n```\nthen [[new]]");
     }
 
     #[test]
-    fn test_rename_wiki_links_skips_inline_code() {
+    fn renaming_leaves_a_link_in_inline_code_alone() {
         let input = "`[[old]]` and [[old]]";
         let out = rename_wiki_links(input, "old", "new").unwrap();
         assert_eq!(out, "`[[old]]` and [[new]]");
     }
 
     #[test]
-    fn test_rename_wiki_links_case_insensitive_non_ascii_target() {
+    fn renaming_matches_a_non_ascii_target_case_insensitively() {
         // Resolution is Unicode-case-insensitive ([[övningar]] resolves to
         // note "Övningar"), so the rename rewrite must match the same way.
         let out = rename_wiki_links("See [[övningar]] here.", "Övningar", "Träning").unwrap();
@@ -810,13 +810,13 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_wiki_links_no_match_returns_none() {
+    fn renaming_without_a_matching_link_changes_nothing() {
         assert!(rename_wiki_links("See [[other]] here.", "old", "new").is_none());
         assert!(rename_wiki_links("No links at all.", "old", "new").is_none());
     }
 
     #[test]
-    fn test_rename_wiki_links_preserves_frontmatter_and_body() {
+    fn renaming_keeps_the_frontmatter_byte_for_byte() {
         let input = "---\ntags:\n- a\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nLink to [[old]].";
         let out = Markdown::new(input)
             .rename_wiki_links("old", "new")
@@ -830,7 +830,7 @@ mod tests {
     // ── HTML sanitization (export; the slides have their own tests) ──────────
 
     #[test]
-    fn test_raw_html_script_is_escaped() {
+    fn a_raw_script_tag_is_escaped_in_the_export() {
         let html = Markdown::new("<script>alert('xss')</script>").render_for_export();
         assert!(
             !html.contains("<script>"),
@@ -840,7 +840,7 @@ mod tests {
     }
 
     #[test]
-    fn test_inline_html_is_escaped() {
+    fn inline_html_is_escaped_in_the_export() {
         let html = Markdown::new("Hello <b>bold</b> world").render_for_export();
         assert!(
             !html.contains("<b>bold</b>"),
@@ -849,7 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn test_img_onerror_is_escaped() {
+    fn a_raw_img_tag_with_onerror_is_escaped_in_the_export() {
         let html = Markdown::new("<img src=x onerror=alert(1)>").render_for_export();
         assert!(
             !html.contains("<img"),
@@ -858,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn test_raw_html_content_is_visible() {
+    fn text_inside_raw_html_stays_visible() {
         let html = Markdown::new("<div>some content</div>").render_for_export();
         assert!(
             html.contains("some content"),
@@ -867,7 +867,7 @@ mod tests {
     }
 
     #[test]
-    fn test_export_leaves_out_frontmatter() {
+    fn the_export_leaves_out_the_frontmatter() {
         let raw = "---\ntags:\n  - rust\n---\n# Hello";
         let html = Markdown::new(raw).render_for_export();
         assert!(html.contains("<h1>Hello</h1>"), "got: {html}");

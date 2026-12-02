@@ -645,9 +645,10 @@ fn the_no_cave_screen_offers_a_disaster_restore(cx: &mut TestAppContext) {
     app.draw(cx);
 
     // A snapshot leads to the target folder and passphrase step.
+    let target = tempfile::tempdir().unwrap();
     view.update(cx, |view, cx| {
         view.select(Some(snapshot()), cx);
-        view.set_target(std::env::temp_dir().join("never-restored"), cx);
+        view.set_target(target.path().join("never-restored"), cx);
     });
     app.draw(cx);
     assert_eq!(cx.update(|cx| Host::cave_path(cx)), None);

@@ -474,17 +474,7 @@ mod tests {
 
         // Every bound action of the app's namespaces is listed once.
         let general = &groups[0].shortcuts;
-        assert_eq!(general.len(), 5, "{general:?}");
-
-        // A binding added later shows up on the next open.
-        cx.update(|cx| {
-            cx.bind_keys([gpui::KeyBinding::new(
-                crate::workspace::QUIT_KEY,
-                crate::Quit,
-                None,
-            )])
-        });
-        let groups = cx.update(|cx| super::groups(cx));
+        assert_eq!(general.len(), 6, "{general:?}");
         assert!(groups[0]
             .shortcuts
             .iter()

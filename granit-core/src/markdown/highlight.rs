@@ -249,7 +249,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rust_tokens() {
+    fn rust_code_is_split_into_documented_token_classes() {
         let html = highlight(
             "rust",
             "// say hi\nfn main() {\n    let n: u32 = 42;\n    println!(\"hi {n}\");\n    let s = String::new();\n}\n",
@@ -298,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn test_languages_by_name_and_extension() {
+    fn languages_are_known_by_name_and_extension() {
         for lang in [
             "rust",
             "rs",
@@ -327,14 +327,14 @@ mod tests {
     }
 
     #[test]
-    fn test_unknown_language_and_too_long_blocks_are_plain() {
+    fn unknown_language_and_too_long_blocks_are_plain() {
         assert_eq!(highlight("mermaid", "A --> B\n"), "A --&gt; B\n");
         let long = "let x = 1;\n".repeat(MAX_HIGHLIGHT_BYTES / 10);
         assert!(!highlight("rust", &long).contains("<span"));
     }
 
     #[test]
-    fn test_html_inside_tokens_is_escaped() {
+    fn html_inside_tokens_is_escaped() {
         let html = highlight(
             "rust",
             "// <script>alert(1)</script> & co\nlet s = \"<b>\";\nif a < b && c > d {}\n",

@@ -342,7 +342,7 @@ mod tests {
     }
 
     #[test]
-    fn test_daily_note_slugs_are_the_dated_notes_in_the_folder() {
+    fn daily_note_slugs_are_the_dated_notes_in_the_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("Daily/2026")).unwrap();
         std::fs::create_dir_all(dir.path().join("Elsewhere")).unwrap();
@@ -359,7 +359,7 @@ mod tests {
     }
 
     #[test]
-    fn test_templates_are_listed_separately_from_notes() {
+    fn templates_are_listed_separately_from_notes() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("real-note.md"), "# Note").unwrap();
         std::fs::create_dir_all(dir.path().join(".granit/templates")).unwrap();
@@ -380,7 +380,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_creates_folder_and_note() {
+    fn opening_the_daily_note_creates_its_folder_and_note() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -394,7 +394,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_for_date_rejects_non_date_input() {
+    fn a_daily_note_for_a_non_date_is_refused_and_creates_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -412,7 +412,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_for_date_rejects_invalid_folder() {
+    fn a_daily_note_in_a_folder_outside_the_cave_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_uses_template_body_with_fresh_frontmatter() {
+    fn a_new_daily_note_takes_the_template_body_with_fresh_frontmatter() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
         cave.ensure_config().unwrap();
@@ -469,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_idempotent() {
+    fn opening_the_daily_note_twice_opens_the_same_note() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -479,7 +479,7 @@ mod tests {
     }
 
     #[test]
-    fn test_open_daily_note_existing_folder() {
+    fn the_daily_note_goes_into_an_existing_folder() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("Journal")).unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();

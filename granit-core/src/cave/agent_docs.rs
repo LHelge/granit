@@ -606,7 +606,7 @@ mod tests {
     use crate::cave::{Cave, CaveError};
 
     #[test]
-    fn test_system_prompt_roundtrip_and_missing_file() {
+    fn a_written_system_prompt_reads_back_and_a_missing_one_is_none() {
         let dir = tempfile::tempdir().unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -624,7 +624,7 @@ mod tests {
     // ── Skills ─────────────────────────────────────────────────────
 
     #[test]
-    fn test_create_and_list_skills_with_description() {
+    fn a_created_skill_is_listed_with_its_description_and_body() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -650,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn test_update_skill_preserves_unknown_frontmatter_keys() {
+    fn updating_a_skill_keeps_frontmatter_keys_it_does_not_own() {
         let dir = tempfile::tempdir().unwrap();
         let skills_dir = dir.path().join(".granit/agent/skills/spec-skill");
         std::fs::create_dir_all(&skills_dir).unwrap();
@@ -674,7 +674,7 @@ mod tests {
     }
 
     #[test]
-    fn test_create_skill_rejects_invalid_names_and_duplicates() {
+    fn creating_a_skill_with_an_invalid_or_taken_name_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -699,7 +699,7 @@ mod tests {
     }
 
     #[test]
-    fn test_scan_skills_finds_valid_dirs_and_skips_invalid() {
+    fn only_validly_named_skill_folders_with_a_skill_file_are_listed() {
         let dir = tempfile::tempdir().unwrap();
         let skills_dir = dir.path().join(".granit/agent/skills");
         std::fs::create_dir_all(skills_dir.join("good-skill")).unwrap();
@@ -743,7 +743,7 @@ mod tests {
     // ── Tasks ──────────────────────────────────────────────────────
 
     #[test]
-    fn test_create_list_and_delete_tasks() {
+    fn a_created_task_is_listed_apart_from_notes_until_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -769,7 +769,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_task_substitutes_input_and_context() {
+    fn a_rendered_task_fills_in_the_input_date_and_open_note() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -791,7 +791,7 @@ mod tests {
     }
 
     #[test]
-    fn test_render_task_errors_propagate() {
+    fn rendering_a_missing_or_unrenderable_task_is_an_error() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -813,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn test_delete_skill_removes_directory() {
+    fn deleting_a_skill_removes_its_folder() {
         let dir = tempfile::tempdir().unwrap();
         let mut cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
@@ -837,7 +837,7 @@ mod tests {
     }
 
     #[test]
-    fn test_save_skill_splices_the_body_under_the_frontmatter_verbatim() {
+    fn saving_a_skill_splices_the_body_under_the_frontmatter_verbatim() {
         let (dir, cave) = spec_skill_cave();
         let path = dir.path().join(".granit/agent/skills/spec-skill/SKILL.md");
         let body = cave.read_skill("spec-skill").unwrap().content;
@@ -858,7 +858,7 @@ mod tests {
     }
 
     #[test]
-    fn test_set_skill_description_splices_only_that_key() {
+    fn setting_a_skill_description_rewrites_only_that_key() {
         let (dir, cave) = spec_skill_cave();
         let path = dir.path().join(".granit/agent/skills/spec-skill/SKILL.md");
 
@@ -883,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn test_rename_skill_moves_the_directory_and_splices_the_name() {
+    fn renaming_a_skill_moves_its_folder_and_rewrites_its_name() {
         let (dir, mut cave) = spec_skill_cave();
         cave.create_skill("taken").unwrap();
         let skills = dir.path().join(".granit/agent/skills");
@@ -920,7 +920,7 @@ mod tests {
     }
 
     #[test]
-    fn test_task_body_description_and_rename() {
+    fn task_edits_splice_body_and_description_and_rename_moves_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let tasks = dir.path().join(".granit/agent/tasks");
         std::fs::create_dir_all(&tasks).unwrap();

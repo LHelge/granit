@@ -1,16 +1,17 @@
 ---
 id: duj.8y
 title: Name tests after their outcome and fix the ones that cannot fail
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:57.909595691Z"
-updated: "2026-12-02T20:20:51.223000506Z"
+updated: "2026-12-02T23:42:32.644775093Z"
 tags:
   - backend
   - frontend
 depends_on:
   - duj.4n
   - duj.b4
+attempts: 1
 ---
 
 ## Summary

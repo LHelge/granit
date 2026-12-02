@@ -244,11 +244,17 @@ fn the_tree_changes_once_the_background_read_lands_keeping_its_state(cx: &mut Te
     assert_eq!(renaming, Some(crate::explorer::Entry::Note("a".into())));
 }
 
+#[test]
+fn a_cave_from_the_command_line_gets_no_last_cave_store() {
+    let state = tempfile::tempdir().unwrap();
+    let store = || Some(LastCaveStore::at(state.path().join("last-cave.json")));
+
+    assert!(crate::host::last_cave_store(false, store).is_none());
+    assert!(crate::host::last_cave_store(true, store).is_some());
+}
+
 #[gpui::test]
 fn a_cave_from_the_command_line_is_not_remembered(cx: &mut TestAppContext) {
-    // `HostOptions` for a command-line cave has no store at all.
-    assert!(HostOptions::from_environment(false).last_cave.is_none());
-
     let dir = fixture_cave();
     let state = tempfile::tempdir().unwrap();
     let store = LastCaveStore::at(state.path().join("last-cave.json"));
@@ -390,15 +396,27 @@ fn the_open_cave_key_works_in_a_fresh_window(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn the_quit_key_parses(cx: &mut TestAppContext) {
-    // `KeyBinding::new` panics on a keystroke it cannot parse.
-    cx.update(|cx| {
-        cx.bind_keys([gpui::KeyBinding::new(
-            crate::workspace::QUIT_KEY,
-            crate::Quit,
-            None,
-        )])
+fn the_quit_key_binds_quit(cx: &mut TestAppContext) {
+    // The bindings `main` registers.
+    cx.update(crate::workspace::bind_keys);
+
+    use gpui::AsKeystroke as _;
+    let expected = gpui::Keystroke::parse(crate::workspace::QUIT_KEY).unwrap();
+    let bound: Vec<Vec<gpui::Keystroke>> = cx.update(|cx| {
+        let keymap = cx.key_bindings();
+        let keymap = keymap.borrow();
+        keymap
+            .bindings_for_action(&crate::Quit)
+            .map(|binding| {
+                binding
+                    .keystrokes()
+                    .iter()
+                    .map(|key| key.as_keystroke().clone())
+                    .collect()
+            })
+            .collect()
     });
+    assert_eq!(bound, vec![vec![expected]]);
 }
 
 #[gpui::test]

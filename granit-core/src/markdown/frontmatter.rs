@@ -236,7 +236,7 @@ mod tests {
     use crate::markdown::Markdown;
 
     #[test]
-    fn test_frontmatter_present() {
+    fn a_leading_frontmatter_block_is_parsed_and_split_from_the_body() {
         let raw = "---\ntags:\n  - rust\n  - markdown\ncreated_at: \"2026-03-27T10:00:00Z\"\nmodified_at: \"2026-03-27T12:00:00Z\"\n---\n# Body";
         let md = Markdown::new(raw);
         let fm = md.frontmatter().expect("frontmatter should be parsed");
@@ -247,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_absent() {
+    fn a_note_without_frontmatter_is_all_body() {
         let raw = "# Just a heading\n\nSome content.";
         let md = Markdown::new(raw);
         assert!(md.frontmatter().is_none());
@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_partial_fields() {
+    fn frontmatter_fields_left_out_read_as_unset() {
         let raw = "---\ntags:\n  - notes\n---\nBody text";
         let md = Markdown::new(raw);
         let fm = md.frontmatter().expect("frontmatter should be parsed");
@@ -266,7 +266,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_malformed_yaml_with_keys_is_frontmatter() {
+    fn malformed_yaml_with_keys_is_split_off_but_not_parsed() {
         let raw = "---\n# comment\ntags: [unclosed\nicon: x\n---\nBody";
         let md = Markdown::new(raw);
         assert!(md.frontmatter().is_none());
@@ -274,7 +274,7 @@ mod tests {
     }
 
     #[test]
-    fn test_fenced_block_that_is_not_a_mapping_is_body() {
+    fn a_fenced_block_that_is_not_a_mapping_is_body() {
         for raw in [
             // Not YAML-looking at all.
             "---\n: invalid: yaml: :\n---\nBody",
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_fences_and_line_endings() {
+    fn frontmatter_is_found_across_fences_line_endings_and_a_bom() {
         let crlf = "---\r\ntags: [a]\r\n---\r\nBody\r\n";
         assert_eq!(Markdown::new(crlf).tags(), ["a"]);
         assert_eq!(Markdown::new(crlf).body(), "Body\r\n");
@@ -315,13 +315,13 @@ mod tests {
     }
 
     #[test]
-    fn test_body_block_after_frontmatter_is_body() {
+    fn a_second_fenced_block_after_frontmatter_is_body() {
         let raw = "---\ntags: [a]\n---\n---\nkey: value\n---\n\nText";
         assert_eq!(Markdown::new(raw).body(), "---\nkey: value\n---\n\nText");
     }
 
     #[test]
-    fn test_frontmatter_only() {
+    fn a_note_of_only_frontmatter_has_an_empty_body() {
         let raw = "---\ntags:\n  - empty\n---\n";
         let md = Markdown::new(raw);
         assert!(md.frontmatter().is_some());
@@ -329,7 +329,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_not_at_start() {
+    fn a_fenced_block_not_at_the_start_is_body() {
         let raw = "Some text\n---\ntags:\n  - late\n---\nMore text";
         let md = Markdown::new(raw);
         assert!(md.frontmatter().is_none());
@@ -337,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_with_icon() {
+    fn the_icon_is_read_beside_the_tags() {
         let raw = "---\ntags:\n  - rust\nicon: LuPencil\n---\n# Body";
         let md = Markdown::new(raw);
         let fm = md.frontmatter().expect("frontmatter should be parsed");
@@ -347,41 +347,41 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_without_icon() {
+    fn frontmatter_without_an_icon_has_none() {
         let raw = "---\ntags:\n  - rust\n---\n# Body";
         let md = Markdown::new(raw);
         assert!(md.icon().is_none());
     }
 
     #[test]
-    fn test_icon_shorthand() {
+    fn icon_returns_the_frontmatter_icon() {
         let raw = "---\nicon: LuPencil\n---\n# Body";
         let md = Markdown::new(raw);
         assert_eq!(md.icon().as_deref(), Some("LuPencil"));
     }
 
     #[test]
-    fn test_favorite_shorthand() {
+    fn favorite_returns_the_frontmatter_flag() {
         let raw = "---\nfavorite: true\n---\n# Body";
         let md = Markdown::new(raw);
         assert_eq!(md.favorite(), Some(true));
     }
 
     #[test]
-    fn test_tags_shorthand() {
+    fn tags_returns_the_frontmatter_tags_in_order() {
         let raw = "---\ntags:\n  - rust\n  - md\n---\n";
         let md = Markdown::new(raw);
         assert_eq!(md.tags(), ["rust", "md"]);
     }
 
     #[test]
-    fn test_tags_empty_when_no_frontmatter() {
+    fn a_note_without_frontmatter_has_no_tags() {
         let md = Markdown::new("# Hello");
         assert!(md.tags().is_empty());
     }
 
     #[test]
-    fn test_frontmatter_icon_roundtrip() {
+    fn set_frontmatter_fields_round_trip_through_yaml() {
         let fm = Frontmatter {
             tags: vec!["test".to_string()],
             created_at: None,
@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_icon_none_not_serialized() {
+    fn unset_icon_favorite_and_presentation_are_not_written() {
         let fm = Frontmatter {
             tags: Vec::new(),
             created_at: None,
@@ -424,7 +424,7 @@ mod tests {
     }
 
     #[test]
-    fn test_presentation_shorthand() {
+    fn presentation_returns_the_frontmatter_template_name() {
         let raw = "---\npresentation: corporate\n---\n# Body";
         let md = Markdown::new(raw);
         assert_eq!(md.presentation().as_deref(), Some("corporate"));
@@ -432,7 +432,7 @@ mod tests {
     }
 
     #[test]
-    fn test_frontmatter_with_favorite() {
+    fn extract_frontmatter_reads_the_favorite_flag_and_the_body() {
         let raw = "---\nfavorite: true\n---\n# Body";
         let (fm, body) = extract_frontmatter(raw);
         let fm = fm.expect("frontmatter should be parsed");
