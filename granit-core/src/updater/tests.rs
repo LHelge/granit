@@ -227,6 +227,20 @@ async fn a_wrong_signature_is_refused_and_nothing_is_replaced() {
 }
 
 #[tokio::test]
+async fn a_signature_that_is_not_base64_is_refused_and_nothing_is_replaced() {
+    let keys = Keys::new();
+    let new = app_image("new");
+    let server = release_server("1.3.0", &new, "%% not base64 %%");
+    let dir = tempfile::tempdir().unwrap();
+    let path = installed_app_image(&dir);
+
+    let updater = updater(&server, &keys, "1.2.0", Install::AppImage(path.clone()));
+    let err = updater.update().await.unwrap_err();
+    assert!(matches!(err, UpdateError::SignatureEncoding(_)), "{err}");
+    assert_eq!(std::fs::read(&path).unwrap(), app_image("old"));
+}
+
+#[tokio::test]
 async fn an_unknown_platform_key_means_no_update() {
     let keys = Keys::new();
     let new = app_image("new");
@@ -324,7 +338,7 @@ fn a_manifest_with_extra_fields_parses() {
             "future-os-arch": { "signature": "c2ln", "url": "https://x/c", "format": "new" }
         }
     }"#;
-    let manifest = Manifest::parse(json).unwrap();
+    let manifest: Manifest = serde_json::from_slice(json).unwrap();
     assert_eq!(manifest.version, "v1.4.0");
     let release = manifest
         .release_for(&Version::new(1, 3, 9), "linux-x86_64")
@@ -335,15 +349,13 @@ fn a_manifest_with_extra_fields_parses() {
     assert_eq!(release.notes.as_deref(), Some("Notes"));
 
     // A manifest without notes or platforms parses too, and offers nothing.
-    let bare = Manifest::parse(br#"{"version": "2.0.0"}"#).unwrap();
+    let bare: Manifest = serde_json::from_slice(br#"{"version": "2.0.0"}"#).unwrap();
     assert_eq!(
         bare.release_for(&Version::new(1, 0, 0), TARGET).unwrap(),
         None
     );
-    assert!(Manifest::parse(br#"{"version": "not a version"}"#)
-        .unwrap()
-        .release_for(&Version::new(1, 0, 0), TARGET)
-        .is_err());
+    let invalid: Manifest = serde_json::from_slice(br#"{"version": "not a version"}"#).unwrap();
+    assert!(invalid.release_for(&Version::new(1, 0, 0), TARGET).is_err());
 }
 
 #[test]
