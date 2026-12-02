@@ -1,13 +1,14 @@
 ---
 id: duj.7w
 title: Read a code fence's language in one place
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:16:06.133491958Z"
-updated: "2026-12-02T20:16:06.133491958Z"
+updated: "2026-12-02T20:39:57.272865007Z"
 tags:
   - backend
   - editor
+attempts: 1
 ---
 
 ## Summary

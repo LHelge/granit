@@ -167,16 +167,15 @@
 //! between slides; the script does nothing against them.
 
 use granit_types::Frontmatter;
-use pulldown_cmark::{
-    html, CodeBlockKind, Event, HeadingLevel, LinkType, Options, Parser, Tag, TagEnd,
-};
+use pulldown_cmark::{html, CodeBlockKind, Event, HeadingLevel, LinkType, Parser, Tag, TagEnd};
 use sha2::{Digest, Sha256};
 
 use super::highlight;
+use super::links::link_options;
 use super::mermaid::render_slide_mermaid;
 use super::render::{
-    alert_open_html, base_options, escape_html, rewrite_image_src, sanitize_html_event_vec,
-    ImageBase,
+    alert_open_html, disabled_checkbox_html, escape_html, info_language, rewrite_image_tag,
+    sanitize_html_event_vec, ImageBase,
 };
 use super::Markdown;
 
@@ -220,8 +219,6 @@ impl Markdown<'_> {
     ///
     /// Returns one entry per non-empty slide, in document order.
     pub fn render_slides(&self) -> Vec<Slide> {
-        let mut options = base_options();
-        options.insert(Options::ENABLE_WIKILINKS);
         let image_base = self.image_base();
         let body = self.body();
 
@@ -229,7 +226,7 @@ impl Markdown<'_> {
         let mut chapter: Option<String> = None;
         let mut diagrams = DiagramIds::default();
         let mut current: Vec<Event> = Vec::new();
-        for (event, range) in Parser::new_ext(body, options).into_offset_iter() {
+        for (event, range) in Parser::new_ext(body, link_options()).into_offset_iter() {
             if matches!(event, Event::Rule) {
                 let events = std::mem::take(&mut current);
                 let deck = Deck {
@@ -553,31 +550,31 @@ fn render_slide(
     let mut quotes: Vec<bool> = Vec::new();
     // The language and text of a fenced block being highlighted.
     let mut code: Option<(String, String)> = None;
-    // The info string and source of a fenced `mermaid` block.
-    let mut diagram: Option<(String, String)> = None;
+    // The source of a fenced `mermaid` block.
+    let mut diagram: Option<String> = None;
     let events = events.into_iter().flat_map(|event| match event {
         // A fenced `mermaid` block is collected and drawn as an inline SVG
         // at its end; one that does not render stays the code block.
         Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(ref info)))
             if info_language(info) == "mermaid" =>
         {
-            diagram = Some((info.to_string(), String::new()));
+            diagram = Some(String::new());
             vec![]
         }
         Event::Text(text) if diagram.is_some() => {
-            if let Some((_, source)) = diagram.as_mut() {
+            if let Some(source) = diagram.as_mut() {
                 source.push_str(&text);
             }
             vec![]
         }
         Event::End(TagEnd::CodeBlock) if diagram.is_some() => {
-            let (info, source) = diagram.take().unwrap_or_default();
+            let source = diagram.take().unwrap_or_default();
             match render_slide_mermaid(&source, &diagrams.id_for(&source)) {
                 Ok(svg) => vec![Event::Html(
                     format!("<div class=\"mermaid\">{}</div>\n", svg.trim()).into(),
                 )],
                 Err(_) => vec![
-                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info.into()))),
+                    Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced("mermaid".into()))),
                     Event::Text(source.into()),
                     Event::End(TagEnd::CodeBlock),
                 ],
@@ -607,6 +604,15 @@ fn render_slide(
                 )
                 .into(),
             )]
+        }
+        // Any other fenced block renders as is, its class naming the
+        // language as `info_language` reads it rather than up to the first
+        // space, as pulldown-cmark's writer would.
+        Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+            let lang = info_language(&info).to_string();
+            vec![Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(
+                lang.into(),
+            )))]
         }
         // GitHub alerts render as the note reader's boxes.
         Event::Start(Tag::BlockQuote(kind)) => {
@@ -644,30 +650,12 @@ fn render_slide(
             attrs: Vec::new(),
         })],
         // Checkboxes are never interactive on a slide.
-        Event::TaskListMarker(checked) => vec![Event::InlineHtml(
-            if checked {
-                r#"<input type="checkbox" class="checkbox checkbox-sm" checked disabled>"#
-            } else {
-                r#"<input type="checkbox" class="checkbox checkbox-sm" disabled>"#
-            }
-            .into(),
-        )],
+        Event::TaskListMarker(checked) => {
+            vec![Event::InlineHtml(disabled_checkbox_html(checked).into())]
+        }
         // Point relative image sources at the cave file route.
-        Event::Start(Tag::Image {
-            link_type,
-            dest_url,
-            title,
-            id,
-        }) => {
-            let dest_url = image_base
-                .and_then(|base| rewrite_image_src(base, &dest_url))
-                .map_or(dest_url, Into::into);
-            vec![Event::Start(Tag::Image {
-                link_type,
-                dest_url,
-                title,
-                id,
-            })]
+        Event::Start(image @ Tag::Image { .. }) => {
+            vec![Event::Start(rewrite_image_tag(image, image_base))]
         }
         // HTML comments are speaker notes: dropped. Other raw HTML is escaped.
         Event::Html(raw) | Event::InlineHtml(raw) => {
@@ -683,12 +671,6 @@ fn render_slide(
     let mut html = String::new();
     html::push_html(&mut html, events);
     html
-}
-
-/// The language of a fenced block's info string, as pulldown-cmark's HTML
-/// writer reads it: up to the first space.
-fn info_language(info: &str) -> &str {
-    info.split(' ').next().unwrap_or_default()
 }
 
 /// Whether a raw HTML event consists only of comments (and whitespace).
@@ -1335,6 +1317,43 @@ mod tests {
         // The note reader and the clipboard export are unchanged.
         assert!(!doc.render_html().contains("<svg"));
         assert!(!doc.render_for_export().contains("<svg"));
+    }
+
+    #[test]
+    fn test_a_language_followed_by_a_tab_or_words_is_still_found() {
+        // The language is the first whitespace-separated word, as the
+        // editor's `fenced_block_starts` reads it.
+        for info in ["mermaid\ttitle", "mermaid title=\"x\" more"] {
+            let md = format!("```{info}\nflowchart LR\n  A --> B\n```\n");
+            let html = &Markdown::new(&md).render_slides()[0].html;
+            assert!(
+                html.starts_with("<div class=\"mermaid\"><svg "),
+                "{info:?}: {html}"
+            );
+        }
+        for info in ["rust\ttitle", "rust title more"] {
+            let md = format!("```{info}\nfn main() {{}}\n```\n");
+            let html = &Markdown::new(&md).render_slides()[0].html;
+            assert!(
+                html.starts_with("<pre data-lang=\"rust\"><code class=\"language-rust\">"),
+                "{info:?}: {html}"
+            );
+        }
+        // A block that is neither drawn nor highlighted gets the same
+        // language as its class.
+        for (md, open) in [
+            (
+                "```mermaid\ttitle\nnot a <diagram>\n```\n",
+                "<pre><code class=\"language-mermaid\">",
+            ),
+            (
+                "```nosuchlang\ttitle\nx\n```\n",
+                "<pre><code class=\"language-nosuchlang\">",
+            ),
+        ] {
+            let html = &Markdown::new(md).render_slides()[0].html;
+            assert!(html.starts_with(open), "{md:?}: {html}");
+        }
     }
 
     #[test]
