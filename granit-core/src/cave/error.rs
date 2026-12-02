@@ -80,33 +80,55 @@ pub enum CaveError {
     TodoInStagedNote(String),
 
     #[error("IO error: {0}")]
-    Io(String),
+    Io(#[from] std::io::Error),
 
     #[error("YAML parse error: {0}")]
-    Yaml(String),
+    Yaml(#[from] serde_yml::Error),
 
     #[error("Template render error: {0}")]
-    TemplateRender(String),
+    TemplateRender(#[from] tera::Error),
+
+    /// A rename moved files, the write after it failed, and moving them
+    /// back failed too: `what` (say, `skill "x"`) may be left half-renamed.
+    #[error(
+        "Renaming {what} failed and could not be undone, so it may be left half-renamed: {write}; undoing the rename failed: {rollback}"
+    )]
+    RollbackFailed {
+        what: String,
+        write: Box<CaveError>,
+        rollback: std::io::Error,
+    },
 
     /// A review operation on the agent's staged edits failed.
     #[error(transparent)]
     Pending(#[from] super::pending::PendingError),
 }
 
-impl From<std::io::Error> for CaveError {
-    fn from(e: std::io::Error) -> Self {
-        CaveError::Io(e.to_string())
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl From<serde_yml::Error> for CaveError {
-    fn from(e: serde_yml::Error) -> Self {
-        CaveError::Yaml(e.to_string())
+    #[test]
+    fn a_failed_rollback_names_both_failures_and_the_half_renamed_state() {
+        let err = CaveError::RollbackFailed {
+            what: "skill \"a\" to \"b\"".into(),
+            write: Box::new(std::io::Error::other("disk full").into()),
+            rollback: std::io::Error::other("busy"),
+        };
+        let text = err.to_string();
+        assert!(text.contains("skill \"a\" to \"b\""), "{text}");
+        assert!(text.contains("half-renamed"), "{text}");
+        assert!(text.contains("disk full"), "{text}");
+        assert!(text.contains("busy"), "{text}");
     }
-}
 
-impl From<tera::Error> for CaveError {
-    fn from(e: tera::Error) -> Self {
-        CaveError::TemplateRender(e.to_string())
+    #[test]
+    fn io_errors_keep_their_typed_source() {
+        let err: CaveError = std::io::Error::from(std::io::ErrorKind::NotFound).into();
+        assert!(
+            matches!(&err, CaveError::Io(io) if io.kind() == std::io::ErrorKind::NotFound),
+            "{err:?}"
+        );
+        assert!(std::error::Error::source(&err).is_some());
     }
 }

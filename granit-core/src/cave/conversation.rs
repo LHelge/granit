@@ -203,21 +203,26 @@ pub fn load_conversation(cave_root: &Path) -> Option<SavedConversation> {
     }
 }
 
+/// Why a saved file cannot be read back; only logged.
+#[derive(Debug, thiserror::Error)]
+enum ParseError {
+    #[error("{0}")]
+    Json(#[from] serde_json::Error),
+    #[error("format version {0}, not {CONVERSATION_VERSION}")]
+    Version(u32),
+}
+
 /// Parse the file's bytes, checking the version before the rest.
-fn parse(bytes: &[u8]) -> Result<SavedConversation, String> {
+fn parse(bytes: &[u8]) -> Result<SavedConversation, ParseError> {
     #[derive(Deserialize)]
     struct Version {
         version: u32,
     }
-    let version = serde_json::from_slice::<Version>(bytes)
-        .map_err(|err| err.to_string())?
-        .version;
+    let version = serde_json::from_slice::<Version>(bytes)?.version;
     if version != CONVERSATION_VERSION {
-        return Err(format!(
-            "format version {version}, not {CONVERSATION_VERSION}"
-        ));
+        return Err(ParseError::Version(version));
     }
-    serde_json::from_slice(bytes).map_err(|err| err.to_string())
+    Ok(serde_json::from_slice(bytes)?)
 }
 
 #[cfg(test)]
@@ -310,6 +315,18 @@ mod tests {
             assert_eq!(load_conversation(dir.path()), None, "{contents}");
             assert!(!path.exists(), "removed: {contents}");
         }
+    }
+
+    #[test]
+    fn another_format_version_is_refused_before_the_rest_is_parsed() {
+        let other = CONVERSATION_VERSION + 1;
+        let bytes = format!(r#"{{"version": {other}, "transcript": 3}}"#);
+        let err = parse(bytes.as_bytes()).unwrap_err();
+        assert!(
+            matches!(err, ParseError::Version(v) if v == other),
+            "{err:?}"
+        );
+        assert!(matches!(parse(b"{ not json"), Err(ParseError::Json(_))));
     }
 
     #[test]

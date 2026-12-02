@@ -379,10 +379,12 @@ impl Cave {
         if let Err(e) =
             rewrite_agent_doc(&new_md, |raw| splice_agent_doc_key(raw, "name", new_name))
         {
-            if let Err(rollback_err) = std::fs::rename(&new_dir, &old_dir) {
-                return Err(CaveError::Io(format!(
-                    "failed to write skill after rename: {e}; rollback also failed: {rollback_err}"
-                )));
+            if let Err(rollback) = std::fs::rename(&new_dir, &old_dir) {
+                return Err(CaveError::RollbackFailed {
+                    what: format!("skill \"{old_name}\" to \"{new_name}\""),
+                    write: Box::new(e),
+                    rollback,
+                });
             }
             return Err(e);
         }
