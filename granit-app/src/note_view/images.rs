@@ -9,8 +9,10 @@
 //!
 //! The editor asks its image provider for a decoded image while it lays
 //! out, so the provider only reads the cache; [`ImageCache::request`]
-//! starts the decoding of sources it has not seen, and the note view
-//! repaints the editor when one finishes.
+//! marks the files it has not seen as loading and returns an
+//! [`ImageTicket`] for each, which the note view decodes on the background
+//! executor and hands back to [`ImageCache::finish`] with the result, then
+//! repaints the editor.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -106,6 +108,24 @@ enum Entry {
     Failed,
 }
 
+/// An image file [`ImageCache::request`] marked as loading. Only `request`
+/// issues one, and only a ticket files a result with
+/// [`ImageCache::finish`], so no result can be filed for a file that was
+/// never requested.
+pub struct ImageTicket {
+    /// The cave root, which the file must not leave.
+    cave: PathBuf,
+    path: PathBuf,
+}
+
+impl ImageTicket {
+    /// Read and decode the ticket's file ([`load_image`]). Blocking; runs on
+    /// the background executor.
+    pub fn load(&self, svg: SvgRenderer) -> Result<Arc<RenderImage>, ImageError> {
+        load_image(&self.cave, &self.path, svg)
+    }
+}
+
 /// Decoded images by file, shared by every editor of the note view.
 #[derive(Default)]
 pub struct ImageCache {
@@ -125,22 +145,28 @@ impl ImageCache {
         }
     }
 
-    /// The files of `sources` that have not been requested yet, now marked
-    /// as loading. The caller decodes them and reports with [`Self::finish`].
-    pub fn request(&self, base: &ImageBase, sources: &[&str]) -> Vec<PathBuf> {
+    /// One ticket for each file of `sources` that has not been requested
+    /// yet, now marked as loading. The caller decodes it
+    /// ([`ImageTicket::load`]) and hands the ticket back with the result to
+    /// [`Self::finish`].
+    pub fn request(&self, base: &ImageBase, sources: &[&str]) -> Vec<ImageTicket> {
         let mut entries = self.entries.borrow_mut();
         let mut out = Vec::new();
         for path in sources.iter().filter_map(|src| base.resolve(src)) {
             if !entries.contains_key(&path) {
                 entries.insert(path.clone(), Entry::Loading);
-                out.push(path);
+                out.push(ImageTicket {
+                    cave: base.cave.clone(),
+                    path,
+                });
             }
         }
         out
     }
 
-    /// Record the result of decoding `path`.
-    pub fn finish(&self, path: PathBuf, result: Result<Arc<RenderImage>, ImageError>) {
+    /// Record the result of decoding the file `ticket` was issued for.
+    pub fn finish(&self, ticket: ImageTicket, result: Result<Arc<RenderImage>, ImageError>) {
+        let path = ticket.path;
         let entry = match result {
             Ok(image) => Entry::Ready(image),
             Err(err) => {
@@ -225,18 +251,15 @@ mod tests {
     fn requests_are_made_once_per_file() {
         let cache = ImageCache::new();
         let note = base("sub");
+        let mut tickets = cache.request(&note, &["a.png", "./a.png", "b.png"]);
+        let paths: Vec<&Path> = tickets.iter().map(|ticket| ticket.path.as_path()).collect();
         assert_eq!(
-            cache.request(&note, &["a.png", "./a.png", "b.png"]),
-            [
-                PathBuf::from("/cave/sub/a.png"),
-                PathBuf::from("/cave/sub/b.png")
-            ]
+            paths,
+            [Path::new("/cave/sub/a.png"), Path::new("/cave/sub/b.png")]
         );
+        assert!(tickets.iter().all(|ticket| ticket.cave == note.cave));
         assert!(cache.request(&note, &["a.png"]).is_empty());
-        cache.finish(
-            PathBuf::from("/cave/sub/a.png"),
-            Err(ImageError::NotAnImage),
-        );
+        cache.finish(tickets.remove(0), Err(ImageError::NotAnImage));
         assert!(cache.get(Path::new("/cave/sub/a.png")).is_none());
         cache.forget(Path::new("/cave/sub/a.png"));
         assert_eq!(cache.request(&note, &["a.png", "b.png"]).len(), 1);

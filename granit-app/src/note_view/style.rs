@@ -4,18 +4,18 @@
 use std::{cell::RefCell, collections::HashMap, ops::Range, rc::Rc, sync::Arc};
 
 use gpui::{
-    font, point, px, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString, UnderlineStyle,
+    font, point, px, App, HighlightStyle, Hsla, Pixels, ScrollHandle, SharedString, UnderlineStyle,
 };
 use gpui_kit::component::{
     highlighter::{HighlightTheme, LanguageRegistry, SyntaxHighlighter},
     input::Rope,
-    IconNamed as _, Theme,
+    ActiveTheme as _, IconNamed as _, Theme,
 };
 use granit_core::markdown::MermaidTheme;
-use granit_types::FontConfig;
 use zorite_editor::{AlertIcons, DiagnosticStyle, LinkHoverStyle, SyntaxStyle};
 
 use crate::assets::AppIcon;
+use crate::host::Host;
 use crate::ui;
 
 /// Highlighted code blocks kept per highlighter; cleared when full, so a
@@ -36,11 +36,12 @@ fn with_alpha(mut color: Hsla, alpha: f32) -> Hsla {
 /// The editor's font family and size: the cave config's `reading_font`
 /// (the Tauri app's reader font, as the live preview is also the reading
 /// view), resolved against the theme. Code stays in the theme's monospace
-/// font (`markdown_style`). The editor
-/// takes them from the ambient text style, which the note view sets from
-/// this.
-pub fn editor_font(font: &FontConfig, theme: &Theme) -> (SharedString, Pixels) {
-    crate::theme::resolve_font(font, theme)
+/// font (`markdown_style`). The editor takes them from the ambient text
+/// style, which the note view sets from this; the header's title and the
+/// review's lines use the same font.
+pub fn editor_font(cx: &App) -> (SharedString, Pixels) {
+    let font = Host::core(cx).lock_config().reading_font.clone();
+    crate::theme::resolve_font(&font, cx.theme())
 }
 
 /// Live-preview styling built from the active theme, so the editor follows

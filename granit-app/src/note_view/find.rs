@@ -36,28 +36,36 @@ pub struct FindBar {
     _events: Vec<Subscription>,
 }
 
-/// The edit that replaces every match in `text` with `replacement`: one
-/// range from the first match to the end of the last, so it is a single
-/// undo step, with the caret after the last replacement. `None` without
-/// matches.
-pub fn replace_all_edit(text: &str, matches: &[Range<usize>], replacement: &str) -> Option<Edit> {
-    let (first, last) = (matches.first()?, matches.last()?);
-    let mut out = String::new();
-    let mut at = first.start;
-    for range in matches {
-        out.push_str(&text[at..range.start]);
-        out.push_str(replacement);
-        at = range.end;
-    }
-    let caret = first.start + out.len();
-    Some(Edit {
-        range: first.start..last.end,
-        text: out,
-        caret,
-    })
-}
-
 impl FindBar {
+    /// The edit that replaces every match in `text` (the editor's, which
+    /// the matches are of) with the replace field's text: one range from
+    /// the first match to the end of the last, so it is a single undo step,
+    /// with the caret after the last replacement. `None` without matches.
+    pub fn replace_all_edit(&self, text: &str, cx: &gpui::App) -> Option<Edit> {
+        let (first, last) = (self.matches.first()?, self.matches.last()?);
+        let replacement = self.replace.read(cx).value();
+        let mut out = String::new();
+        let mut at = first.start;
+        for range in &self.matches {
+            out.push_str(&text[at..range.start]);
+            out.push_str(&replacement);
+            at = range.end;
+        }
+        let caret = first.start + out.len();
+        Some(Edit {
+            range: first.start..last.end,
+            text: out,
+            caret,
+        })
+    }
+
+    /// Hand the matches and the current one to `editor`, which highlights
+    /// them.
+    fn show(&self, editor: &Entity<EditorState>, cx: &mut gpui::App) {
+        let (matches, active) = (self.matches.clone(), self.active);
+        editor.update(cx, |editor, cx| editor.set_search(matches, active, cx));
+    }
+
     /// Search the editor's text again for the typed query (after an edit or
     /// a note switch), keeping the current match where it can.
     pub fn refresh(&mut self, editor: Option<&Entity<EditorState>>, cx: &mut gpui::App) {
@@ -72,8 +80,7 @@ impl FindBar {
             Some(active) => Some(active.min(self.matches.len() - 1)),
             None => Some(0),
         };
-        let (matches, active) = (self.matches.clone(), self.active);
-        editor.update(cx, |editor, cx| editor.set_search(matches, active, cx));
+        self.show(editor, cx);
     }
 
     pub fn clear_matches(&mut self) {
@@ -266,8 +273,7 @@ impl NoteView {
         find.refresh(Some(editor), cx);
         if let Some(first) = find.matches.iter().position(|m| m.start >= cursor) {
             find.active = Some(first);
-            let (matches, active) = (find.matches.clone(), find.active);
-            editor.update(cx, |editor, cx| editor.set_search(matches, active, cx));
+            find.show(editor, cx);
         }
         self.scroll_to_active_match(cx);
     }
@@ -285,8 +291,7 @@ impl NoteView {
             .active
             .map_or(0, |active| (active as isize + delta).rem_euclid(len));
         find.active = Some(next as usize);
-        let (matches, active) = (find.matches.clone(), find.active);
-        editor.update(cx, |editor, cx| editor.set_search(matches, active, cx));
+        find.show(editor, cx);
         self.scroll_to_active_match(cx);
     }
 
@@ -310,8 +315,7 @@ impl NoteView {
         let (Some(find), Some(text)) = (&self.find, self.text(cx)) else {
             return;
         };
-        let replacement = find.replace.read(cx).value();
-        let Some(edit) = replace_all_edit(text, &find.matches, &replacement) else {
+        let Some(edit) = find.replace_all_edit(text, cx) else {
             return;
         };
         let caret = edit.caret;
@@ -330,8 +334,7 @@ impl NoteView {
             None if find.matches.is_empty() => None,
             None => Some(0),
         };
-        let (matches, active) = (find.matches.clone(), find.active);
-        editor.update(cx, |editor, cx| editor.set_search(matches, active, cx));
+        find.show(editor, cx);
         self.scroll_to_active_match(cx);
     }
 

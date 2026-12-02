@@ -35,6 +35,7 @@ use gpui_kit::component::{
 };
 use granit_core::agent::thought_label;
 
+use super::transcript::longest_backtick_run;
 use super::ChatPanel;
 use crate::assets::AppIcon;
 use crate::ui;
@@ -56,12 +57,7 @@ struct Thought {
 /// newline. The fence is longer than any run of backticks in the
 /// reasoning, so nothing in it can close the block.
 pub fn fence(seconds: u64, reasoning: &str) -> String {
-    let longest = reasoning
-        .split(|c| c != '`')
-        .map(str::len)
-        .max()
-        .unwrap_or(0);
-    let fence = "`".repeat(longest.max(2) + 1);
+    let fence = "`".repeat(longest_backtick_run(reasoning).max(2) + 1);
     let mut block = format!("{fence}{THOUGHT} {seconds}\n");
     let reasoning = reasoning.trim_end_matches(['\n', '\r']);
     if !reasoning.trim().is_empty() {

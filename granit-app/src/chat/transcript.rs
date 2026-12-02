@@ -4,8 +4,9 @@
 //! can run across messages and blocks, and the view follows the bottom as
 //! one list. Each turn is appended: the user's message, tool calls and
 //! errors as top-level blockquotes opened by a `[!user]`, `[!tool]` or
-//! `[!error]` marker (drawn as GPUI Kit block surfaces, see
-//! [`super::SURFACES`]), the model's thoughts as fenced blocks the view
+//! `[!error]` marker (drawn as GPUI Kit block surfaces, named by
+//! [`USER_SURFACE`], [`TOOL_SURFACE`] and [`ERROR_SURFACE`]), the model's
+//! thoughts as fenced blocks the view
 //! draws as foldable lines ([`super::thought`]), the assistant's reply as
 //! plain Markdown between them. Every method returns the text it appended,
 //! for `TextViewState::push_str`; the document only ever grows until it is
@@ -245,8 +246,7 @@ impl Transcript {
 /// line.
 fn inline_code(text: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
-    let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
-    let fence = "`".repeat(longest + 1);
+    let fence = "`".repeat(longest_backtick_run(&text) + 1);
     let pad = if text.starts_with('`') || text.ends_with('`') {
         " "
     } else {
@@ -255,8 +255,15 @@ fn inline_code(text: &str) -> String {
     format!("{fence}{pad}{text}{pad}{fence}")
 }
 
-/// `text` with the characters Markdown could read as markup escaped.
-fn escape_markdown(text: &str) -> String {
+/// The length of the longest run of backticks in `text` (0 without any): a
+/// code span or fence one longer holds it whole.
+pub(super) fn longest_backtick_run(text: &str) -> usize {
+    text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
+}
+
+/// `text` with every ASCII punctuation character backslash-escaped, so
+/// Markdown reads none of it as markup.
+pub(super) fn escape_markdown(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         if c.is_ascii_punctuation() {
@@ -365,6 +372,13 @@ mod tests {
         // It goes on growing like any transcript.
         let pushed = restored.push_user("More");
         assert_eq!(pushed, "\n\n> [!user]\n> More\n\n");
+    }
+
+    #[test]
+    fn the_longest_backtick_run_is_counted() {
+        assert_eq!(longest_backtick_run(""), 0);
+        assert_eq!(longest_backtick_run("no ticks"), 0);
+        assert_eq!(longest_backtick_run("a ` b ``` c ``"), 3);
     }
 
     #[test]

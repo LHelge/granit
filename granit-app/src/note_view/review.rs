@@ -34,7 +34,6 @@ use super::{
     PAGE_WIDTH,
 };
 use crate::assets::AppIcon;
-use crate::host::Host;
 use crate::{review_ops, ui};
 
 /// The key context of the review; its bindings apply while it has focus.
@@ -60,6 +59,17 @@ pub(super) enum LineKind {
     Context,
     Removed,
     Added,
+}
+
+impl LineKind {
+    /// The line's sign in the gutter.
+    pub(super) fn sign(self) -> char {
+        match self {
+            LineKind::Context => ' ',
+            LineKind::Removed => '\u{2212}',
+            LineKind::Added => '+',
+        }
+    }
 }
 
 /// One item of the review list.
@@ -426,7 +436,7 @@ impl NoteView {
             .filter_map(|row| match row {
                 Row::Line {
                     kind, text, mono, ..
-                } => Some((sign(*kind), text.to_string(), *mono)),
+                } => Some((kind.sign(), text.to_string(), *mono)),
                 _ => None,
             })
             .collect()
@@ -641,8 +651,7 @@ impl NoteView {
                 marks,
                 mono,
             } => {
-                let font = Host::core(cx).lock_config().reading_font.clone();
-                let (family, size) = style::editor_font(&font, theme);
+                let (family, size) = style::editor_font(cx);
                 let mono_family = theme.mono_font_family.clone();
                 let (tint, sign_color, mark) = match kind {
                     LineKind::Context => (None, theme.muted_foreground, None),
@@ -712,20 +721,11 @@ impl NoteView {
                             .font_family(mono_family)
                             .text_size(size * 0.85)
                             .text_color(sign_color)
-                            .child(sign(*kind).to_string()),
+                            .child(kind.sign().to_string()),
                     )
                     .child(body);
                 column().child(line).into_any_element()
             }
         }
-    }
-}
-
-/// The gutter sign of a line.
-fn sign(kind: LineKind) -> char {
-    match kind {
-        LineKind::Context => ' ',
-        LineKind::Removed => '\u{2212}',
-        LineKind::Added => '+',
     }
 }

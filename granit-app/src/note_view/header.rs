@@ -65,16 +65,10 @@ const ICON_CELL: gpui::Pixels = px(32.);
 const TAG_HEIGHT: gpui::Pixels = px(22.);
 
 /// What the top bar's breadcrumb shows for a document of `kind` in the
-/// cave-relative `folder`: the kind's badge (none for a note) and the
+/// cave-relative `folder`: the kind's badge ([`DocKind::badge`]) and the
 /// folders leading to a note (none in the cave root). Templates, skills and
 /// tasks live in fixed folders, so only their badge says what they are.
 pub(super) fn breadcrumb(kind: DocKind, folder: &str) -> (Option<&'static str>, Vec<String>) {
-    let badge = match kind {
-        DocKind::Note => None,
-        DocKind::Template => Some("Template"),
-        DocKind::Skill => Some("Skill"),
-        DocKind::Task => Some("Task"),
-    };
     let folders = match kind {
         DocKind::Note => folder
             .split('/')
@@ -83,7 +77,7 @@ pub(super) fn breadcrumb(kind: DocKind, folder: &str) -> (Option<&'static str>, 
             .collect(),
         _ => Vec::new(),
     };
-    (badge, folders)
+    (kind.badge(), folders)
 }
 
 /// The header's state, part of [`NoteView`].
@@ -185,10 +179,7 @@ impl NoteView {
     /// The open document, when it loaded.
     fn loaded_doc(&self) -> Option<DocRef> {
         match &self.note {
-            Note::Loaded(loaded) => Some(DocRef {
-                kind: loaded.session.kind(),
-                slug: loaded.session.slug().to_string(),
-            }),
+            Note::Loaded(loaded) => Some(loaded.session.doc()),
             _ => None,
         }
     }
@@ -891,8 +882,7 @@ impl NoteView {
             .agent()
             .is_none()
             .then(|| self.render_icon_picker(cx));
-        let font = Host::core(cx).lock_config().reading_font.clone();
-        let (font_family, _) = super::style::editor_font(&font, cx.theme());
+        let (font_family, _) = super::style::editor_font(cx);
         // The input and the heading share one line box, so starting a
         // rename does not move the page.
         let title = match &self.header.rename {

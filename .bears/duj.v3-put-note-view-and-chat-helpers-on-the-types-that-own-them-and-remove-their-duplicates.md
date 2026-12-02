@@ -1,10 +1,10 @@
 ---
 id: duj.v3
 title: Put note view and chat helpers on the types that own them and remove their duplicates
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:57.892042448Z"
-updated: "2026-12-02T20:19:57.892042448Z"
+updated: "2026-12-02T23:39:23.776775765Z"
 tags:
   - editor
   - frontend
@@ -12,6 +12,7 @@ depends_on:
   - duj.ca
   - duj.w5
   - duj.g3
+attempts: 1
 ---
 
 ## Summary

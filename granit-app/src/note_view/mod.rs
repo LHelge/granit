@@ -50,7 +50,7 @@ mod wiki_links;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -73,6 +73,7 @@ use crate::host::Host;
 use crate::ui;
 use diagrams::DiagramCache;
 use find::FindBar;
+use granit_core::cave::{Cave, CaveError};
 use granit_core::markdown::Markdown;
 use granit_types::AttachedNote;
 use images::{ImageBase, ImageCache};
@@ -320,6 +321,75 @@ impl DocRef {
     fn note_slug(&self) -> Option<&str> {
         (self.kind == DocKind::Note).then_some(self.slug.as_str())
     }
+
+    /// The cave-relative directory the document's relative images resolve
+    /// from: a note's folder, `.granit/templates/` for a template (as the
+    /// Tauri app's template preview did), a skill's own directory, or the
+    /// tasks directory.
+    fn dir(&self, cave: &Cave) -> Result<String, CaveError> {
+        match self.kind {
+            DocKind::Note => cave.note_dir(&self.slug),
+            DocKind::Template => Ok(cave.relative_dir(&cave.templates_dir())),
+            DocKind::Skill => cave.skill_dir(&self.slug),
+            DocKind::Task => cave.task_dir(&self.slug),
+        }
+    }
+
+    /// Read the document for the editor: its body, without frontmatter.
+    fn load(&self, cx: &App) -> Result<Loaded, CaveError> {
+        Host::core(cx).with_cave(|cave| {
+            let body = match self.kind {
+                DocKind::Note => cave.read_note(&self.slug)?.content,
+                DocKind::Template => cave.read_template(&self.slug)?.content,
+                DocKind::Skill => cave.read_skill(&self.slug)?.content,
+                DocKind::Task => cave.read_task(&self.slug)?.content,
+            };
+            Ok(Loaded {
+                session: NoteSession::new(self.slug.clone(), body).of_kind(self.kind),
+                cave: cave.path().to_path_buf(),
+                images: ImageBase {
+                    cave: cave.path().to_path_buf(),
+                    note_dir: self.dir(cave)?,
+                },
+            })
+        })
+    }
+
+    /// The document's body on disk, without frontmatter.
+    fn read_body(&self, cx: &App) -> Result<String, CaveError> {
+        match self.kind {
+            DocKind::Note => cave_ops::read_note(&self.slug, cx).map(|doc| doc.content),
+            DocKind::Template => cave_ops::read_template(&self.slug, cx).map(|doc| doc.content),
+            DocKind::Skill => {
+                cave_ops::read_agent_doc(AgentDocKind::Skill, &self.slug, cx).map(|doc| doc.content)
+            }
+            DocKind::Task => {
+                cave_ops::read_agent_doc(AgentDocKind::Task, &self.slug, cx).map(|doc| doc.content)
+            }
+        }
+    }
+}
+
+// The write lives here rather than in `save`, which stays free of GPUI.
+impl SaveSnapshot {
+    /// Write the snapshot to `cave`, the cave it was taken in; refused once
+    /// another cave is open.
+    fn write(&self, cave: &Path, cx: &mut App) -> Result<(), SaveError> {
+        if Host::cave_path(cx).as_deref() != Some(cave) {
+            return Err(SaveError::CaveClosed { noun: "note" });
+        }
+        let saved = match self.kind {
+            DocKind::Note => cave_ops::save_note(&self.slug, &self.text, cx).map(|_| ()),
+            DocKind::Template => cave_ops::save_template(&self.slug, &self.text, cx).map(|_| ()),
+            DocKind::Skill => {
+                cave_ops::save_agent_doc(AgentDocKind::Skill, &self.slug, &self.text, cx)
+            }
+            DocKind::Task => {
+                cave_ops::save_agent_doc(AgentDocKind::Task, &self.slug, &self.text, cx)
+            }
+        };
+        Ok(saved?)
+    }
 }
 
 /// The open note (or template).
@@ -525,10 +595,7 @@ impl NoteView {
     pub fn doc(&self) -> Option<DocRef> {
         match &self.note {
             Note::Empty => None,
-            Note::Loaded(loaded) => Some(DocRef {
-                kind: loaded.session.kind(),
-                slug: loaded.session.slug().to_string(),
-            }),
+            Note::Loaded(loaded) => Some(loaded.session.doc()),
             Note::Failed { doc, .. } => Some(doc.clone()),
         }
     }
@@ -711,11 +778,8 @@ impl NoteView {
         if loaded.session.is_dirty() {
             return;
         }
-        let doc = DocRef {
-            kind: loaded.session.kind(),
-            slug: loaded.session.slug().to_string(),
-        };
-        let changed = match read_body(&doc, cx) {
+        let doc = loaded.session.doc();
+        let changed = match doc.read_body(cx) {
             Ok(body) => body != loaded.session.saved(),
             // Gone or unreadable: the workspace decides what to show.
             Err(_) => false,
@@ -755,7 +819,7 @@ impl NoteView {
             return FlushOutcome::Unchanged;
         };
         let cave = loaded.cave.clone();
-        let result = write_snapshot(&cave, &snapshot, cx);
+        let result = snapshot.write(&cave, cx);
         let Note::Loaded(loaded) = &mut self.note else {
             return FlushOutcome::Unchanged;
         };
@@ -781,11 +845,8 @@ impl NoteView {
         if !matches!(loaded.session.kind(), DocKind::Note | DocKind::Skill) {
             return;
         }
-        let doc = DocRef {
-            kind: loaded.session.kind(),
-            slug: loaded.session.slug().to_string(),
-        };
-        let Ok(note_dir) = Host::core(cx).with_cave(|cave| doc_dir(cave, &doc)) else {
+        let doc = loaded.session.doc();
+        let Ok(note_dir) = Host::core(cx).with_cave(|cave| doc.dir(cave)) else {
             return;
         };
         if note_dir == loaded.images.note_dir {
@@ -844,7 +905,7 @@ impl NoteView {
         self.load_generation += 1;
         self.note = match doc {
             None => Note::Empty,
-            Some(doc) => match load_doc(&doc, cx) {
+            Some(doc) => match doc.load(cx) {
                 Ok(loaded) => Note::Loaded(loaded),
                 Err(err) => Note::Failed {
                     message: format!("Could not open {}: {err}", doc.slug).into(),
@@ -1037,17 +1098,16 @@ impl NoteView {
             .iter()
             .map(|image| image.source.as_str())
             .collect();
-        let paths = self.image_cache.request(&loaded.images, &sources);
-        for path in paths {
-            let cave = loaded.cave.clone();
+        for ticket in self.image_cache.request(&loaded.images, &sources) {
             let svg = cx.svg_renderer();
-            let decode_path = path.clone();
-            let task =
-                cx.background_spawn(async move { images::load_image(&cave, &decode_path, svg) });
+            let task = cx.background_spawn(async move {
+                let result = ticket.load(svg);
+                (ticket, result)
+            });
             cx.spawn(async move |this, cx| {
-                let result = task.await;
+                let (ticket, result) = task.await;
                 this.update(cx, |this, cx| {
-                    this.image_cache.finish(path, result);
+                    this.image_cache.finish(ticket, result);
                     // Repaint with the image.
                     if let Some(editor) = &this.editor {
                         editor.update(cx, |_, cx| cx.notify());
@@ -1066,18 +1126,16 @@ impl NoteView {
             return;
         };
         let sources = zorite_editor::mermaid_sources(editor.read(cx).text());
-        let theme = self.diagrams.theme();
-        for source in self.diagrams.request(&sources) {
+        for ticket in self.diagrams.request(&sources) {
             let svg = cx.svg_renderer();
-            let (render_source, render_theme) = (source.clone(), theme.clone());
             let task = cx.background_spawn(async move {
-                diagrams::render_diagram(&render_source, &render_theme, &svg)
+                let result = ticket.render(&svg);
+                (ticket, result)
             });
-            let theme = theme.clone();
             cx.spawn(async move |this, cx| {
-                let result = task.await;
+                let (ticket, result) = task.await;
                 this.update(cx, |this, cx| {
-                    this.diagrams.finish(source, &theme, result);
+                    this.diagrams.finish(ticket, result);
                     // Repaint with the diagram.
                     if let Some(editor) = &this.editor {
                         editor.update(cx, |_, cx| cx.notify());
@@ -1207,9 +1265,8 @@ impl NoteView {
     }
 
     fn render_editor_area(&self, editor: Entity<EditorState>, cx: &mut Context<Self>) -> gpui::Div {
-        let font = Host::core(cx).lock_config().reading_font.clone();
+        let (font_family, font_size) = style::editor_font(cx);
         let theme = cx.theme();
-        let (font_family, font_size) = style::editor_font(&font, theme);
         #[cfg(test)]
         self.drawn_font.set(Some((font_family.clone(), font_size)));
         let area = div()
@@ -1345,76 +1402,6 @@ impl NoteView {
             _ => false,
         }
     }
-}
-
-/// The cave-relative directory `doc`'s relative images resolve from: a
-/// note's folder, `.granit/templates/` for a template (as the Tauri app's
-/// template preview did), a skill's own directory, or the tasks directory.
-fn doc_dir(
-    cave: &granit_core::cave::Cave,
-    doc: &DocRef,
-) -> Result<String, granit_core::cave::CaveError> {
-    match doc.kind {
-        DocKind::Note => cave.note_dir(&doc.slug),
-        DocKind::Template => Ok(cave.relative_dir(&cave.templates_dir())),
-        DocKind::Skill => cave.skill_dir(&doc.slug),
-        DocKind::Task => cave.task_dir(&doc.slug),
-    }
-}
-
-/// Read `doc` for the editor: its body, without frontmatter.
-fn load_doc(doc: &DocRef, cx: &App) -> Result<Loaded, granit_core::cave::CaveError> {
-    Host::core(cx).with_cave(|cave| {
-        let body = match doc.kind {
-            DocKind::Note => cave.read_note(&doc.slug)?.content,
-            DocKind::Template => cave.read_template(&doc.slug)?.content,
-            DocKind::Skill => cave.read_skill(&doc.slug)?.content,
-            DocKind::Task => cave.read_task(&doc.slug)?.content,
-        };
-        let dir = doc_dir(cave, doc)?;
-        Ok(Loaded {
-            session: NoteSession::new(doc.slug.clone(), body).of_kind(doc.kind),
-            cave: cave.path().to_path_buf(),
-            images: ImageBase {
-                cave: cave.path().to_path_buf(),
-                note_dir: dir,
-            },
-        })
-    })
-}
-
-/// The body of `doc` on disk, without frontmatter.
-fn read_body(doc: &DocRef, cx: &App) -> Result<String, granit_core::cave::CaveError> {
-    match doc.kind {
-        DocKind::Note => cave_ops::read_note(&doc.slug, cx).map(|doc| doc.content),
-        DocKind::Template => cave_ops::read_template(&doc.slug, cx).map(|doc| doc.content),
-        DocKind::Skill => {
-            cave_ops::read_agent_doc(AgentDocKind::Skill, &doc.slug, cx).map(|doc| doc.content)
-        }
-        DocKind::Task => {
-            cave_ops::read_agent_doc(AgentDocKind::Task, &doc.slug, cx).map(|doc| doc.content)
-        }
-    }
-}
-
-/// Write `snapshot` to the cave it was taken in.
-fn write_snapshot(cave: &PathBuf, snapshot: &SaveSnapshot, cx: &mut App) -> Result<(), SaveError> {
-    if Host::cave_path(cx).as_ref() != Some(cave) {
-        return Err(SaveError::CaveClosed { noun: "note" });
-    }
-    let saved = match snapshot.kind {
-        DocKind::Note => cave_ops::save_note(&snapshot.slug, &snapshot.text, cx).map(|_| ()),
-        DocKind::Template => {
-            cave_ops::save_template(&snapshot.slug, &snapshot.text, cx).map(|_| ())
-        }
-        DocKind::Skill => {
-            cave_ops::save_agent_doc(AgentDocKind::Skill, &snapshot.slug, &snapshot.text, cx)
-        }
-        DocKind::Task => {
-            cave_ops::save_agent_doc(AgentDocKind::Task, &snapshot.slug, &snapshot.text, cx)
-        }
-    };
-    Ok(saved?)
 }
 
 /// Load `body` into a fresh `editor` so that `text()` reads it back byte for

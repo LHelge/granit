@@ -12,20 +12,21 @@
 //! is highlighted and scrolled into view.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, px, relative, Anchor, App, AppContext as _, Context, Entity,
-    InteractiveElement as _, IntoElement, ParentElement as _, StyleRefinement, Styled as _, Task,
-    Window,
+    div, prelude::FluentBuilder as _, px, relative, Anchor, AnyWindowHandle, App, AppContext as _,
+    Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, StyleRefinement,
+    Styled as _, Subscription, Task, Window,
 };
 use gpui_kit::component::{
     button::Button,
     h_flex,
-    list::{List, ListDelegate, ListItem, ListState},
+    list::{List, ListDelegate, ListEvent, ListItem, ListState},
     popover::Popover,
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _,
 };
 use granit_core::agent::model_matches;
 use granit_types::ModelInfo;
 
+use super::ChatPanel;
 use crate::ui;
 
 /// How wide the popover is, whatever the panel's width.
@@ -37,7 +38,7 @@ const ROWS_MAX_HEIGHT: f32 = 280.;
 pub const NO_MATCH: &str = "No models match";
 
 /// The list delegate: the provider's models and the search over them.
-pub struct ModelRows {
+struct ModelRows {
     models: Vec<ModelInfo>,
     /// The indices into `models` of the models the query finds, in order.
     matched: Vec<usize>,
@@ -178,29 +179,52 @@ impl ListDelegate for ModelRows {
 }
 
 /// The picker's state, owned by the chat panel: the Kit list of models and
-/// whether its popover is open. The panel subscribes to the list's
-/// `ListEvent`s (a pick, Escape) and opens and closes the popover.
+/// whether its popover is open. The picker subscribes to the list's
+/// `ListEvent`s itself and hands a pick or Escape to the panel's handler,
+/// which closes the popover; the panel opens and closes it.
 pub struct ModelPicker {
     list: Entity<ListState<ModelRows>>,
     open: bool,
-    /// The list was emptied while the popover was open: its query is
-    /// cleared at the next [`Self::sync`].
-    stale_query: bool,
+    /// The panel's window, for clearing the query of a popover that
+    /// [`Self::set_models`] closed, which has no window at hand.
+    window: AnyWindowHandle,
+    /// The subscription to the list's events.
+    _events: Subscription,
 }
 
 impl ModelPicker {
-    pub fn new(window: &mut Window, cx: &mut App) -> Self {
+    /// The picker of the chat panel. `on_close` runs on the panel when the
+    /// list closes the popover: with the id of the model picked (Enter or a
+    /// click on a row), or `None` for Escape.
+    pub fn new(
+        window: &mut Window,
+        cx: &mut Context<ChatPanel>,
+        on_close: impl Fn(&mut ChatPanel, Option<String>, &mut Window, &mut Context<ChatPanel>)
+            + 'static,
+    ) -> Self {
         let list = cx.new(|cx| ListState::new(ModelRows::new(), window, cx).searchable(true));
+        let events = cx.subscribe_in(
+            &list,
+            window,
+            move |panel, list, event: &ListEvent, window, cx| {
+                let picked = match event {
+                    ListEvent::Confirm(ix) => list
+                        .read(cx)
+                        .delegate()
+                        .model(ix.row)
+                        .map(|model| model.id.clone()),
+                    ListEvent::Cancel => None,
+                    ListEvent::Select(_) => return,
+                };
+                on_close(panel, picked, window, cx);
+            },
+        );
         Self {
             list,
             open: false,
-            stale_query: false,
+            window: window.window_handle(),
+            _events: events,
         }
-    }
-
-    /// The list, for the panel to subscribe to.
-    pub fn list(&self) -> &Entity<ListState<ModelRows>> {
-        &self.list
     }
 
     /// The provider's models, as listed.
@@ -211,10 +235,15 @@ impl ModelPicker {
     /// Hold `models` (the provider's listing; empty while none is), filtered
     /// by the query typed. Without models there is nothing to pick: an open
     /// popover closes (the button that opens it is not drawn then), and its
-    /// query is cleared at the next [`Self::sync`].
+    /// query is cleared once the window is free, before the next paint.
     pub fn set_models(&mut self, models: Vec<ModelInfo>, cx: &mut App) {
         if models.is_empty() && std::mem::replace(&mut self.open, false) {
-            self.stale_query = true;
+            let (window, list) = (self.window, self.list.clone());
+            cx.defer(move |cx| {
+                window
+                    .update(cx, |_, window, cx| clear_query(&list, window, cx))
+                    .ok();
+            });
         }
         self.list.update(cx, |list, cx| {
             let rows = list.delegate_mut();
@@ -222,12 +251,6 @@ impl ModelPicker {
             rows.refilter();
             cx.notify();
         });
-    }
-
-    /// The id of the model shown at `row`.
-    pub fn model_at(&self, row: usize, cx: &App) -> Option<String> {
-        let rows = self.list.read(cx).delegate();
-        rows.model(row).map(|model| model.id.clone())
     }
 
     pub fn is_open(&self) -> bool {
@@ -257,23 +280,7 @@ impl ModelPicker {
         if !std::mem::replace(&mut self.open, false) {
             return;
         }
-        self.clear_query(window, cx);
-    }
-
-    /// Clear the query of a popover [`Self::set_models`] closed, which had
-    /// no window to do it with. The panel calls it on every render.
-    pub fn sync(&mut self, window: &mut Window, cx: &mut App) {
-        if std::mem::take(&mut self.stale_query) {
-            self.clear_query(window, cx);
-        }
-    }
-
-    fn clear_query(&self, window: &mut Window, cx: &mut App) {
-        self.list.update(cx, |list, cx| {
-            if !list.delegate().query.is_empty() {
-                list.set_query("", window, cx);
-            }
-        });
+        clear_query(&self.list, window, cx);
     }
 
     /// The popover around the model button `trigger`, opening above it;
@@ -324,6 +331,15 @@ impl ModelPicker {
         use gpui::Focusable as _;
         self.list.read(cx).focus_handle(cx).is_focused(window)
     }
+}
+
+/// Empty the search field of `list`, which shows every model again.
+fn clear_query(list: &Entity<ListState<ModelRows>>, window: &mut Window, cx: &mut App) {
+    list.update(cx, |list, cx| {
+        if !list.delegate().query.is_empty() {
+            list.set_query("", window, cx);
+        }
+    });
 }
 
 #[cfg(test)]

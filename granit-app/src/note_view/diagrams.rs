@@ -8,8 +8,10 @@
 //! and GPUI's `SvgRenderer` rasterizes it, both on the background executor.
 //! The editor asks its mermaid provider for a diagram while it lays out, so
 //! the provider only reads the cache; [`DiagramCache::request`] marks the
-//! sources it has not seen, and the note view renders them and repaints the
-//! editor when one finishes, as [`super::images`] does for image files.
+//! sources it has not seen and returns a [`DiagramTicket`] for each, which
+//! the note view renders on the background executor and hands back to
+//! [`DiagramCache::finish`] with the result, then repaints the editor, as
+//! [`super::images`] does for image files.
 //!
 //! The cache holds the diagrams of one theme: a theme change
 //! ([`DiagramCache::set_theme`]) drops them, so they render again in the
@@ -90,6 +92,23 @@ enum Entry {
     Failed,
 }
 
+/// A diagram [`DiagramCache::request`] marked as rendering: the source and
+/// the theme it is to be drawn in. Only `request` issues one, and only a
+/// ticket files a result with [`DiagramCache::finish`], so no result can be
+/// filed for a diagram that was never requested, or under another theme.
+pub struct DiagramTicket {
+    source: String,
+    theme: MermaidTheme,
+}
+
+impl DiagramTicket {
+    /// Render the ticket's diagram ([`render_diagram`]). Blocking; runs on
+    /// the background executor.
+    pub fn render(&self, svg: &SvgRenderer) -> Result<Diagram, DiagramError> {
+        render_diagram(&self.source, &self.theme, svg)
+    }
+}
+
 /// Rendered diagrams by source, in one theme, shared by every editor of the
 /// note view.
 pub struct DiagramCache {
@@ -105,7 +124,8 @@ impl DiagramCache {
         })
     }
 
-    /// The theme diagrams are rendered with.
+    /// The theme diagrams are rendered with, for tests.
+    #[cfg(test)]
     pub fn theme(&self) -> MermaidTheme {
         self.theme.borrow().clone()
     }
@@ -129,34 +149,35 @@ impl DiagramCache {
         }
     }
 
-    /// The diagrams of the open note: the ones not requested yet are
-    /// returned, now marked as rendering, for the caller to render and
-    /// report with [`Self::finish`]. Diagrams of other sources are dropped,
-    /// so a block being typed does not keep every version it went through.
-    pub fn request(&self, sources: &[SharedString]) -> Vec<String> {
+    /// The diagrams of the open note: one ticket for each source not
+    /// requested yet, now marked as rendering. The caller renders it
+    /// ([`DiagramTicket::render`]) and hands the ticket back with the result
+    /// to [`Self::finish`]. Diagrams of other sources are dropped, so a
+    /// block being typed does not keep every version it went through.
+    pub fn request(&self, sources: &[SharedString]) -> Vec<DiagramTicket> {
         let wanted: HashSet<&str> = sources.iter().map(|source| source.as_ref()).collect();
+        let theme = self.theme.borrow();
         let mut entries = self.entries.borrow_mut();
         entries.retain(|source, _| wanted.contains(source.as_str()));
         let mut out = Vec::new();
         for source in sources {
             if !entries.contains_key(source.as_ref()) {
                 entries.insert(source.to_string(), Entry::Rendering);
-                out.push(source.to_string());
+                out.push(DiagramTicket {
+                    source: source.to_string(),
+                    theme: theme.clone(),
+                });
             }
         }
         out
     }
 
-    /// Record the result of rendering `source` with `theme`; a result for a
-    /// theme no longer current, or for a source no longer wanted (it left
-    /// the note meanwhile), is dropped.
-    pub fn finish(
-        &self,
-        source: String,
-        theme: &MermaidTheme,
-        result: Result<Diagram, DiagramError>,
-    ) {
-        if *self.theme.borrow() != *theme || !self.entries.borrow().contains_key(&source) {
+    /// Record the result of rendering the diagram `ticket` was issued for;
+    /// a result for a theme no longer current, or for a source no longer
+    /// wanted (it left the note meanwhile), is dropped.
+    pub fn finish(&self, ticket: DiagramTicket, result: Result<Diagram, DiagramError>) {
+        let DiagramTicket { source, theme } = ticket;
+        if *self.theme.borrow() != theme || !self.entries.borrow().contains_key(&source) {
             return;
         }
         let entry = match result {
@@ -236,15 +257,24 @@ mod tests {
         let cache = DiagramCache::new(theme("#cdd6f4"));
         let a: SharedString = "graph TD\nA-->B".into();
         let b: SharedString = "graph TD\nB-->C".into();
-        assert_eq!(cache.request(&[a.clone(), b.clone()]).len(), 2);
+        let mut tickets = cache.request(&[a.clone(), b.clone()]).into_iter();
+        let (Some(for_a), Some(for_b), None) = (tickets.next(), tickets.next(), tickets.next())
+        else {
+            panic!("one ticket per new source");
+        };
         assert!(cache.request(&[a.clone(), b.clone()]).is_empty());
-        cache.finish(a.to_string(), &cache.theme(), Ok(image()));
-        cache.finish(b.to_string(), &cache.theme(), Err(DiagramError::Empty));
+        cache.finish(for_a, Ok(image()));
+        cache.finish(for_b, Err(DiagramError::Empty));
         assert!(cache.get(&a).is_some());
         assert!(cache.get(&b).is_none(), "a failed diagram stays source");
         assert!(cache.request(from_ref(&b)).is_empty(), "not retried");
         // `a` left the note: requesting it again renders it again.
-        assert_eq!(cache.request(from_ref(&a)), [a.to_string()]);
+        let again: Vec<String> = cache
+            .request(from_ref(&a))
+            .into_iter()
+            .map(|ticket| ticket.source)
+            .collect();
+        assert_eq!(again, [a.to_string()]);
     }
 
     #[test]
@@ -252,10 +282,10 @@ mod tests {
         let cache = DiagramCache::new(theme("#cdd6f4"));
         let a: SharedString = "graph TD\nA-->B".into();
         let b: SharedString = "graph TD\nB-->C".into();
-        cache.request(from_ref(&a));
+        let for_a = cache.request(from_ref(&a)).pop().unwrap();
         // The block was edited into `b` before `a` finished.
         cache.request(from_ref(&b));
-        cache.finish(a.to_string(), &cache.theme(), Ok(image()));
+        cache.finish(for_a, Ok(image()));
         assert!(cache.get(&a).is_none());
         assert_eq!(cache.ready(), 0);
     }
@@ -264,11 +294,10 @@ mod tests {
     fn a_theme_change_drops_the_diagrams_and_late_results() {
         let cache = DiagramCache::new(theme("#cdd6f4"));
         let a: SharedString = "graph TD\nA-->B".into();
-        cache.request(from_ref(&a));
-        let old = cache.theme();
-        assert!(!cache.set_theme(old.clone()), "unchanged");
+        let for_a = cache.request(from_ref(&a)).pop().unwrap();
+        assert!(!cache.set_theme(cache.theme()), "unchanged");
         assert!(cache.set_theme(theme("#4c4f69")));
-        cache.finish(a.to_string(), &old, Ok(image()));
+        cache.finish(for_a, Ok(image()));
         assert!(cache.get(&a).is_none(), "rendered for the old theme");
         assert_eq!(cache.request(from_ref(&a)).len(), 1);
     }

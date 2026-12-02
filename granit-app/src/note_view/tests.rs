@@ -1118,14 +1118,27 @@ fn find_and_replace_replaces_one_match_or_all_of_them(cx: &mut TestAppContext) {
     );
 }
 
-#[test]
-fn replace_all_is_one_edit_over_the_matches() {
-    let text = "a-b-a";
-    let edit = super::find::replace_all_edit(text, &[0..1, 4..5], "xy").unwrap();
+#[gpui::test]
+fn replace_all_is_one_edit_over_the_matches(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    std::fs::write(dir.path().join("dashes.md"), "a-b-a").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "dashes", cx);
+    focus_at(&app, 0, cx);
+    keys(&app, super::FIND_KEY, cx);
+    let replace_all = |query: &str, cx: &mut TestAppContext| {
+        update_view(&app, cx, |view, window, cx| {
+            view.set_find_query(query, window, cx);
+            view.set_replace_text("xy", window, cx);
+            let text = view.text(cx)?.to_string();
+            view.find.as_ref()?.replace_all_edit(&text, cx)
+        })
+    };
+    let edit = replace_all("a", cx).expect("two matches");
     assert_eq!(edit.range, 0..5);
     assert_eq!(edit.text, "xy-b-xy");
     assert_eq!(edit.caret, 7);
-    assert!(super::find::replace_all_edit(text, &[], "x").is_none());
+    assert!(replace_all("zzz", cx).is_none(), "no match, no edit");
 }
 
 // ── Select next, alerts, copy ───────────────────────────────────────────
