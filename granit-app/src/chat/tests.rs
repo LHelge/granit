@@ -9,10 +9,10 @@ use gpui::{
 };
 use gpui_kit::base::text::Link;
 use granit_core::agent::{
-    AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message, TokenCounts, TurnUsage,
+    Agent, AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message, TokenCounts, TurnUsage,
 };
 use granit_core::cave::Cave;
-use granit_types::{AgentMode, AppConfig, ReasoningEffort, ToolCallInfo};
+use granit_types::{AgentConfig, AgentMode, AppConfig, ReasoningEffort, ToolCallInfo};
 
 use super::{selection_preview, ChatEvent, ChatPanel};
 use crate::config_ops::{ConfigEvent, ConfigEvents};
@@ -31,6 +31,29 @@ fn start(cx: &mut TestAppContext) -> (tempfile::TempDir, App, Entity<ChatPanel>)
     app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
     let chat = cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone());
     (dir, app, chat)
+}
+
+/// The error a reply fails with when the provider answers with `message`:
+/// a real run of the core's agent on rig's scripted model, so the core tells
+/// a context overflow from other failures as it does for a provider.
+fn provider_failure(message: &str, cx: &mut TestAppContext) -> AgentError {
+    use rig_agent::test_utils::{MockCompletionModel, MockStreamEvent};
+
+    let model = MockCompletionModel::from_stream_turns([vec![MockStreamEvent::error(message)]]);
+    let cave = cx.update(|cx| Host::core(cx).shared_cave());
+    let agent = Agent::with_model(model, cave, &AgentConfig::default(), "Test.");
+    crate::runtime::handle().block_on(async move {
+        let mut stream = match agent.stream_with_history("hi", Vec::new()).await {
+            Ok(stream) => stream,
+            Err(error) => return error,
+        };
+        while let Some(item) = stream.next_item().await {
+            if let Err(error) = item {
+                return error;
+            }
+        }
+        panic!("the reply did not fail");
+    })
 }
 
 /// Paint twice with time to parse in between: the first frame hands the
@@ -1251,7 +1274,7 @@ async fn a_call_still_running_when_the_reply_fails_shows_as_stopped(cx: &mut Tes
     let (_dir, app, chat) = start(cx);
     let items = vec![
         tool_started("1", "edit_note", "a"),
-        Err(AgentError::Stream("connection lost".into())),
+        Err(provider_failure("the model refused the request", cx)),
     ];
     stream(&app, &chat, items, cx).await;
 
@@ -1813,13 +1836,7 @@ async fn the_meter_follows_the_conversations_usage(cx: &mut TestAppContext) {
     });
     assert_eq!(meter(&chat, cx).as_deref(), Some("42%"));
     // So does a failed one.
-    stream_reply(
-        &app,
-        &chat,
-        vec![Err(AgentError::Stream("boom".into()))],
-        cx,
-    )
-    .await;
+    stream_reply(&app, &chat, vec![Err(provider_failure("boom", cx))], cx).await;
     assert_eq!(meter(&chat, cx).as_deref(), Some("42%"));
 
     // A new conversation starts the meter over.
@@ -1931,15 +1948,12 @@ async fn after_a_skill_change_the_totals_follow_the_new_agents_history(cx: &mut 
 #[gpui::test]
 async fn the_overflow_error_suggests_a_new_conversation(cx: &mut TestAppContext) {
     let (_dir, app, chat) = start(cx);
-    stream_reply(
-        &app,
-        &chat,
-        vec![Err(AgentError::ContextOverflow(
-            "prompt is too long: 214000 tokens > 200000 maximum".into(),
-        ))],
-        cx,
-    )
-    .await;
+    let overflow = provider_failure("prompt is too long: 214000 tokens > 200000 maximum", cx);
+    assert!(
+        matches!(overflow, AgentError::ContextOverflow(_)),
+        "{overflow:?}"
+    );
+    stream_reply(&app, &chat, vec![Err(overflow)], cx).await;
     let source = cx.read_entity(&chat, |chat, _| chat.transcript().to_string());
     assert!(source.contains("> [!error]"), "{source}");
     assert!(source.contains("Start a new conversation"), "{source}");

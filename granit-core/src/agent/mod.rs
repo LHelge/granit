@@ -105,24 +105,14 @@ impl Agent {
         vector_index: Option<CaveVectorIndex>,
         probed: Option<&reasoning::ModelReasoning>,
     ) -> Result<Self, AgentError> {
-        if config.providers.is_empty() {
-            return Err(AgentError::NoProviders);
-        }
+        config.validate()?;
+        // `validate` checked that the selected provider exists.
         let entry = config.providers.get(config.selected_provider).ok_or(
-            AgentError::ProviderIndexOutOfRange(config.selected_provider),
+            ConfigError::SelectedOutOfRange {
+                selected: config.selected_provider,
+                count: config.providers.len(),
+            },
         )?;
-
-        if config.max_history == 0 {
-            return Err(ConfigError::ZeroMaxHistory.into());
-        }
-
-        if config.max_turns == 0 {
-            return Err(ConfigError::ZeroMaxTurns.into());
-        }
-
-        for provider in &config.providers {
-            provider.validate()?;
-        }
 
         let model = config
             .selected_model
@@ -1364,7 +1354,7 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
-            matches!(err, AgentError::NoProviders),
+            matches!(err, AgentError::Config(ConfigError::NoProviders)),
             "Expected NoProviders, got: {err}"
         );
     }
@@ -1377,8 +1367,14 @@ mod tests {
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(
-            matches!(err, AgentError::ProviderIndexOutOfRange(5)),
-            "Expected ProviderIndexOutOfRange(5), got: {err}"
+            matches!(
+                err,
+                AgentError::Config(ConfigError::SelectedOutOfRange {
+                    selected: 5,
+                    count: 1
+                })
+            ),
+            "Expected SelectedOutOfRange, got: {err}"
         );
     }
 
@@ -1393,18 +1389,19 @@ mod tests {
         let Err(err) = Agent::from_config(&config, empty_cave(), None) else {
             panic!("an empty key must not build");
         };
-        assert!(
-            matches!(
-                err,
-                AgentError::Config(granit_types::ConfigError::MissingApiKey {
-                    provider: "Anthropic"
-                })
-            ),
-            "got: {err}"
+        let AgentError::Config(ConfigError::Provider { number, error }) = &err else {
+            panic!("expected the provider's config error, got: {err}");
+        };
+        assert_eq!(*number, 1);
+        assert_eq!(
+            **error,
+            ConfigError::MissingApiKey {
+                provider: "Anthropic"
+            }
         );
         assert_eq!(
             err.to_string(),
-            "Failed to build agent: Anthropic provider requires an API key"
+            "Failed to build agent: Provider 1: Anthropic provider requires an API key"
         );
     }
 

@@ -257,12 +257,18 @@ fn every_tool_hands_its_error_message_to_the_model() {
     }
 
     let web_fetch = WebFetchTool::new(&Default::default()).unwrap();
-    let (name, message) = feedback(&web_fetch, web::WebFetchError::Other("status 404".into()));
-    assert_eq!(message, "status 404");
+    let (name, message) = feedback(
+        &web_fetch,
+        web::WebError::Status(reqwest::StatusCode::NOT_FOUND),
+    );
+    assert_eq!(message, "The server returned status 404 Not Found");
     seen.push((name, message));
     let web_search = WebSearchTool::new(&Default::default()).unwrap();
-    let (name, message) = feedback(&web_search, web::WebSearchError::Other("status 500".into()));
-    assert_eq!(message, "status 500");
+    let (name, message) = feedback(&web_search, web::WebError::TooLarge { bytes: 600_000 });
+    assert_eq!(
+        message,
+        "Response body too large (600000 bytes, max 524288)"
+    );
     seen.push((name, message));
 
     // `semantic_search` needs an embedding model to be built; it overrides

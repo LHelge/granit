@@ -11,7 +11,53 @@ use crate::cave::CaveError;
 use crate::markdown::{Markdown, Passage};
 use crate::state::{with_shared_cave, SharedCave};
 
-use super::AgentError;
+/// Why the semantic search index could not be built, updated or searched.
+#[derive(Debug, thiserror::Error)]
+pub enum VectorIndexError {
+    #[error("a search index file could not be read or written: {0}")]
+    Io(#[from] std::io::Error),
+    /// A file of the embedding model shipped with the app is missing or
+    /// unreadable.
+    #[error("the bundled embedding model's {file} could not be read: {source}")]
+    BundledModel {
+        file: &'static str,
+        #[source]
+        source: std::io::Error,
+    },
+    /// The background work of the index stopped before it finished (a
+    /// panic, or the runtime shutting down).
+    #[error("the search index's background work stopped: {0}")]
+    Join(#[from] tokio::task::JoinError),
+    /// The index was built outside a tokio runtime, which its debounced
+    /// updates need.
+    #[error("the search index needs a tokio runtime: {0}")]
+    NoRuntime(#[from] tokio::runtime::TryCurrentError),
+    #[error("the embedding model failed: {0}")]
+    Model(#[from] fastembed::Error),
+    #[error("the embedding model returned no vector")]
+    NoVector,
+    #[error("unknown embedding model: {0}")]
+    UnknownModel(String),
+    #[error("no cave is open")]
+    NoCaveOpen,
+    #[error("reading the cave failed: {0}")]
+    Cave(#[from] CaveError),
+    #[error("the embedding cache could not be used: {0}")]
+    Cache(#[from] CacheError),
+}
+
+/// Why `.granit/embeddings.bin` cannot be read back or written.
+#[derive(Debug, thiserror::Error)]
+pub enum CacheError {
+    #[error("it predates the passage index")]
+    NoHeader,
+    #[error("its format version is {0}, not {CACHE_VERSION}")]
+    Version(u32),
+    #[error("it is corrupt: {0}")]
+    Corrupt(#[source] rkyv::rancor::Error),
+    #[error("it could not be encoded: {0}")]
+    Encode(#[source] rkyv::rancor::Error),
+}
 
 /// The first bytes of `.granit/embeddings.bin`, before the version.
 const CACHE_MAGIC: &[u8; 12] = b"granit-embed";
@@ -140,22 +186,18 @@ impl CaveVectorIndex {
         model_name: &str,
         models_dir: &Path,
         bundled_model_dir: Option<&Path>,
-    ) -> Result<Self, AgentError> {
-        let runtime = tokio::runtime::Handle::try_current().map_err(|e| {
-            AgentError::Embedding(format!("vector index needs a tokio runtime: {e}"))
-        })?;
+    ) -> Result<Self, VectorIndexError> {
+        let runtime = tokio::runtime::Handle::try_current()?;
         let t0 = Instant::now();
-        let model = if model_name == DEFAULT_EMBEDDING_MODEL {
-            if let Some(dir) = bundled_model_dir {
+        let model = match bundled_model_dir {
+            Some(dir) if model_name == DEFAULT_EMBEDDING_MODEL => {
                 info!("loading bundled embedding model from {}", dir.display());
                 load_bundled_model(dir)?
-            } else {
+            }
+            _ => {
                 info!("downloading embedding model {model_name} from HuggingFace");
                 load_model_hf(model_name, models_dir)?
             }
-        } else {
-            info!("downloading embedding model {model_name} from HuggingFace");
-            load_model_hf(model_name, models_dir)?
         };
         info!("embedding model loaded in {:.1?}", t0.elapsed());
 
@@ -163,9 +205,7 @@ impl CaveVectorIndex {
         // locked directly rather than through `with_shared_cave`.
         let cache_path = {
             let guard = cave.lock();
-            let cave_ref = guard.as_ref().ok_or_else(|| {
-                AgentError::Embedding("cave must be open when building the vector index".into())
-            })?;
+            let cave_ref = guard.as_ref().ok_or(VectorIndexError::NoCaveOpen)?;
             cave_ref.path().join(".granit").join("embeddings.bin")
         };
 
@@ -260,7 +300,7 @@ impl CaveVectorIndex {
 
     /// Rebuild the index: compare in-memory entries against the cave's current
     /// notes, re-embed any new or modified notes, and persist the cache.
-    pub async fn rebuild(&self) -> Result<(), AgentError> {
+    pub async fn rebuild(&self) -> Result<(), VectorIndexError> {
         let rebuild_start = Instant::now();
 
         // Snapshot cached entry mtimes so we can compare without holding the
@@ -306,9 +346,7 @@ impl CaveVectorIndex {
                 Ok::<_, CaveError>(Some((current_slugs, split)))
             }
         })
-        .await
-        .map_err(|e| AgentError::Embedding(format!("spawn_blocking panicked: {e}")))?
-        .map_err(|e| AgentError::Embedding(format!("reading the cave failed: {e}")))?;
+        .await??;
         let Some((current_slugs, notes_to_embed)) = scanned else {
             info!("vector index rebuild cancelled (index superseded)");
             return Ok(());
@@ -407,12 +445,9 @@ impl CaveVectorIndex {
     /// Embed `texts` in one blocking call (fastembed is synchronous). The
     /// texts are one batch: the default model's dynamic quantization does
     /// not allow fastembed's own batching.
-    async fn embed_batch(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>, AgentError> {
+    async fn embed_batch(&self, texts: Vec<String>) -> Result<Vec<Vec<f32>>, VectorIndexError> {
         let model = Arc::clone(&self.inner.model);
-        tokio::task::spawn_blocking(move || model.lock().embed(texts, None))
-            .await
-            .map_err(|e| AgentError::Embedding(format!("spawn_blocking panicked: {e}")))?
-            .map_err(|e| AgentError::Embedding(e.to_string()))
+        Ok(tokio::task::spawn_blocking(move || model.lock().embed(texts, None)).await??)
     }
 
     /// Re-embed a single note after it has been saved or created.
@@ -523,7 +558,7 @@ impl CaveVectorIndex {
         n: usize,
         per_note: usize,
         threshold: Option<f64>,
-    ) -> Result<Vec<PassageMatch>, AgentError> {
+    ) -> Result<Vec<PassageMatch>, VectorIndexError> {
         let query_vec = self.embed_query(query).await?;
         let entries = self.inner.entries.read().await;
         let mut scored: Vec<(f64, &str, &Passage)> = entries
@@ -564,12 +599,12 @@ impl CaveVectorIndex {
         Ok(out)
     }
 
-    async fn embed_query(&self, query: &str) -> Result<Vec<f32>, AgentError> {
+    async fn embed_query(&self, query: &str) -> Result<Vec<f32>, VectorIndexError> {
         self.embed_batch(vec![query.to_string()])
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| AgentError::Embedding("empty embedding result".to_string()))
+            .ok_or(VectorIndexError::NoVector)
     }
 
     /// How many notes and passages the index holds.
@@ -616,21 +651,25 @@ impl CaveVectorIndex {
 
         let count = cache.notes.len();
         let path = self.inner.cache_path.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            let bytes = encode_cache(&cache)?;
-            crate::cave::write_atomic(&path, &bytes)
-                .map_err(|e| format!("writing {}: {e}", path.display()))?;
-            Ok::<usize, String>(bytes.len())
+        let result = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || {
+                let bytes = encode_cache(&cache)?;
+                crate::cave::write_atomic(&path, &bytes)?;
+                Ok::<usize, VectorIndexError>(bytes.len())
+            }
         })
         .await;
 
-        match result {
+        let error = match result {
             Ok(Ok(bytes_len)) => {
-                debug!("saved embeddings of {count} notes ({bytes_len} bytes) to cache")
+                debug!("saved embeddings of {count} notes ({bytes_len} bytes) to cache");
+                return;
             }
-            Ok(Err(e)) => warn!("failed to save embedding cache: {e}"),
-            Err(e) => warn!("save_cache task panicked: {e}"),
-        }
+            Ok(Err(e)) => e,
+            Err(e) => VectorIndexError::from(e),
+        };
+        warn!("failed to save embedding cache {}: {error}", path.display());
     }
 }
 
@@ -639,10 +678,10 @@ impl CaveVectorIndex {
 // ---------------------------------------------------------------------------
 
 /// Load the default quantized model from bundled resource files on disk.
-fn load_bundled_model(dir: &Path) -> Result<fastembed::TextEmbedding, AgentError> {
-    let read = |name: &str| -> Result<Vec<u8>, AgentError> {
-        std::fs::read(dir.join(name))
-            .map_err(|e| AgentError::Embedding(format!("failed to read bundled {name}: {e}")))
+fn load_bundled_model(dir: &Path) -> Result<fastembed::TextEmbedding, VectorIndexError> {
+    let read = |file: &'static str| -> Result<Vec<u8>, VectorIndexError> {
+        std::fs::read(dir.join(file))
+            .map_err(|source| VectorIndexError::BundledModel { file, source })
     };
 
     let user_model = fastembed::UserDefinedEmbeddingModel::new(
@@ -657,22 +696,26 @@ fn load_bundled_model(dir: &Path) -> Result<fastembed::TextEmbedding, AgentError
     .with_pooling(fastembed::Pooling::Mean)
     .with_quantization(fastembed::QuantizationMode::Dynamic);
 
-    fastembed::TextEmbedding::try_new_from_user_defined(user_model, Default::default())
-        .map_err(|e| AgentError::Embedding(e.to_string()))
+    Ok(fastembed::TextEmbedding::try_new_from_user_defined(
+        user_model,
+        Default::default(),
+    )?)
 }
 
 /// Download a model from HuggingFace Hub and initialise it.
-fn load_model_hf(name: &str, models_dir: &Path) -> Result<fastembed::TextEmbedding, AgentError> {
+fn load_model_hf(
+    name: &str,
+    models_dir: &Path,
+) -> Result<fastembed::TextEmbedding, VectorIndexError> {
     let model_enum = parse_model_name(name)?;
     let init_options = fastembed::InitOptions::new(model_enum)
         .with_cache_dir(models_dir.to_path_buf())
         .with_show_download_progress(false);
-    fastembed::TextEmbedding::try_new(init_options)
-        .map_err(|e| AgentError::Embedding(e.to_string()))
+    Ok(fastembed::TextEmbedding::try_new(init_options)?)
 }
 
 /// Parse a model name string into a fastembed `EmbeddingModel` enum variant.
-fn parse_model_name(name: &str) -> Result<fastembed::EmbeddingModel, AgentError> {
+fn parse_model_name(name: &str) -> Result<fastembed::EmbeddingModel, VectorIndexError> {
     match name {
         "AllMiniLML6V2" => Ok(fastembed::EmbeddingModel::AllMiniLML6V2),
         "AllMiniLML6V2Q" => Ok(fastembed::EmbeddingModel::AllMiniLML6V2Q),
@@ -686,9 +729,7 @@ fn parse_model_name(name: &str) -> Result<fastembed::EmbeddingModel, AgentError>
         "NomicEmbedTextV1" => Ok(fastembed::EmbeddingModel::NomicEmbedTextV1),
         "MultilingualE5Small" => Ok(fastembed::EmbeddingModel::MultilingualE5Small),
         "MultilingualE5Large" => Ok(fastembed::EmbeddingModel::MultilingualE5Large),
-        _ => Err(AgentError::Embedding(format!(
-            "unknown embedding model: {name}"
-        ))),
+        _ => Err(VectorIndexError::UnknownModel(name.to_string())),
     }
 }
 
@@ -744,9 +785,8 @@ fn cache_of(model_name: &str, entries: &HashMap<String, NoteEntry>) -> Embedding
 
 /// The bytes of the cache file: [`CACHE_MAGIC`], [`CACHE_VERSION`] padded to
 /// [`CACHE_HEADER_LEN`], then the rkyv archive.
-fn encode_cache(cache: &EmbeddingCache) -> Result<Vec<u8>, String> {
-    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(cache)
-        .map_err(|e| format!("rkyv serialization failed: {e}"))?;
+fn encode_cache(cache: &EmbeddingCache) -> Result<Vec<u8>, CacheError> {
+    let archive = rkyv::to_bytes::<rkyv::rancor::Error>(cache).map_err(CacheError::Encode)?;
     let mut bytes = Vec::with_capacity(CACHE_HEADER_LEN + archive.len());
     bytes.extend_from_slice(CACHE_MAGIC);
     bytes.extend_from_slice(&CACHE_VERSION.to_le_bytes());
@@ -755,25 +795,20 @@ fn encode_cache(cache: &EmbeddingCache) -> Result<Vec<u8>, String> {
 }
 
 /// The cache in `bytes`, or why it cannot be used.
-fn decode_cache(bytes: &[u8]) -> Result<EmbeddingCache, String> {
-    let header = bytes
+fn decode_cache(bytes: &[u8]) -> Result<EmbeddingCache, CacheError> {
+    let version = bytes
         .get(..CACHE_HEADER_LEN)
-        .filter(|header| header.starts_with(CACHE_MAGIC))
-        .ok_or("it predates the passage index")?;
-    let version = header[CACHE_MAGIC.len()..]
-        .try_into()
+        .and_then(|header| header.strip_prefix(CACHE_MAGIC.as_slice()))
+        .and_then(|version| <[u8; 4]>::try_from(version).ok())
         .map(u32::from_le_bytes)
-        .map_err(|_| "its header is cut short")?;
+        .ok_or(CacheError::NoHeader)?;
     if version != CACHE_VERSION {
-        return Err(format!(
-            "its format version is {version}, not {CACHE_VERSION}"
-        ));
+        return Err(CacheError::Version(version));
     }
     // rkyv needs the archive aligned; a slice into the read buffer may not be.
     let mut archive = rkyv::util::AlignedVec::<16>::with_capacity(bytes.len() - CACHE_HEADER_LEN);
     archive.extend_from_slice(&bytes[CACHE_HEADER_LEN..]);
-    rkyv::from_bytes::<EmbeddingCache, rkyv::rancor::Error>(&archive)
-        .map_err(|e| format!("it is corrupt: {e}"))
+    rkyv::from_bytes::<EmbeddingCache, rkyv::rancor::Error>(&archive).map_err(CacheError::Corrupt)
 }
 
 /// Resolve the model name from config, falling back to the default.
@@ -1229,6 +1264,56 @@ mod tests {
 
     #[test]
     fn parse_model_name_invalid() {
-        assert!(parse_model_name("NoSuchModel").is_err());
+        assert!(matches!(
+            parse_model_name("NoSuchModel"),
+            Err(VectorIndexError::UnknownModel(name)) if name == "NoSuchModel"
+        ));
+    }
+
+    #[test]
+    fn a_cache_that_cannot_be_used_says_why() {
+        assert!(matches!(
+            decode_cache(b"not an rkyv archive"),
+            Err(CacheError::NoHeader)
+        ));
+        let mut bytes =
+            encode_cache(&cache_of(DEFAULT_EMBEDDING_MODEL, &sample_entries())).unwrap();
+        bytes[CACHE_MAGIC.len()..CACHE_HEADER_LEN].copy_from_slice(&3u32.to_le_bytes());
+        let Err(error) = decode_cache(&bytes) else {
+            panic!("a version 3 cache must not decode");
+        };
+        assert_eq!(error.to_string(), "its format version is 3, not 2");
+    }
+
+    #[test]
+    fn a_missing_bundled_model_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let Err(error) = load_bundled_model(dir.path()) else {
+            panic!("an empty directory holds no model");
+        };
+        assert!(
+            matches!(
+                error,
+                VectorIndexError::BundledModel {
+                    file: "model.onnx",
+                    ..
+                }
+            ),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn an_index_needs_an_open_cave() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let models = tempfile::tempdir().unwrap();
+        let result = CaveVectorIndex::new(
+            Arc::new(Mutex::new(None)),
+            DEFAULT_EMBEDDING_MODEL,
+            models.path(),
+            Some(&bundled_model_dir()),
+        );
+        assert!(matches!(result, Err(VectorIndexError::NoCaveOpen)));
     }
 }

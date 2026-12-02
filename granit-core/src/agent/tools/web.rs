@@ -10,6 +10,23 @@ use super::model_error;
 const TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_BODY_SIZE: usize = 512 * 1024; // 512 KB
 
+/// Why `web_fetch` or `web_search` failed; its message is what the model
+/// reads. reqwest's errors name the URL, never a header, so the Brave key
+/// (a header) never shows.
+#[derive(Debug, thiserror::Error)]
+pub enum WebError {
+    #[error("HTTP request failed: {0}")]
+    Request(#[from] reqwest::Error),
+    #[error("The server returned status {0}")]
+    Status(reqwest::StatusCode),
+    #[error("Expected text/html, got: {content_type}")]
+    NotHtml { content_type: String },
+    #[error("Response body too large ({bytes} bytes, max {MAX_BODY_SIZE})")]
+    TooLarge { bytes: usize },
+    #[error("HTML to markdown conversion failed: {0}")]
+    Conversion(#[from] html_to_markdown_rs::error::ConversionError),
+}
+
 // ── web_fetch ──────────────────────────────────────────────────────
 
 #[derive(Clone)]
@@ -37,19 +54,9 @@ pub struct WebFetchArgs {
     url: String,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum WebFetchError {
-    #[error("HTTP request failed: {0}")]
-    Request(#[from] reqwest::Error),
-    #[error("HTML to markdown conversion failed: {0}")]
-    Conversion(String),
-    #[error("{0}")]
-    Other(String),
-}
-
 impl Tool for WebFetchTool {
     const NAME: &'static str = "web_fetch";
-    type Error = WebFetchError;
+    type Error = WebError;
     type Args = WebFetchArgs;
     type Output = String;
 
@@ -84,10 +91,7 @@ impl Tool for WebFetchTool {
         let response = self.client.get(&args.url).send().await?;
 
         if !response.status().is_success() {
-            return Err(WebFetchError::Other(format!(
-                "Page returned status {}",
-                response.status()
-            )));
+            return Err(WebError::Status(response.status()));
         }
 
         let content_type = response
@@ -97,18 +101,15 @@ impl Tool for WebFetchTool {
             .unwrap_or("");
 
         if !content_type.contains("text/html") {
-            return Err(WebFetchError::Other(format!(
-                "Expected text/html, got: {content_type}"
-            )));
+            return Err(WebError::NotHtml {
+                content_type: content_type.to_string(),
+            });
         }
 
         let bytes = response.bytes().await?;
 
         if bytes.len() > MAX_BODY_SIZE {
-            return Err(WebFetchError::Other(format!(
-                "Response body too large ({} bytes, max {MAX_BODY_SIZE})",
-                bytes.len()
-            )));
+            return Err(WebError::TooLarge { bytes: bytes.len() });
         }
 
         let html = String::from_utf8_lossy(&bytes);
@@ -127,8 +128,7 @@ impl Tool for WebFetchTool {
             "noscript".to_string(),
         ];
 
-        let result =
-            convert(&html, Some(options)).map_err(|e| WebFetchError::Conversion(e.to_string()))?;
+        let result = convert(&html, Some(options))?;
 
         let markdown = result.content.unwrap_or_default();
 
@@ -202,17 +202,9 @@ pub struct WebSearchArgs {
     query: String,
 }
 
-#[derive(Debug, thiserror::Error)]
-pub enum WebSearchError {
-    #[error("HTTP request failed: {0}")]
-    Request(#[from] reqwest::Error),
-    #[error("{0}")]
-    Other(String),
-}
-
 impl Tool for WebSearchTool {
     const NAME: &'static str = "web_search";
-    type Error = WebSearchError;
+    type Error = WebError;
     type Args = WebSearchArgs;
     type Output = String;
 
@@ -253,10 +245,7 @@ impl Tool for WebSearchTool {
             .await?;
 
         if !response.status().is_success() {
-            return Err(WebSearchError::Other(format!(
-                "Brave search returned status {}",
-                response.status()
-            )));
+            return Err(WebError::Status(response.status()));
         }
 
         let brave: BraveResponse = response.json().await?;

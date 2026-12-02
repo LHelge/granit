@@ -1,16 +1,17 @@
 ---
 id: duj.bw
 title: Give the agent, the search index and the web tools typed errors
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:03.248553674Z"
-updated: "2026-12-02T20:19:03.248553674Z"
+updated: "2026-12-02T21:25:29.635796619Z"
 tags:
   - agent
   - backend
 depends_on:
   - duj.wg
   - duj.qm
+attempts: 1
 ---
 
 ## Summary
