@@ -88,7 +88,7 @@ fn backup_page(dir: &tempfile::TempDir, cx: &mut TestAppContext) -> (App, Entity
     cx.update(|cx| {
         config_ops::update_config(cx, |config| {
             config.backup.backend_url = url;
-            config.backup.api_key = "grnt_test".into();
+            config.backup.api_key = "grnt_test".to_string().into();
         })
     })
     .unwrap();
@@ -206,7 +206,11 @@ fn a_wrong_passphrase_keeps_the_passphrase_prompt(cx: &mut TestAppContext) {
 
     // A wrong passphrase keeps the prompt and shows why.
     panel.update(cx, |panel, cx| {
-        panel.begin_restore(RestoreTarget::CurrentCave, Some("wrong".into()), cx)
+        panel.begin_restore(
+            RestoreTarget::CurrentCave,
+            Some("wrong".to_string().into()),
+            cx,
+        )
     });
     fail(false, cx);
     assert!(cx.read_entity(&panel, |panel, _| panel.asks_for_passphrase()));
@@ -413,7 +417,7 @@ fn the_note_is_locked_while_a_restore_replaces_the_cave(cx: &mut TestAppContext)
     cx.update(|cx| {
         config_ops::update_config(cx, |config| {
             config.backup.backend_url = url;
-            config.backup.api_key = "grnt_test".into();
+            config.backup.api_key = "grnt_test".to_string().into();
         })
     })
     .unwrap();
@@ -541,7 +545,7 @@ fn a_restore_over_the_cave_stops_a_running_reply_first(cx: &mut TestAppContext) 
     cx.update(|cx| {
         config_ops::update_config(cx, |config| {
             config.backup.backend_url = url;
-            config.backup.api_key = "grnt_test".into();
+            config.backup.api_key = "grnt_test".to_string().into();
         })
     })
     .unwrap();
@@ -656,7 +660,7 @@ async fn no_conversation_is_written_while_a_restore_replaces_the_cave(cx: &mut T
     cx.update(|cx| {
         config_ops::update_config(cx, |config| {
             config.backup.backend_url = url;
-            config.backup.api_key = "grnt_test".into();
+            config.backup.api_key = "grnt_test".to_string().into();
         })
     })
     .unwrap();

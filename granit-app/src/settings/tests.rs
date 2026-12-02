@@ -284,7 +284,7 @@ fn api_keys_are_masked_and_saved_without_active_cave(cx: &mut TestAppContext) {
         config.agent.providers.push(ProviderEntry {
             name: None,
             provider: ProviderConfig::Anthropic {
-                api_key: "sk-old".into(),
+                api_key: "sk-old".to_string().into(),
             },
         })
     });
@@ -301,7 +301,10 @@ fn api_keys_are_masked_and_saved_without_active_cave(cx: &mut TestAppContext) {
     // Typing a key saves it to the cave once typing pauses.
     type_into(&app, &key, &["s", "sk", "sk-new"], cx);
     let provider = cx.update(|cx| Host::core(cx).lock_config().agent.providers[1].clone());
-    assert_eq!(provider.provider.api_key(), Some("sk-new"));
+    assert_eq!(
+        provider.provider.api_key().map(|key| key.expose()),
+        Some("sk-new")
+    );
     assert!(
         saved_config(&dir).contains("api_key: sk-old"),
         "not saved yet"
@@ -1200,7 +1203,7 @@ fn a_chat_pick_commits_a_pending_field_edit_first(cx: &mut TestAppContext) {
     // A Brave key typed in the settings, waiting for its typing pause.
     cx.update(|cx| {
         config_ops::edit_config(cx, |config| {
-            config.agent.tool_config.web_search.api_key = Some("BSA-key".into())
+            config.agent.tool_config.web_search.api_key = Some("BSA-key".to_string().into())
         })
     });
     cx.run_until_parked();
@@ -1375,7 +1378,7 @@ fn the_web_search_entry_says_which_search_is_in_effect() {
     let anthropic = vec![ProviderEntry {
         name: None,
         provider: ProviderConfig::Anthropic {
-            api_key: "k".into(),
+            api_key: "k".to_string().into(),
         },
     }];
     // Off by default, whatever the provider.
@@ -1407,7 +1410,7 @@ fn the_web_search_entry_says_which_search_is_in_effect() {
 
     // A Brave key wins, and the switch says it has no effect.
     config.agent.providers = anthropic;
-    config.agent.tool_config.web_search.api_key = Some("BSA-key".into());
+    config.agent.tool_config.web_search.api_key = Some("BSA-key".to_string().into());
     assert_eq!(web_search_hint(&config), "Searches the web with Brave.");
     assert!(provider_search_hint(&config).contains("no effect"));
 }

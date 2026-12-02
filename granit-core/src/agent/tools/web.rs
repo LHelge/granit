@@ -1,4 +1,4 @@
-use granit_types::{WebFetchConfig, WebSearchConfig};
+use granit_types::{Secret, WebFetchConfig, WebSearchConfig};
 use html_to_markdown_rs::{convert, ConversionOptions, PreprocessingPreset};
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::Deserialize;
@@ -162,7 +162,7 @@ fn truncate_page(mut text: String, limit: usize) -> String {
 #[derive(Clone)]
 pub struct WebSearchTool {
     client: reqwest::Client,
-    api_key: String,
+    api_key: Secret,
     max_results: usize,
 }
 
@@ -247,7 +247,7 @@ impl Tool for WebSearchTool {
         let response = self
             .client
             .get("https://api.search.brave.com/res/v1/web/search")
-            .header("X-Subscription-Token", &self.api_key)
+            .header("X-Subscription-Token", self.api_key.expose())
             .query(&[("q", &args.query), ("count", &self.max_results.to_string())])
             .send()
             .await?;

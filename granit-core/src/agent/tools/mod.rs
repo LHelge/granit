@@ -232,8 +232,8 @@ pub fn web_search_backend(config: &AgentConfig) -> Option<WebSearchSource> {
         .tool_config
         .web_search
         .api_key
-        .as_deref()
-        .is_some_and(|key| !key.trim().is_empty());
+        .as_ref()
+        .is_some_and(|key| !key.is_empty());
     if has_brave_key {
         return Some(WebSearchSource::Brave);
     }

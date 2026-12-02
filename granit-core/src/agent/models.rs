@@ -126,7 +126,7 @@ mod tests {
     use super::*;
 
     fn provider(kind: &str) -> ProviderConfig {
-        let api_key = "key".to_string();
+        let api_key = granit_types::Secret::from("key".to_string());
         match kind {
             "ollama" => ProviderConfig::Ollama { base_url: None },
             "anthropic" => ProviderConfig::Anthropic { api_key },

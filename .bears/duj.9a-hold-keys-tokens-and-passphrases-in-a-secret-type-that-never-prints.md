@@ -1,15 +1,16 @@
 ---
 id: duj.9a
 title: Hold keys, tokens and passphrases in a Secret type that never prints
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:17:13.665262142Z"
-updated: "2026-12-02T20:17:13.665262142Z"
+updated: "2026-12-02T20:56:47.184987597Z"
 tags:
   - backend
   - agent
 depends_on:
   - duj.v4
+attempts: 1
 ---
 
 ## Summary

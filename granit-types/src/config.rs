@@ -587,7 +587,7 @@ impl AppConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ProviderConfig;
+    use crate::{ProviderConfig, Secret};
 
     #[test]
     fn the_size_settings_default_and_stay_in_range() {
@@ -772,12 +772,63 @@ mod tests {
         };
         config.agent.max_turns = 3;
         config.agent.rag.embedding_model = Some("BGESmallENV15".into());
-        config.agent.tool_config.web_search.api_key = Some("BSA-key".into());
+        config.agent.tool_config.web_search.api_key = Some(Secret::from("BSA-key".to_string()));
         config.agent.disabled_tools = vec!["web_fetch".into()];
 
         let yaml = serde_yml::to_string(&config).unwrap();
         let back: AppConfig = serde_yml::from_str(&yaml).unwrap();
         assert_eq!(back, config);
+    }
+
+    /// A config with every key set, as `.granit/config.yml` held it before
+    /// the keys became [`crate::Secret`]s.
+    const CONFIG_WITH_KEYS: &str = "\
+agent:
+  providers:
+    - provider: anthropic
+      api_key: sk-ant-old
+    - name: Local
+      provider: openai
+      api_key: sk-local-old
+      base_url: \"http://localhost:1234/v1\"
+  tool_config:
+    web_search:
+      api_key: BSA-old
+backup:
+  backend_url: \"https://backup.example.com\"
+  api_key: grnt_old
+";
+
+    #[test]
+    fn test_debug_output_holds_no_key() {
+        let config: AppConfig = serde_yml::from_str(CONFIG_WITH_KEYS).unwrap();
+        let debug = format!("{config:?}");
+        for key in ["sk-ant-old", "sk-local-old", "BSA-old", "grnt_old"] {
+            assert!(!debug.contains(key), "{key} printed in {debug}");
+        }
+        assert!(debug.contains("[redacted]"), "{debug}");
+    }
+
+    #[test]
+    fn test_keys_written_before_load_and_save_unchanged() {
+        let config: AppConfig = serde_yml::from_str(CONFIG_WITH_KEYS).unwrap();
+        assert_eq!(
+            config.agent.providers[0]
+                .provider
+                .api_key()
+                .map(Secret::expose),
+            Some("sk-ant-old")
+        );
+        assert_eq!(config.backup.api_key.expose(), "grnt_old");
+
+        let written = serde_yml::to_string(&config).unwrap();
+        for fragment in [
+            "  providers:\n    - provider: anthropic\n      api_key: sk-ant-old\n    - name: Local\n      provider: openai\n      api_key: sk-local-old\n      base_url: \"http://localhost:1234/v1\"\n",
+            "    web_search:\n      api_key: BSA-old\n",
+            "backup:\n  backend_url: \"https://backup.example.com\"\n  api_key: grnt_old",
+        ] {
+            assert!(written.contains(fragment), "{fragment:?} not in {written}");
+        }
     }
 
     #[test]

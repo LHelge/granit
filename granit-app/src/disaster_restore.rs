@@ -23,7 +23,7 @@ use gpui_kit::component::{
     v_flex, ActiveTheme as _, Disableable as _, IconName, Sizable as _,
 };
 use granit_core::backup::{BackupInfo, BackupState, RestoreRequest};
-use granit_types::{BackupConfig, RestoreTarget};
+use granit_types::{BackupConfig, RestoreTarget, Secret};
 use log::warn;
 
 use crate::backup_ops::{self, BackupEvent, BackupOps, Running};
@@ -109,7 +109,7 @@ impl DisasterRestore {
     fn credentials(&self, cx: &App) -> BackupConfig {
         BackupConfig {
             backend_url: self.backend_url.read(cx).value().to_string(),
-            api_key: self.api_key.read(cx).value().to_string(),
+            api_key: Secret::from(self.api_key.read(cx).value().to_string()),
         }
     }
 
@@ -230,7 +230,7 @@ impl DisasterRestore {
             target: RestoreTarget::NewDirectory {
                 path: target.display().to_string(),
             },
-            passphrase: Some(self.passphrase.read(cx).value().to_string()),
+            passphrase: Some(Secret::from(self.passphrase.read(cx).value().to_string())),
             credentials: Some(self.credentials(cx)),
         };
         self.error = None;

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::Secret;
+
 /// Cave-local backup settings, stored in `.granit/config.yml`.
 ///
 /// The encryption passphrase is deliberately absent: only the derived key
@@ -12,13 +14,13 @@ pub struct BackupConfig {
     pub backend_url: String,
     /// API key issued by `granit-server create-key`.
     #[serde(default)]
-    pub api_key: String,
+    pub api_key: Secret,
 }
 
 impl BackupConfig {
     /// Whether both fields needed to reach the backend are present.
     pub fn is_configured(&self) -> bool {
-        !self.backend_url.trim().is_empty() && !self.api_key.trim().is_empty()
+        !self.backend_url.trim().is_empty() && !self.api_key.is_empty()
     }
 }
 
@@ -59,12 +61,12 @@ mod tests {
         assert!(!BackupConfig::default().is_configured());
         assert!(!BackupConfig {
             backend_url: "http://localhost:8080".into(),
-            api_key: "  ".into(),
+            api_key: Secret::from("  ".to_string()),
         }
         .is_configured());
         assert!(BackupConfig {
             backend_url: "http://localhost:8080".into(),
-            api_key: "grnt_x".into(),
+            api_key: Secret::from("grnt_x".to_string()),
         }
         .is_configured());
     }

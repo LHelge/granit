@@ -9,6 +9,7 @@ use granit_api::{
     ApiErrorBody, BackupInfo, CreateBackupRequest, CreateBackupResponse, DownloadBackupResponse,
     ListBackupsResponse,
 };
+use granit_types::Secret;
 use uuid::Uuid;
 
 use super::BackupError;
@@ -61,14 +62,14 @@ pub trait BackupApi: Send + Sync {
 
 pub struct BackupApiClient {
     base_url: String,
-    api_key: String,
+    api_key: Secret,
     http: reqwest::Client,
 }
 
 impl BackupApiClient {
-    pub fn new(base_url: &str, api_key: &str) -> Result<Self, BackupError> {
+    pub fn new(base_url: &str, api_key: &Secret) -> Result<Self, BackupError> {
         let base_url = base_url.trim().trim_end_matches('/').to_string();
-        let api_key = api_key.trim().to_string();
+        let api_key = Secret::from(api_key.expose().trim().to_string());
         if base_url.is_empty() || api_key.is_empty() {
             return Err(BackupError::NotConfigured);
         }
@@ -113,7 +114,7 @@ impl BackupApi for BackupApiClient {
         let response = self
             .http
             .post(format!("{}/api/v1/backups", self.base_url))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .json(request)
             .send()
             .await?;
@@ -124,7 +125,7 @@ impl BackupApi for BackupApiClient {
         let response = self
             .http
             .post(format!("{}/api/v1/backups/{id}/complete", self.base_url))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await?;
         Ok(Self::expect_success(response).await?.json().await?)
@@ -134,7 +135,7 @@ impl BackupApi for BackupApiClient {
         let response = self
             .http
             .get(format!("{}/api/v1/backups", self.base_url))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await?;
         let listed: ListBackupsResponse = Self::expect_success(response).await?.json().await?;
@@ -145,7 +146,7 @@ impl BackupApi for BackupApiClient {
         let response = self
             .http
             .delete(format!("{}/api/v1/backups/{id}", self.base_url))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await?;
         Self::expect_success(response).await?;
@@ -156,7 +157,7 @@ impl BackupApi for BackupApiClient {
         let response = self
             .http
             .get(format!("{}/api/v1/backups/{id}/download", self.base_url))
-            .bearer_auth(&self.api_key)
+            .bearer_auth(self.api_key.expose())
             .send()
             .await?;
         Ok(Self::expect_success(response).await?.json().await?)
@@ -235,7 +236,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_upload_keeps_the_presigned_url_out_of_the_error() {
         let url = hanging_up_url().await;
-        let client = BackupApiClient::new("http://127.0.0.1:1", "key").unwrap();
+        let client = BackupApiClient::new("http://127.0.0.1:1", &"key".to_string().into()).unwrap();
         let err = client
             .upload(&url, &BTreeMap::new(), b"archive".to_vec())
             .await
@@ -246,7 +247,7 @@ mod tests {
     #[tokio::test]
     async fn a_failed_download_keeps_the_presigned_url_out_of_the_error() {
         let url = hanging_up_url().await;
-        let client = BackupApiClient::new("http://127.0.0.1:1", "key").unwrap();
+        let client = BackupApiClient::new("http://127.0.0.1:1", &"key".to_string().into()).unwrap();
         let err = client.download(&url).await.unwrap_err();
         assert_no_url(&err);
     }

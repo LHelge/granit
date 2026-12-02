@@ -4,6 +4,7 @@ mod config;
 mod document;
 mod icons;
 mod metadata;
+mod secret;
 
 pub use agent::{
     AgentConfig, AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig, ProviderEntry,
@@ -20,3 +21,4 @@ pub use document::{
 };
 pub use icons::{resolve_note_icon, search_note_icons, NoteIconEntry, NOTE_ICONS};
 pub use metadata::AppMetadata;
+pub use secret::Secret;

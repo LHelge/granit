@@ -15,13 +15,13 @@ fn empty_cave() -> SharedCave {
 
 fn anthropic() -> ProviderConfig {
     ProviderConfig::Anthropic {
-        api_key: "test-key".into(),
+        api_key: "test-key".to_string().into(),
     }
 }
 
 fn openai() -> ProviderConfig {
     ProviderConfig::OpenAi {
-        api_key: "test-key".into(),
+        api_key: "test-key".to_string().into(),
     }
 }
 
@@ -49,25 +49,25 @@ fn only_anthropic_and_openai_have_a_hosted_search() {
         (openai(), Some("web_search")),
         (
             ProviderConfig::Gemini {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             None,
         ),
         (
             ProviderConfig::Mistral {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             None,
         ),
         (
             ProviderConfig::OpenRouter {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
             },
             None,
         ),
         (
             ProviderConfig::OpenAiCompatible {
-                api_key: "k".into(),
+                api_key: "k".to_string().into(),
                 base_url: "http://localhost:1234/v1".into(),
             },
             None,
@@ -112,7 +112,7 @@ fn the_hosted_search_goes_only_where_the_rule_says() {
 
     // A Brave key wins: Granit's own tool searches instead.
     let mut with_key = config.clone();
-    with_key.tool_config.web_search.api_key = Some("BSA-key".into());
+    with_key.tool_config.web_search.api_key = Some("BSA-key".to_string().into());
     assert!(hosted_search_for(&with_key, &anthropic, &claude).is_none());
 
     // Switched off in disabled_tools.

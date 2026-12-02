@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use granit_api::{BackupInfo, CreateBackupRequest};
-use granit_types::{BackupConfig, BackupStage, RestoreStage, RestoreTarget};
+use granit_types::{BackupConfig, BackupStage, RestoreStage, RestoreTarget, Secret};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -117,9 +117,9 @@ pub fn cave_has_key(state: &CoreState) -> bool {
 /// Derive the open cave's backup key from `passphrase` and cache it in
 /// `.granit/backup.key`. Argon2id is deliberately slow; it runs on a
 /// blocking thread.
-pub async fn set_cave_passphrase(state: &CoreState, passphrase: String) -> Result<(), BackupError> {
+pub async fn set_cave_passphrase(state: &CoreState, passphrase: Secret) -> Result<(), BackupError> {
     let granit_dir = granit_dir(&state.active_cave_path().ok_or(BackupError::NoCave)?);
-    blocking(move || crypto::set_passphrase(&granit_dir, &passphrase)).await
+    blocking(move || crypto::set_passphrase(&granit_dir, passphrase.expose())).await
 }
 
 /// Every snapshot on the backend, with the open cave's credentials or the
@@ -194,35 +194,18 @@ pub async fn backup_cave<A: BackupApi>(
     api.complete_backup(created.backup.id).await
 }
 
-/// What to restore, where, and with what.
-#[derive(Clone)]
+/// What to restore, where, and with what. Its `Debug` shows neither the
+/// passphrase nor the API key: both are [`Secret`]s.
+#[derive(Debug, Clone)]
 pub struct RestoreRequest {
     /// The snapshot.
     pub id: Uuid,
     pub target: RestoreTarget,
     /// The snapshot's passphrase, when the cave's cached key does not fit
     /// it (always, with no cave open).
-    pub passphrase: Option<String>,
+    pub passphrase: Option<Secret>,
     /// Credentials for a disaster restore; `None` uses the open cave's.
     pub credentials: Option<BackupConfig>,
-}
-
-/// Never shows the passphrase or the credentials.
-impl std::fmt::Debug for RestoreRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RestoreRequest")
-            .field("id", &self.id)
-            .field("target", &self.target)
-            .field(
-                "passphrase",
-                &self.passphrase.as_ref().map(|_| "<redacted>"),
-            )
-            .field(
-                "credentials",
-                &self.credentials.as_ref().map(|_| "<redacted>"),
-            )
-            .finish()
-    }
 }
 
 /// A finished restore.
@@ -286,7 +269,7 @@ pub async fn restore_with<A: BackupApi>(
     api: &A,
     id: Uuid,
     target: RestoreTarget,
-    passphrase: Option<String>,
+    passphrase: Option<Secret>,
     progress: impl Fn(RestoreStage) + Send + Sync,
 ) -> Result<Restored, RestoreFailure> {
     // The in-place target needs an open cave before any work starts.
@@ -318,7 +301,7 @@ pub async fn restore_with<A: BackupApi>(
             &container,
             &record.sha256_hex,
             cached.as_ref(),
-            passphrase.as_deref(),
+            passphrase.as_ref().map(Secret::expose),
         )
     })
     .await?;
@@ -381,6 +364,10 @@ mod tests {
     use crate::cave::Cave;
 
     const PASSPHRASE: &str = "correct horse battery";
+
+    fn secret(value: &str) -> Secret {
+        Secret::from(value.to_string())
+    }
 
     /// An in-memory backend: records and the uploaded objects by URL.
     #[derive(Default)]
@@ -614,7 +601,7 @@ mod tests {
             &api,
             info.id,
             to_new_dir(),
-            Some("not the passphrase".into()),
+            Some(secret("not the passphrase")),
             |_| {},
         )
         .await
@@ -626,7 +613,7 @@ mod tests {
             &api,
             info.id,
             to_new_dir(),
-            Some(PASSPHRASE.into()),
+            Some(secret(PASSPHRASE)),
             |_| {},
         )
         .await
@@ -826,10 +813,10 @@ mod tests {
         let request = RestoreRequest {
             id: Uuid::nil(),
             target: RestoreTarget::CurrentCave,
-            passphrase: Some(PASSPHRASE.into()),
+            passphrase: Some(secret(PASSPHRASE)),
             credentials: Some(BackupConfig {
                 backend_url: "http://localhost:8080".into(),
-                api_key: "grnt_secret".into(),
+                api_key: secret("grnt_secret"),
             }),
         };
         let shown = format!("{request:?}");
@@ -847,7 +834,7 @@ mod tests {
         ));
         let given = BackupConfig {
             backend_url: "http://localhost:8080".into(),
-            api_key: "grnt_given".into(),
+            api_key: secret("grnt_given"),
         };
         assert_eq!(
             resolve_credentials(&state, Some(given.clone())).unwrap(),
@@ -855,11 +842,11 @@ mod tests {
         );
         state.lock_config().backup = BackupConfig {
             backend_url: "http://localhost:8080".into(),
-            api_key: "grnt_saved".into(),
+            api_key: secret("grnt_saved"),
         };
         assert_eq!(
             resolve_credentials(&state, None).unwrap().api_key,
-            "grnt_saved"
+            secret("grnt_saved")
         );
     }
 
@@ -870,16 +857,16 @@ mod tests {
         std::fs::create_dir_all(root.join(".granit")).unwrap();
         let state = CoreState::new(AppConfig::default());
         assert!(matches!(
-            set_cave_passphrase(&state, PASSPHRASE.into()).await,
+            set_cave_passphrase(&state, secret(PASSPHRASE)).await,
             Err(BackupError::NoCave)
         ));
         state.set_cave(Some(Cave::open(root).unwrap()));
         assert!(!cave_has_key(&state));
         assert!(matches!(
-            set_cave_passphrase(&state, "short".into()).await,
+            set_cave_passphrase(&state, secret("short")).await,
             Err(BackupError::WeakPassphrase)
         ));
-        set_cave_passphrase(&state, PASSPHRASE.into())
+        set_cave_passphrase(&state, secret(PASSPHRASE))
             .await
             .unwrap();
         assert!(cave_has_key(&state));
