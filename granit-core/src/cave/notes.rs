@@ -1,6 +1,5 @@
 use super::helpers::{
-    ensure_md_extension, normalize_note_name, note_meta_from_relative_path,
-    note_meta_with_frontmatter, validate_name, write_atomic, write_new,
+    ensure_md_extension, normalize_note_name, validate_name, write_atomic, write_new,
 };
 use super::{Cave, CaveError};
 use granit_types::{Document, DocumentMeta};
@@ -72,14 +71,9 @@ impl Cave {
         slug: &str,
         f: impl FnOnce(&str) -> Result<NoteRewrite, CaveError>,
     ) -> Result<DocumentMeta, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
-            .clone();
+        let abs_path = self.note_path(slug)?;
 
-        let raw = std::fs::read_to_string(&abs_path)?;
+        let raw = std::fs::read_to_string(abs_path)?;
         let rewrite = f(&raw)?;
         let updated = crate::markdown::Markdown::new(&raw).rebuild(
             &rewrite.body,
@@ -90,11 +84,10 @@ impl Cave {
         );
         // An unchanged note is not written at all.
         if updated != raw {
-            write_atomic(&abs_path, updated.as_str())?;
+            write_atomic(abs_path, updated.as_str())?;
         }
 
-        let rel = self.relative_path(&abs_path);
-        let mut meta = note_meta_from_relative_path(&rel);
+        let mut meta = self.note_meta(abs_path);
         let updated_md = crate::markdown::Markdown::new(&updated);
         meta.icon = updated_md.icon();
         meta.favorite = updated_md.favorite();
@@ -143,8 +136,7 @@ impl Cave {
             effective_template_slug.as_deref(),
             fallback_icon,
         )?;
-        let rel = self.relative_path(&final_path);
-        Ok(note_meta_from_relative_path(&rel))
+        Ok(self.note_meta(&final_path))
     }
 
     /// Create the note `slug` (free, and checked by the caller) in the
@@ -194,7 +186,7 @@ impl Cave {
         let mut notes: Vec<DocumentMeta> = self
             .notes
             .values()
-            .map(|abs| note_meta_with_frontmatter(&self.relative_path(abs), abs))
+            .map(|abs| self.note_meta_with_frontmatter(abs))
             .collect();
         notes.sort_by_key(|n| n.slug.to_lowercase());
         Ok(notes)
@@ -209,17 +201,12 @@ impl Cave {
     /// Read a note by slug. `content` is the body: the file minus its
     /// frontmatter block, byte for byte.
     pub fn read_note(&self, slug: &str) -> Result<Document, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
+        let abs_path = self.note_path(slug)?;
 
         let raw = std::fs::read_to_string(abs_path)?;
         let md = crate::markdown::Markdown::new(&raw);
         let body = md.body().to_string();
-        let rel = self.relative_path(abs_path);
-        let mut meta = note_meta_from_relative_path(&rel);
+        let mut meta = self.note_meta(abs_path);
         meta.icon = md.icon();
         meta.favorite = md.favorite();
         Ok(Document {
@@ -230,12 +217,7 @@ impl Cave {
 
     /// Read the raw file content of a note (including frontmatter).
     pub fn read_note_raw(&self, slug: &str) -> Result<String, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
-        Ok(std::fs::read_to_string(abs_path)?)
+        Ok(std::fs::read_to_string(self.note_path(slug)?)?)
     }
 
     /// Save a new body to an existing note (looked up by slug).
@@ -333,14 +315,7 @@ impl Cave {
 
     /// Delete a note by slug.
     pub fn delete_note(&mut self, slug: &str) -> Result<(), CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
-            .clone();
-
-        std::fs::remove_file(&abs_path)?;
+        std::fs::remove_file(self.note_path(slug)?)?;
         self.notes.remove(slug);
         self.pending.lock().reject_all(slug);
         self.rebuild_link_indexes();
@@ -356,12 +331,7 @@ impl Cave {
         slug: &str,
         destination: Option<&Path>,
     ) -> Result<DocumentMeta, CaveError> {
-        validate_name(slug)?;
-        let old_abs = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
-            .clone();
+        let old_abs = self.note_path(slug)?.clone();
 
         let dest_dir = self.note_destination(destination)?;
 
@@ -372,8 +342,7 @@ impl Cave {
 
         // No-op if already in the target dir.
         if old_abs == new_abs {
-            let rel = self.relative_path(&old_abs);
-            return Ok(note_meta_with_frontmatter(&rel, &old_abs));
+            return Ok(self.note_meta_with_frontmatter(&old_abs));
         }
 
         // Prevent overwriting an existing file at the destination.
@@ -386,24 +355,17 @@ impl Cave {
         std::fs::rename(&old_abs, &new_abs)?;
         self.notes.insert(slug.to_string(), new_abs.clone());
 
-        let rel = self.relative_path(&new_abs);
-        Ok(note_meta_with_frontmatter(&rel, &new_abs))
+        Ok(self.note_meta_with_frontmatter(&new_abs))
     }
 
     /// The absolute folder a note moved to `destination` (a relative path
     /// from the cave root, `None` for the root) goes into, once it is known
     /// to be a folder inside the cave.
     fn note_destination(&self, destination: Option<&Path>) -> Result<PathBuf, CaveError> {
-        let Some(d) = destination else {
-            return Ok(self.path.clone());
-        };
-        super::helpers::validate_folder_path(d)?;
-        let abs = self.path.join(d);
-        if !abs.is_dir() {
-            return Err(CaveError::NotFound(d.to_string_lossy().into_owned()));
+        match destination {
+            Some(d) => self.existing_folder(d),
+            None => Ok(self.path.clone()),
         }
-        self.check_containment(&abs)?;
-        Ok(abs)
     }
 
     /// Rename a note, move it to another folder, or both, in one step:
@@ -422,12 +384,7 @@ impl Cave {
         new_name: Option<&str>,
         folder: Option<&Path>,
     ) -> Result<DocumentMeta, CaveError> {
-        validate_name(slug)?;
-        let old_abs = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?
-            .clone();
+        let old_abs = self.note_path(slug)?.clone();
         if new_name.is_none() && folder.is_none() {
             return Err(CaveError::InvalidArguments(
                 "nothing to change: give a new name, a folder or both".to_string(),
@@ -510,11 +467,7 @@ impl Cave {
             return self.read_note(old_slug).map(|n| n.meta);
         }
 
-        let old_abs = self
-            .notes
-            .get(old_slug)
-            .ok_or_else(|| CaveError::NotFound(old_slug.to_string()))?
-            .clone();
+        let old_abs = self.note_path(old_slug)?.clone();
 
         let new_filename = ensure_md_extension(new_name);
         let new_abs = old_abs
@@ -535,8 +488,7 @@ impl Cave {
         self.pending.lock().rename_note(old_slug, new_name);
         self.rebuild_link_indexes();
 
-        let rel = self.relative_path(&new_abs);
-        Ok(note_meta_with_frontmatter(&rel, &new_abs))
+        Ok(self.note_meta_with_frontmatter(&new_abs))
     }
 
     /// Rewrite wiki-links pointing to `old_slug` across the whole cave so they
@@ -708,19 +660,25 @@ impl Cave {
         (self.backlinks, self.broken_links) = Self::build_link_graph(&self.notes, &self.anchors);
     }
 
+    /// The slugs of the notes that link to the note `slug` (matched
+    /// case-insensitively), by name or by one of its heading anchors,
+    /// sorted case-insensitively; a note's links to itself are left out.
+    /// [`CaveError::NotFound`] when there is no such note.
     pub fn backlink_slugs(&self, slug: &str) -> Result<Vec<String>, CaveError> {
         let slug = self.resolve_slug(slug)?;
         Ok(self.backlinks.get(&slug).cloned().unwrap_or_default())
     }
 
+    /// [`Cave::backlink_slugs`] as note metadata (icon and favorite read from
+    /// each note's frontmatter), sorted by slug case-insensitively.
     pub fn backlink_note_metas(&self, slug: &str) -> Result<Vec<DocumentMeta>, CaveError> {
         let backlink_slugs = self.backlink_slugs(slug)?;
         let mut backlinks: Vec<DocumentMeta> = backlink_slugs
             .into_iter()
             .filter_map(|source_slug| {
-                self.notes.get(&source_slug).map(|abs_path| {
-                    note_meta_with_frontmatter(&self.relative_path(abs_path), abs_path)
-                })
+                self.notes
+                    .get(&source_slug)
+                    .map(|abs_path| self.note_meta_with_frontmatter(abs_path))
             })
             .collect();
         backlinks.sort_by_key(|meta| meta.slug.to_lowercase());
@@ -870,7 +828,7 @@ mod tests {
         let err = cave
             .create_note("note", Some(Path::new("nonexistent")), None)
             .unwrap_err();
-        assert!(matches!(err, CaveError::NotFound(_)));
+        assert!(matches!(err, CaveError::FolderNotFound(_)));
     }
 
     #[test]
@@ -1372,7 +1330,7 @@ mod tests {
         let err = cave
             .move_note("note", Some(Path::new("nonexistent")))
             .unwrap_err();
-        assert!(matches!(err, CaveError::NotFound(_)));
+        assert!(matches!(err, CaveError::FolderNotFound(_)));
     }
 
     #[test]
@@ -1508,7 +1466,7 @@ mod tests {
         let err = cave
             .relocate_note("note", Some("other"), Some(Path::new("missing")))
             .unwrap_err();
-        assert!(matches!(err, CaveError::NotFound(_)));
+        assert!(matches!(err, CaveError::FolderNotFound(_)));
         // A note of that name is already in the folder.
         let err = cave
             .relocate_note("note", Some("fresh"), Some(Path::new("dest")))

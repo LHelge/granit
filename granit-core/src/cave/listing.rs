@@ -116,9 +116,7 @@ impl Cave {
                     continue;
                 }
             }
-            let relative_path =
-                super::helpers::note_meta_from_relative_path(&self.relative_path(abs_path))
-                    .relative_path;
+            let relative_path = self.slash_path(abs_path);
             if let Some(folder) = &folder {
                 if !path_in_folder(&relative_path, folder) {
                     continue;
@@ -178,13 +176,7 @@ impl Cave {
     /// the relative paths of the notes in it, once it is known to be a
     /// folder of the cave.
     fn folder_prefix(&self, folder: &str) -> Result<String, CaveError> {
-        let path = Path::new(folder);
-        validate_folder_path(path)?;
-        let abs = self.path.join(path);
-        if !abs.is_dir() {
-            return Err(CaveError::FolderNotFound(folder.to_string()));
-        }
-        self.check_containment(&abs)?;
+        let abs = self.existing_folder(Path::new(folder))?;
         Ok(self.relative_dir(&abs))
     }
 }

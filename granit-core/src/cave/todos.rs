@@ -1,4 +1,3 @@
-use super::helpers::validate_name;
 use super::{Cave, CaveError};
 use crate::markdown::{Markdown, TaskLine};
 use granit_types::{TodoItem, TodoList};
@@ -36,12 +35,7 @@ impl Cave {
         text: &str,
         checked: bool,
     ) -> Result<usize, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
-        let raw = std::fs::read_to_string(abs_path)?;
+        let raw = std::fs::read_to_string(self.note_path(slug)?)?;
         note_todos(&raw)
             .into_iter()
             .filter(|(_, state, todo)| *state == checked && todo == text)
@@ -55,12 +49,7 @@ impl Cave {
     /// reports, for opening a todo where it is. Lines inside the frontmatter
     /// map to the first body line.
     pub fn todo_body_line(&self, slug: &str, line: usize) -> Result<usize, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
-        let raw = std::fs::read_to_string(abs_path)?;
+        let raw = std::fs::read_to_string(self.note_path(slug)?)?;
         let body = Markdown::new(&raw).body();
         let frontmatter_lines = raw[..raw.len() - body.len()].matches('\n').count();
         Ok(line.saturating_sub(1).saturating_sub(frontmatter_lines))
@@ -81,18 +70,7 @@ impl Cave {
 
         for (slug, abs_path) in &self.notes {
             let raw = std::fs::read_to_string(abs_path)?;
-            let rel = self.relative_path(abs_path);
-            let rel_str = rel
-                .components()
-                .filter_map(|c| {
-                    if let std::path::Component::Normal(s) = c {
-                        Some(s.to_string_lossy().into_owned())
-                    } else {
-                        None
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join("/");
+            let rel_str = self.slash_path(abs_path);
 
             for (line, checked, text) in note_todos(&raw) {
                 let item = TodoItem {
@@ -125,11 +103,7 @@ impl Cave {
     /// [`CaveError::InvalidTodoLine`] when the line is not a todo the list
     /// would show, such as a checkbox inside a code block.
     pub fn toggle_todo(&self, slug: &str, line: usize) -> Result<(), CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
+        let abs_path = self.note_path(slug)?;
 
         let raw = std::fs::read_to_string(abs_path)?;
         // Line numbers count over the whole file, like `str::lines`; only

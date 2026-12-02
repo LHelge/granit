@@ -74,55 +74,11 @@ pub fn write_new(path: &Path, bytes: impl AsRef<[u8]>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Build note metadata including frontmatter-derived fields from a file on disk.
-///
-/// Reads frontmatter from `abs_path` to populate fields like `icon` and
-/// `favorite`. Falls back to `None` if the file cannot be read or the field is
-/// absent.
-pub fn note_meta_with_frontmatter(
-    relative_path: &Path,
-    abs_path: &std::path::Path,
-) -> DocumentMeta {
-    let mut meta = note_meta_from_relative_path(relative_path);
-    if let Ok(raw) = std::fs::read_to_string(abs_path) {
-        let md = crate::markdown::Markdown::new(&raw);
-        meta.icon = md.icon();
-        meta.favorite = md.favorite();
-    }
-    meta
-}
-
-/// Build document metadata from a relative path (e.g. `Path::new("folder/note.md")`).
-///
-/// `DocumentMeta.relative_path` is always stored with forward slashes so it is
-/// consistent across platforms when sent over IPC.
-pub fn note_meta_from_relative_path(relative_path: &Path) -> DocumentMeta {
-    let slug = relative_path
-        .file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    // Collect Normal components only, joined with '/' for cross-platform IPC.
-    let path_str = relative_path
-        .components()
-        .filter_map(|c| match c {
-            Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
-            _ => None,
-        })
-        .collect::<Vec<_>>()
-        .join("/");
-    DocumentMeta {
-        slug,
-        relative_path: path_str,
-        icon: None,
-        favorite: None,
-        description: None,
-    }
-}
-
 /// Build template metadata including the icon from a file on disk.
 ///
-/// `favorite` is always `None` for templates.
-pub fn template_meta_with_icon(abs_path: &std::path::Path) -> DocumentMeta {
+/// `favorite` is always `None` for templates. A free function, unlike
+/// `Cave::note_meta`: a template's metadata needs nothing of the cave.
+pub fn template_meta_with_icon(abs_path: &Path) -> DocumentMeta {
     let mut meta = template_meta_from_path(abs_path);
     if let Ok(raw) = std::fs::read_to_string(abs_path) {
         meta.icon = crate::markdown::Markdown::new(&raw).icon();
@@ -132,7 +88,8 @@ pub fn template_meta_with_icon(abs_path: &std::path::Path) -> DocumentMeta {
 
 /// Build template metadata from a template file path.
 ///
-/// `favorite` is always `None` for templates.
+/// `favorite` is always `None` for templates. Free, like
+/// [`template_meta_with_icon`]: it needs nothing of the cave.
 pub fn template_meta_from_path(path: &Path) -> DocumentMeta {
     let slug = path
         .file_stem()
@@ -142,13 +99,7 @@ pub fn template_meta_from_path(path: &Path) -> DocumentMeta {
         .file_name()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default();
-    DocumentMeta {
-        slug,
-        relative_path,
-        icon: None,
-        favorite: None,
-        description: None,
-    }
+    DocumentMeta::new(slug, relative_path)
 }
 
 /// Validate a bare note filename (no directory components).
@@ -204,6 +155,25 @@ pub fn validate_folder_path(path: &Path) -> Result<(), CaveError> {
         ));
     }
     Ok(())
+}
+
+/// The first of `base`, `base-2`, `base-3`, … that `taken` says is free:
+/// how an untitled note, template, skill, task or presentation template is
+/// named. [`CaveError::SlugExhausted`] when the numbers run out.
+pub(super) fn numbered_name(base: &str, taken: impl Fn(&str) -> bool) -> Result<String, CaveError> {
+    if !taken(base) {
+        return Ok(base.to_string());
+    }
+    let mut n = 2u32;
+    loop {
+        let candidate = format!("{base}-{n}");
+        if !taken(&candidate) {
+            return Ok(candidate);
+        }
+        n = n
+            .checked_add(1)
+            .ok_or_else(|| CaveError::SlugExhausted(base.to_string()))?;
+    }
 }
 
 /// Ensure the name has a .md extension, adding it if missing.
@@ -278,18 +248,19 @@ mod tests {
     }
 
     #[test]
-    fn test_note_meta_from_relative_path_root() {
-        let meta = note_meta_from_relative_path(Path::new("foo.md"));
-        assert_eq!(meta.slug, "foo");
-        assert_eq!(meta.relative_path, "foo.md");
-        assert!(meta.favorite.is_none());
-    }
-
-    #[test]
-    fn test_note_meta_from_relative_path_nested() {
-        let meta = note_meta_from_relative_path(Path::new("folder/sub/bar.md"));
-        assert_eq!(meta.slug, "bar");
-        assert_eq!(meta.relative_path, "folder/sub/bar.md");
+    fn numbered_name_takes_the_base_when_free_else_the_first_free_number() {
+        assert_eq!(numbered_name("untitled", |_| false).unwrap(), "untitled");
+        let taken = ["untitled", "untitled-2", "untitled-3"];
+        assert_eq!(
+            numbered_name("untitled", |name| taken.contains(&name)).unwrap(),
+            "untitled-4"
+        );
+        // A gap is filled rather than skipped.
+        let taken = ["untitled", "untitled-3"];
+        assert_eq!(
+            numbered_name("untitled", |name| taken.contains(&name)).unwrap(),
+            "untitled-2"
+        );
     }
 
     #[test]
