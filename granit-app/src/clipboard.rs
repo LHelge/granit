@@ -75,11 +75,12 @@ pub fn init(cx: &mut App) {
     let handle: RefCell<Option<arboard::Clipboard>> = RefCell::new(None);
     let writer: HtmlWriter = Rc::new(move |html, plain| {
         let mut handle = handle.borrow_mut();
-        if handle.is_none() {
-            *handle = Some(arboard::Clipboard::new().map_err(|err| err.to_string())?);
-        }
-        let clipboard = handle.as_mut().expect("the clipboard was just opened");
-        clipboard
+        let opened = match handle.take() {
+            Some(clipboard) => clipboard,
+            None => arboard::Clipboard::new().map_err(|err| err.to_string())?,
+        };
+        handle
+            .insert(opened)
             .set_html(html, Some(plain))
             .map_err(|err| err.to_string())
     });

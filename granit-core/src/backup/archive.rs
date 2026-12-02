@@ -68,9 +68,11 @@ fn append_dir<W: Write>(
 
     for entry in entries {
         let path = entry.path();
-        let relative = path
-            .strip_prefix(root)
-            .expect("walk stays under the cave root");
+        // The walk starts at `root` and joins entry names, so every path is
+        // under it; one that is not is skipped rather than archived.
+        let Ok(relative) = path.strip_prefix(root) else {
+            continue;
+        };
         if is_excluded(relative) {
             continue;
         }

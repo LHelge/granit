@@ -112,6 +112,10 @@ struct Rules {
     rules: Vec<(Scope, Token)>,
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "the scope names are the constants above, none with more atoms than a scope holds"
+)]
 static PARSED_RULES: LazyLock<Rules> = LazyLock::new(|| {
     let scope = |name: &str| Scope::new(name).expect("a valid scope");
     Rules {

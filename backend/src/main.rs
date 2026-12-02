@@ -85,6 +85,10 @@ async fn run(args: Args) -> Result<(), ServerError> {
     }
 }
 
+#[expect(
+    clippy::print_stderr,
+    reason = "a failed command is reported on the operator's terminal, logging or not"
+)]
 #[tokio::main]
 async fn main() {
     tracing_subscriber::fmt()

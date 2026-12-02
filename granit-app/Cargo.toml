@@ -7,6 +7,9 @@ authors = ["LHelge"]
 edition = "2021"
 publish = false
 
+[lints]
+workspace = true
+
 # The binary is `granit`, which also names the packages cargo-packager makes.
 # The bundle id is `se.lhelge.granit` and the product name `Granit` (see
 # `host::APP_ID`).

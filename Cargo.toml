@@ -9,6 +9,22 @@ resolver = "2"
 version = "0.15.0"
 license = "MIT OR Apache-2.0"
 
+# The mechanical half of `.claude/rules/rust.md`. Warnings, which CI's
+# `-D warnings` turns into errors; `clippy.toml` lets tests unwrap and print.
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+allow_attributes = "warn"
+allow_attributes_without_reason = "warn"
+
 # Release binaries ship without their symbol table: about 21 MB less for the
 # GPUI app (86 MB to 65 MB on macOS).
 [profile.release]

@@ -350,12 +350,21 @@ fn render_core(
         }
         // Resolve wiki-links against the cave
         Event::Start(Tag::Link {
-            link_type: LinkType::WikiLink { .. },
+            link_type: link_type @ LinkType::WikiLink { .. },
             dest_url,
-            title: _,
+            title,
             id,
         }) => {
-            let lookup = lookup.expect("ENABLE_WIKILINKS set only when lookup is Some");
+            // Wiki-links are parsed only with a lookup, so this passes
+            // nothing through in practice.
+            let Some(lookup) = lookup else {
+                return vec![Event::Start(Tag::Link {
+                    link_type,
+                    dest_url,
+                    title,
+                    id,
+                })];
+            };
             if let Some(href) = lookup(&dest_url) {
                 // The href may carry a `#anchor` fragment; the backlink graph is
                 // note-level, so record only the note slug.

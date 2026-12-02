@@ -59,8 +59,9 @@ fn ensure_folder(nodes: &mut Vec<TreeNode>, parts: &[&str], depth: usize) {
     if depth >= parts.len() {
         return;
     }
-    let children = folder_children(nodes, parts, depth);
-    ensure_folder(children, parts, depth + 1);
+    if let Some(children) = folder_children(nodes, parts, depth) {
+        ensure_folder(children, parts, depth + 1);
+    }
 }
 
 fn insert_node(nodes: &mut Vec<TreeNode>, parts: &[&str], depth: usize, meta: DocumentMeta) {
@@ -68,36 +69,33 @@ fn insert_node(nodes: &mut Vec<TreeNode>, parts: &[&str], depth: usize, meta: Do
         nodes.push(TreeNode::Note(meta));
         return;
     }
-    let children = folder_children(nodes, parts, depth);
-    insert_node(children, parts, depth + 1, meta);
+    if let Some(children) = folder_children(nodes, parts, depth) {
+        insert_node(children, parts, depth + 1, meta);
+    }
 }
 
 /// Return the children of the folder `parts[depth]` at this level, appending
-/// a new empty folder node when it does not exist yet.
+/// a new empty folder node when it does not exist yet. Always `Some`; the
+/// `Option` only saves matching the node a second time.
 fn folder_children<'a>(
     nodes: &'a mut Vec<TreeNode>,
     parts: &[&str],
     depth: usize,
-) -> &'a mut Vec<TreeNode> {
+) -> Option<&'a mut Vec<TreeNode>> {
     let folder_name = parts[depth];
-    let ix = match nodes
-        .iter()
-        .position(|n| matches!(n, TreeNode::Folder { name, .. } if name == folder_name))
-    {
-        Some(ix) => ix,
-        None => {
-            nodes.push(TreeNode::Folder {
-                name: folder_name.to_string(),
-                path: parts[0..=depth].join("/"),
-                children: Vec::new(),
-            });
-            nodes.len() - 1
-        }
-    };
-    match &mut nodes[ix] {
-        TreeNode::Folder { children, .. } => children,
-        TreeNode::Note(_) => unreachable!("position matched a folder"),
+    let is_this_folder =
+        |node: &TreeNode| matches!(node, TreeNode::Folder { name, .. } if name == folder_name);
+    if !nodes.iter().any(is_this_folder) {
+        nodes.push(TreeNode::Folder {
+            name: folder_name.to_string(),
+            path: parts[0..=depth].join("/"),
+            children: Vec::new(),
+        });
     }
+    nodes.iter_mut().find_map(|node| match node {
+        TreeNode::Folder { name, children, .. } if name == folder_name => Some(children),
+        _ => None,
+    })
 }
 
 /// What a tree item id refers to.

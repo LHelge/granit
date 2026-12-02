@@ -4,6 +4,9 @@ version.workspace = true
 license.workspace = true
 edition = "2021"
 
+[lints]
+workspace = true
+
 [dependencies]
 chrono = { version = "0.4.45", features = ["serde"] }
 icondata_core = "0.1.0"

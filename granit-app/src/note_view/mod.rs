@@ -244,17 +244,14 @@ pub fn bind_keys(cx: &mut App) {
 
 /// Where to put the caret (and the viewport) in a note.
 ///
-/// Links reveal anchors; `Line` and `Offset` are for the panels that open a
-/// note at a match (search, todos).
+/// Links reveal anchors; `Line` is for the panels that open a note at a
+/// match (search, todos).
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub enum Reveal {
     /// The heading that declares `{#id}`.
     Anchor(String),
     /// The start of a 0-based line.
     Line(usize),
-    /// A byte offset into the body.
-    Offset(usize),
 }
 
 impl Reveal {
@@ -264,7 +261,6 @@ impl Reveal {
         match self {
             Reveal::Anchor(id) => Markdown::link_spans(text).anchor_offset(id),
             Reveal::Line(line) => Some(wiki_links::line_offset(text, *line)),
-            Reveal::Offset(offset) => Some((*offset).min(text.len())),
         }
     }
 }

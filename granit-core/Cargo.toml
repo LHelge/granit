@@ -6,6 +6,9 @@ description = "Host-agnostic core of Granit: caves, markdown, the AI agent and b
 authors = ["LHelge"]
 edition = "2021"
 
+[lints]
+workspace = true
+
 # No UI dependency, directly or transitively: the desktop app (`granit-app`)
 # links this crate and adds its own UI glue.
 [dependencies]

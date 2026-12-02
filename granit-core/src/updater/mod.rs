@@ -239,7 +239,7 @@ fn detect_install(_exe: &Path) -> Option<Install> {
 
 /// The app bundle an executable runs from: `X.app` of
 /// `X.app/Contents/MacOS/<exe>`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", test))]
 pub(crate) fn bundle_of(exe: &Path) -> Option<PathBuf> {
     let macos = exe.parent()?;
     let contents = macos.parent()?;
