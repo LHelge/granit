@@ -178,7 +178,9 @@ pub fn check_delete(cave: &SharedCave, tool: &str, args: &str) -> DeleteCheck {
     };
     match subject {
         Ok(subject) => DeleteCheck::Ask(subject),
-        Err(CaveError::NotFound(_) | CaveError::InvalidName(_)) => DeleteCheck::Proceed,
+        Err(CaveError::NotFound(_) | CaveError::FolderNotFound(_) | CaveError::InvalidName(_)) => {
+            DeleteCheck::Proceed
+        }
         Err(error) => {
             let what = if tool == "delete_note" {
                 "note"

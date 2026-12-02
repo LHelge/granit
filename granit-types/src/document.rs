@@ -52,6 +52,20 @@ pub struct DocumentMeta {
     pub description: Option<String>,
 }
 
+impl DocumentMeta {
+    /// Metadata with only the slug and the relative path set; the optional
+    /// fields start `None`.
+    pub fn new(slug: impl Into<String>, relative_path: impl Into<String>) -> Self {
+        Self {
+            slug: slug.into(),
+            relative_path: relative_path.into(),
+            icon: None,
+            favorite: None,
+            description: None,
+        }
+    }
+}
+
 /// Full document content (note or template) returned when reading.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Document {

@@ -1,6 +1,6 @@
 use super::helpers::{
-    ensure_md_extension, normalize_note_name, template_meta_from_path, template_meta_with_icon,
-    validate_folder_path, validate_name, write_atomic, write_new,
+    ensure_md_extension, normalize_note_name, numbered_name, template_meta_from_path,
+    template_meta_with_icon, validate_folder_path, validate_name, write_atomic, write_new,
 };
 use super::{Cave, CaveError};
 use crate::calendar::{day_slug, slug_date};
@@ -17,27 +17,15 @@ impl Cave {
         validate_name(name)?;
 
         let templates_dir = self.ensure_templates_dir()?;
-        let base_filename = ensure_md_extension(name);
-
-        let (filename, slug) = if name == "untitled" && self.templates.contains_key("untitled") {
-            let mut n = 2u32;
-            loop {
-                let candidate_slug = format!("untitled-{n}");
-                let candidate_file = format!("{candidate_slug}.md");
-                if !self.templates.contains_key(&candidate_slug) {
-                    break (candidate_file, candidate_slug);
-                }
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| CaveError::SlugExhausted("untitled".into()))?;
-            }
+        let slug = if name == "untitled" {
+            numbered_name(name, |candidate| self.templates.contains_key(candidate))?
         } else if self.templates.contains_key(name) {
-            return Err(CaveError::TemplateAlreadyExists(base_filename));
+            return Err(CaveError::TemplateAlreadyExists(ensure_md_extension(name)));
         } else {
-            (base_filename, name.to_string())
+            name.to_string()
         };
 
-        let final_path = templates_dir.join(&filename);
+        let final_path = templates_dir.join(ensure_md_extension(&slug));
         let initial_content = crate::markdown::Markdown::new_note();
         write_new(&final_path, &initial_content)?;
         self.templates.insert(slug, final_path.clone());
@@ -56,13 +44,19 @@ impl Cave {
         Ok(templates)
     }
 
+    /// The path of the template `slug`: [`CaveError::InvalidName`] for a
+    /// name that is no template name, [`CaveError::TemplateNotFound`] when
+    /// there is no such template.
+    fn template_path(&self, slug: &str) -> Result<&PathBuf, CaveError> {
+        validate_name(slug)?;
+        self.templates
+            .get(slug)
+            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))
+    }
+
     /// Read a template by slug.
     pub fn read_template(&self, slug: &str) -> Result<Document, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .templates
-            .get(slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))?;
+        let abs_path = self.template_path(slug)?;
 
         let raw = std::fs::read_to_string(abs_path)?;
         let md = crate::markdown::Markdown::new(&raw);
@@ -77,21 +71,12 @@ impl Cave {
 
     /// Read the raw file content of a template (including frontmatter).
     pub fn read_template_raw(&self, slug: &str) -> Result<String, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .templates
-            .get(slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))?;
-        Ok(std::fs::read_to_string(abs_path)?)
+        Ok(std::fs::read_to_string(self.template_path(slug)?)?)
     }
 
     /// Save new content to an existing template (looked up by slug).
     pub fn save_template(&self, slug: &str, content: &str) -> Result<DocumentMeta, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .templates
-            .get(slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))?;
+        let abs_path = self.template_path(slug)?;
 
         let existing_raw = std::fs::read_to_string(abs_path)?;
         let updated =
@@ -106,14 +91,7 @@ impl Cave {
 
     /// Delete a template by slug.
     pub fn delete_template(&mut self, slug: &str) -> Result<(), CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .templates
-            .get(slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))?
-            .clone();
-
-        std::fs::remove_file(&abs_path)?;
+        std::fs::remove_file(self.template_path(slug)?)?;
         self.templates.remove(slug);
         Ok(())
     }
@@ -132,11 +110,7 @@ impl Cave {
             return self.read_template(old_slug).map(|template| template.meta);
         }
 
-        let old_abs = self
-            .templates
-            .get(old_slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(old_slug.to_string()))?
-            .clone();
+        let old_abs = self.template_path(old_slug)?.clone();
 
         let new_filename = ensure_md_extension(new_name);
         let new_abs = old_abs
@@ -164,11 +138,7 @@ impl Cave {
         slug: &str,
         edit: super::HeaderEdit,
     ) -> Result<DocumentMeta, CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .templates
-            .get(slug)
-            .ok_or_else(|| CaveError::TemplateNotFound(slug.to_string()))?;
+        let abs_path = self.template_path(slug)?;
         let raw = std::fs::read_to_string(abs_path)?;
         let md = crate::markdown::Markdown::new(&raw);
         let changes = match edit {
@@ -192,8 +162,11 @@ impl Cave {
         Ok(crate::markdown::Markdown::new(&raw).body().to_string())
     }
 
-    /// The body of the template `template_slug` rendered for the note
-    /// `note_slug` (see [`render_template_body`]).
+    /// The body of the template `template_slug` rendered with Tera for the
+    /// note `note_slug`. The template gets `slug` (the note's name) always,
+    /// and, when the note is named after a date (`YYYY-MM-DD`), `date`,
+    /// `tomorrow`, `yesterday`, `year`, `month`, `day`, `weekday` and
+    /// `weekday_short` (see [`render_template_body`]).
     pub fn render_note_template(
         &self,
         template_slug: &str,

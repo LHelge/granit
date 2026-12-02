@@ -9,7 +9,7 @@
 //! `set_*_description` and `rename_*` splice only the body or the one key
 //! they change and keep everything else byte for byte, comments included.
 
-use super::helpers::{normalize_note_name, validate_name, write_atomic, write_new};
+use super::helpers::{normalize_note_name, numbered_name, validate_name, write_atomic, write_new};
 use super::{Cave, CaveError};
 use crate::markdown::{locate_frontmatter, split_frontmatter, Markdown};
 use chrono::Datelike;
@@ -54,21 +54,15 @@ fn validate_skill_name(name: &str) -> Result<(), CaveError> {
 
 fn skill_meta(name: &str, description: Option<String>) -> DocumentMeta {
     DocumentMeta {
-        slug: name.to_string(),
-        relative_path: format!(".granit/agent/skills/{name}/SKILL.md"),
-        icon: None,
-        favorite: None,
         description,
+        ..DocumentMeta::new(name, format!(".granit/agent/skills/{name}/SKILL.md"))
     }
 }
 
 fn task_meta(name: &str, description: Option<String>) -> DocumentMeta {
     DocumentMeta {
-        slug: name.to_string(),
-        relative_path: format!(".granit/agent/tasks/{name}.md"),
-        icon: None,
-        favorite: None,
         description,
+        ..DocumentMeta::new(name, format!(".granit/agent/tasks/{name}.md"))
     }
 }
 
@@ -278,17 +272,8 @@ impl Cave {
     /// untitled notes and templates; any other existing name is an error.
     pub fn create_skill(&mut self, name: &str) -> Result<DocumentMeta, CaveError> {
         validate_skill_name(name)?;
-        let name = &if name == "untitled-skill" && self.skills.contains_key(name) {
-            let mut n = 2u32;
-            loop {
-                let candidate = format!("untitled-skill-{n}");
-                if !self.skills.contains_key(&candidate) {
-                    break candidate;
-                }
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| CaveError::SlugExhausted("untitled-skill".into()))?;
-            }
+        let name = &if name == "untitled-skill" {
+            numbered_name(name, |candidate| self.skills.contains_key(candidate))?
         } else if self.skills.contains_key(name) {
             return Err(CaveError::SkillAlreadyExists(name.to_string()));
         } else {
@@ -440,17 +425,8 @@ impl Cave {
         let name = normalize_note_name(name);
         validate_name(name)?;
 
-        let name = &if name == "untitled-task" && self.tasks.contains_key(name) {
-            let mut n = 2u32;
-            loop {
-                let candidate = format!("untitled-task-{n}");
-                if !self.tasks.contains_key(&candidate) {
-                    break candidate;
-                }
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| CaveError::SlugExhausted("untitled-task".into()))?;
-            }
+        let name = &if name == "untitled-task" {
+            numbered_name(name, |candidate| self.tasks.contains_key(candidate))?
         } else if self.tasks.contains_key(name) {
             return Err(CaveError::TaskAlreadyExists(name.to_string()));
         } else {

@@ -21,9 +21,9 @@ pub use folders::{path_in_folder, same_folder, FolderContents};
 use granit_types::AppConfig;
 pub use header::{normalize_tag, normalize_tags, DocumentHeader, HeaderEdit};
 pub use helpers::write_atomic;
-use helpers::{ensure_md_extension, validate_folder_path};
+use helpers::{ensure_md_extension, numbered_name, validate_folder_path, validate_name};
 pub use helpers::{Document, DocumentMeta};
-pub use images::{ImageCopy, NewImage, PendingCopy, SavedImage};
+pub use images::{ImageCopy, NewImage, SavedImage};
 pub use listing::{NoteFilter, NoteListEntry, NoteListing, NoteSort};
 pub use notes::{append_to_body, BrokenLink};
 pub use pending::{
@@ -146,8 +146,7 @@ impl Cave {
             .lookup_slug(slug)
             .and_then(|slug| self.notes.get(slug))
             .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
-        let relative = self.relative_path(abs);
-        Ok(!path_in_folder(&relative.to_string_lossy(), brain))
+        Ok(!path_in_folder(&self.slash_path(abs), brain))
     }
 
     /// Populate the in-memory indexes (notes, backlinks, templates) by
@@ -208,6 +207,8 @@ impl Cave {
         self.agent_dir().join("tasks")
     }
 
+    /// Create `.granit/` and, when the cave has no config yet, write the
+    /// default one; an existing config is left as it is.
     pub fn ensure_config(&self) -> Result<(), CaveError> {
         std::fs::create_dir_all(self.path.join(".granit"))?;
 
@@ -260,6 +261,8 @@ impl Cave {
         }
     }
 
+    /// Write `config` atomically to the cave's `.granit/config.yml`, without
+    /// its `active_cave` (which is never stored in a cave).
     pub fn save_config(&self, config: &AppConfig) -> Result<(), CaveError> {
         let mut stored = config.clone();
         stored.active_cave = None;
@@ -391,7 +394,14 @@ impl Cave {
     /// (`""` for the cave root). Used as the base for resolving relative
     /// image sources when rendering a file that lives in that directory.
     pub fn relative_dir(&self, abs_dir: &Path) -> String {
-        self.relative_path(abs_dir)
+        self.slash_path(abs_dir)
+    }
+
+    /// The file or folder `abs` as a cave-relative path joined with forward
+    /// slashes on every platform (`""` for the cave root), as
+    /// [`DocumentMeta::relative_path`] holds it.
+    fn slash_path(&self, abs: &Path) -> String {
+        self.relative_path(abs)
             .components()
             .filter_map(|c| match c {
                 std::path::Component::Normal(s) => Some(s.to_string_lossy().into_owned()),
@@ -404,10 +414,7 @@ impl Cave {
     /// Cave-relative directory containing the note `slug`, for image
     /// resolution. See [`Cave::relative_dir`].
     pub fn note_dir(&self, slug: &str) -> Result<String, CaveError> {
-        let abs = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
+        let abs = self.note_path(slug)?;
         Ok(self.relative_dir(abs.parent().unwrap_or(&self.path)))
     }
 
@@ -513,17 +520,8 @@ impl Cave {
 
     /// Resolve the slug for a new note, handling `"untitled"` auto-numbering.
     fn resolve_new_slug(&self, name: &str) -> Result<String, CaveError> {
-        if name == "untitled" && self.slug_taken("untitled") {
-            let mut n = 2u32;
-            loop {
-                let candidate_slug = format!("untitled-{n}");
-                if !self.slug_taken(&candidate_slug) {
-                    return Ok(candidate_slug);
-                }
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| CaveError::SlugExhausted("untitled".into()))?;
-            }
+        if name == "untitled" {
+            numbered_name(name, |candidate| self.slug_taken(candidate))
         } else if self.slug_taken(name) {
             Err(CaveError::AlreadyExists(ensure_md_extension(name)))
         } else {
@@ -540,18 +538,60 @@ impl Cave {
         daily_config: Option<&AppConfig>,
     ) -> Result<PathBuf, CaveError> {
         if let Some(f) = folder {
-            validate_folder_path(f)?;
-            let d = self.path.join(f);
-            if !d.is_dir() {
-                return Err(CaveError::NotFound(f.to_string_lossy().into_owned()));
-            }
-            self.check_containment(&d)?;
-            Ok(d)
+            self.existing_folder(f)
         } else if let Some(config) = daily_config {
             self.daily_folder(&config.daily_note_folder)
         } else {
             Ok(self.path.clone())
         }
+    }
+
+    /// The absolute path of the existing folder `rel` (relative to the cave
+    /// root): [`CaveError::InvalidName`] for a path that is not a plain
+    /// relative folder path (see [`validate_folder_path`]) or that leads out
+    /// of the cave, [`CaveError::FolderNotFound`] when no directory is there.
+    fn existing_folder(&self, rel: &Path) -> Result<PathBuf, CaveError> {
+        validate_folder_path(rel)?;
+        let abs = self.path.join(rel);
+        if !abs.is_dir() {
+            return Err(CaveError::FolderNotFound(
+                rel.to_string_lossy().into_owned(),
+            ));
+        }
+        self.check_containment(&abs)?;
+        Ok(abs)
+    }
+
+    /// The path of the note `slug`, as indexed (the exact slug, not matched
+    /// case-insensitively): [`CaveError::InvalidName`] for a name that is no
+    /// note name, [`CaveError::NotFound`] when there is no such note.
+    fn note_path(&self, slug: &str) -> Result<&PathBuf, CaveError> {
+        validate_name(slug)?;
+        self.notes
+            .get(slug)
+            .ok_or_else(|| CaveError::NotFound(slug.to_string()))
+    }
+
+    /// The metadata of the note at `abs`: its slug and cave-relative path,
+    /// without reading the file.
+    fn note_meta(&self, abs: &Path) -> DocumentMeta {
+        let slug = abs
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        DocumentMeta::new(slug, self.slash_path(abs))
+    }
+
+    /// [`Cave::note_meta`] with the icon and favorite flag read from the
+    /// note's frontmatter; a file that cannot be read leaves them `None`.
+    fn note_meta_with_frontmatter(&self, abs: &Path) -> DocumentMeta {
+        let mut meta = self.note_meta(abs);
+        if let Ok(raw) = std::fs::read_to_string(abs) {
+            let md = crate::markdown::Markdown::new(&raw);
+            meta.icon = md.icon();
+            meta.favorite = md.favorite();
+        }
+        meta
     }
 
     /// Verify that `abs_path` is contained within the cave root by comparing
@@ -798,6 +838,57 @@ mod tests {
             cave.note_dir("missing"),
             Err(CaveError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn note_meta_has_the_stem_and_a_slash_joined_relative_path() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("folder/sub")).unwrap();
+        std::fs::write(
+            dir.path().join("folder/sub/bar.md"),
+            "---\nicon: Star\nfavorite: true\n---\n",
+        )
+        .unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        let abs = dir.path().join("folder").join("sub").join("bar.md");
+
+        let meta = cave.note_meta(&abs);
+        assert_eq!(meta.slug, "bar");
+        assert_eq!(meta.relative_path, "folder/sub/bar.md");
+        assert!(meta.icon.is_none() && meta.favorite.is_none());
+
+        let meta = cave.note_meta_with_frontmatter(&abs);
+        assert_eq!(meta.icon.as_deref(), Some("Star"));
+        assert_eq!(meta.favorite, Some(true));
+        // A file that cannot be read leaves the frontmatter fields unset.
+        let missing = cave.note_meta_with_frontmatter(&dir.path().join("gone.md"));
+        assert_eq!(missing.relative_path, "gone.md");
+        assert!(missing.icon.is_none());
+    }
+
+    #[test]
+    fn existing_folder_refuses_a_file_a_missing_folder_and_an_escape() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        std::fs::write(dir.path().join("file.md"), "").unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        assert_eq!(
+            cave.existing_folder(Path::new("sub")).unwrap(),
+            dir.path().join("sub")
+        );
+        for missing in ["file.md", "nope"] {
+            assert!(matches!(
+                cave.existing_folder(Path::new(missing)),
+                Err(CaveError::FolderNotFound(_))
+            ));
+        }
+        for invalid in ["..", "../x", ".hidden", ""] {
+            assert!(matches!(
+                cave.existing_folder(Path::new(invalid)),
+                Err(CaveError::InvalidName(_))
+            ));
+        }
     }
 
     // ── resolve_slug / lookup_slug ─────────────────────────────────────────

@@ -11,7 +11,9 @@
 //! template starts as [`STARTER_CSS`], which imports the built-in one and
 //! lists the properties to override.
 
-use super::helpers::{template_meta_from_path, validate_name, write_atomic, write_new};
+use super::helpers::{
+    numbered_name, template_meta_from_path, validate_name, write_atomic, write_new,
+};
 use super::{Cave, CaveError};
 use granit_types::{Document, DocumentMeta};
 use std::collections::HashMap;
@@ -145,17 +147,8 @@ impl Cave {
         let dir = self.presentations_dir();
         std::fs::create_dir_all(&dir)?;
 
-        let slug = if name == "untitled" && self.presentations.contains_key("untitled") {
-            let mut n = 2u32;
-            loop {
-                let candidate = format!("untitled-{n}");
-                if !self.presentations.contains_key(&candidate) {
-                    break candidate;
-                }
-                n = n
-                    .checked_add(1)
-                    .ok_or_else(|| CaveError::SlugExhausted("untitled".into()))?;
-            }
+        let slug = if name == "untitled" {
+            numbered_name(name, |candidate| self.presentations.contains_key(candidate))?
         } else if self.presentations.contains_key(name) {
             return Err(CaveError::PresentationAlreadyExists(css_filename(name)));
         } else {

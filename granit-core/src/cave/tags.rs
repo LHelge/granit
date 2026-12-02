@@ -1,4 +1,3 @@
-use super::helpers::note_meta_with_frontmatter;
 use super::{Cave, CaveError};
 use granit_types::TagMap;
 use std::collections::BTreeMap;
@@ -22,8 +21,7 @@ impl Cave {
                 if note_tags.is_empty() {
                     continue;
                 }
-                let rel = self.relative_path(abs_path);
-                let meta = note_meta_with_frontmatter(&rel, abs_path);
+                let meta = self.note_meta_with_frontmatter(abs_path);
                 for tag in note_tags {
                     tags.entry(tag).or_default().push(meta.clone());
                 }

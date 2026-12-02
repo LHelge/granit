@@ -1,15 +1,16 @@
 ---
 id: duj.4n
 title: Share the cave's repeated lookups, name numbering and folder checks
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:03.288254770Z"
-updated: "2026-12-02T20:19:03.288254770Z"
+updated: "2026-12-02T22:09:57.105813502Z"
 tags:
   - backend
 depends_on:
   - duj.ng
   - duj.z6
+attempts: 1
 ---
 
 ## Summary

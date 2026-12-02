@@ -360,10 +360,7 @@ impl Cave {
                 Ok((dir, Some(folder.to_string())))
             }
             None => {
-                let note = self
-                    .notes
-                    .get(slug)
-                    .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
+                let note = self.note_path(slug)?;
                 let dir = note.parent().unwrap_or(&self.path).to_path_buf();
                 Ok((dir, None))
             }
