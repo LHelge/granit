@@ -260,7 +260,7 @@ impl Reveal {
     /// note does not declare.
     fn offset_in(&self, text: &str) -> Option<usize> {
         match self {
-            Reveal::Anchor(id) => Markdown::link_spans(text).anchor_offset(id),
+            Reveal::Anchor(id) => Markdown::body_only(text).link_spans().anchor_offset(id),
             Reveal::Line(line) => Some(wiki_links::line_offset(text, *line)),
         }
     }

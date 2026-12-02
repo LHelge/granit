@@ -20,7 +20,7 @@ use gpui::{
 };
 use gpui_kit::component::ActiveTheme;
 use granit_core::cave::{CaveError, ResolvedLink};
-use granit_core::markdown::{LinkSpans, Markdown};
+use granit_core::markdown::LinkSpans;
 use log::warn;
 use zorite_editor::Diagnostic;
 use zorite_markdown::syntax::LinkHit;
@@ -106,7 +106,7 @@ impl TagCompletion {
 
 /// What is being completed at `cursor`: the `[[` link being typed, else
 /// the `> [!` alert marker, else the inline `#tag` (the core's
-/// [`Markdown::tag_query`]), with its start offset and the typed query.
+/// [`LinkSpans::tag_query`]), with its start offset and the typed query.
 fn completion_query(
     text: &str,
     spans: &LinkSpans,
@@ -118,7 +118,8 @@ fn completion_query(
     if let Some(query) = alerts::alert_query(text, spans, cursor) {
         return Some((CompletionKind::Alert, query.start, query.typed));
     }
-    Markdown::tag_query(text, spans, cursor)
+    spans
+        .tag_query(text, cursor)
         .map(|query| (CompletionKind::Tag, query.start, query.typed))
 }
 
@@ -201,7 +202,8 @@ impl NoteView {
         if self.links_are_placeholders() {
             return Vec::new();
         }
-        self.links.broken_ranges(&Markdown::link_spans(text))
+        self.links
+            .broken_ranges(&granit_core::markdown::Markdown::body_only(text).link_spans())
     }
 
     /// Open, refilter or close the popup for the caret's position. Only a
@@ -384,7 +386,7 @@ impl NoteView {
                 CompletionKind::Alert => {
                     alerts::completion_edit(completion.start, cursor, &item.label)
                 }
-                CompletionKind::Tag => match Markdown::tag_query(text, &spans, cursor) {
+                CompletionKind::Tag => match spans.tag_query(text, cursor) {
                     Some(query) => tags::completion_edit(&query, &item.label),
                     None => return false,
                 },

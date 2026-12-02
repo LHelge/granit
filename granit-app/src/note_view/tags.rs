@@ -1,7 +1,7 @@
 //! Inline `#tag` completion: typing `#` and the start of a name offers the
 //! cave's tags (`Cave::tag_counts`, frontmatter and inline alike) in the
 //! `[[` popup of [`super::links`]. Where a tag is being typed is the core's
-//! [`Markdown::tag_query`](granit_core::markdown::Markdown::tag_query), so
+//! [`LinkSpans::tag_query`](granit_core::markdown::LinkSpans::tag_query), so
 //! the popup opens only where the core would see a tag. Kept free of GPUI.
 
 use std::ops::Range;

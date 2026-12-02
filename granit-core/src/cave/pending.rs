@@ -331,8 +331,9 @@ impl PendingEdits {
         }
         for entry in self.entries.values_mut() {
             for text in [&mut entry.base, &mut entry.proposed] {
-                if let Some(updated) = crate::markdown::Markdown::rename_wiki_links(text, from, to)
-                {
+                let renamed =
+                    crate::markdown::Markdown::body_only(text).rename_wiki_links(from, to);
+                if let Some(updated) = renamed {
                     *text = updated;
                 }
             }

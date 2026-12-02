@@ -340,7 +340,7 @@ impl CaveVectorIndex {
                     if index.is_cancelled() {
                         return Ok(None);
                     }
-                    let passages = Markdown::passages(&body);
+                    let passages = Markdown::body_only(&body).passages();
                     split.push((slug, mtime, passages));
                 }
                 Ok::<_, CaveError>(Some((current_slugs, split)))
@@ -470,7 +470,7 @@ impl CaveVectorIndex {
                     Ok(Some((mtime, cave.read_note(&slug)?.content)))
                 })?;
                 Ok::<_, CaveError>(
-                    note.map(|(mtime, content)| (mtime, Markdown::passages(&content))),
+                    note.map(|(mtime, content)| (mtime, Markdown::body_only(&content).passages())),
                 )
             }
         })

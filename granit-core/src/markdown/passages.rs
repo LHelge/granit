@@ -74,11 +74,11 @@ impl Section {
 }
 
 impl Markdown<'_> {
-    /// Split `body` (a note body, frontmatter excluded) into passages of at
-    /// most [`PASSAGE_WORDS`] words, in document order (see the module
-    /// docs). A body without text has none.
-    pub fn passages(body: &str) -> Vec<Passage> {
-        Splitter::new(body).run()
+    /// Split the body into passages of at most [`PASSAGE_WORDS`] words, in
+    /// document order (see the module docs); their lines count in the body.
+    /// A body without text has none.
+    pub fn passages(&self) -> Vec<Passage> {
+        Splitter::new(self.body()).run()
     }
 }
 
@@ -122,7 +122,7 @@ impl<'a> Splitter<'a> {
 
     /// The section tree of the body's top-level blocks.
     fn sections(&self) -> Section {
-        let headings = Markdown::headings(self.body);
+        let headings = Markdown::body_only(self.body).headings();
         // The sections under headings still open, innermost last; text
         // before the first heading belongs to `root`.
         let mut root = Section::default();
@@ -332,6 +332,10 @@ fn word_ranges(text: &str) -> Vec<Range<usize>> {
 mod tests {
     use super::*;
 
+    fn passages_of(body: &str) -> Vec<Passage> {
+        Markdown::body_only(body).passages()
+    }
+
     fn words(n: usize, word: &str) -> String {
         vec![word; n].join(" ")
     }
@@ -346,7 +350,7 @@ mod tests {
     #[test]
     fn a_short_note_is_one_passage() {
         let body = "# Volvo\n\nIntro.\n\n## Service\n\nOil every year.\n";
-        let passages = Markdown::passages(body);
+        let passages = passages_of(body);
         assert_eq!(passages.len(), 1);
         assert_eq!(passages[0].heading_path, vec!["Volvo".to_string()]);
         assert_eq!(passages[0].lines, 0..7);
@@ -355,8 +359,8 @@ mod tests {
 
     #[test]
     fn an_empty_note_has_no_passages() {
-        assert!(Markdown::passages("").is_empty());
-        assert!(Markdown::passages("\n\n   \n").is_empty());
+        assert!(passages_of("").is_empty());
+        assert!(passages_of("\n\n   \n").is_empty());
     }
 
     #[test]
@@ -368,7 +372,7 @@ mod tests {
             words(150, "brakes"),
             words(30, "tyres"),
         );
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(
             paths(&passages),
             vec![
@@ -394,7 +398,7 @@ mod tests {
             words(10, "b"),
             words(120, "c"),
         );
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         // The lone "# Car" and "## Empty" headings make no passage.
         assert_eq!(paths(&passages), vec!["Car > A", "Car > B", "Car > C"]);
         assert!(passages[1].text.starts_with("## B"));
@@ -409,7 +413,7 @@ mod tests {
             words(120, "two"),
             words(50, "three"),
         );
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(passages.len(), 2);
         assert_eq!(passages[0].lines, 0..1);
         assert_eq!(passages[1].lines, 2..5);
@@ -423,14 +427,14 @@ mod tests {
     fn a_huge_paragraph_is_cut_on_lines_and_a_huge_line_on_words() {
         let lines: Vec<String> = (0..10).map(|_| words(50, "line")).collect();
         let body = lines.join("\n");
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(passages.len(), 3);
         assert_eq!(passages[0].lines, 0..4);
         assert_eq!(passages[1].lines, 4..8);
         assert_eq!(passages[2].lines, 8..10);
 
         let body = format!("before\n\n{}\n", words(450, "word"));
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(passages.len(), 4, "before, then 200 + 200 + 50 words");
         assert_eq!(passages[0].text, "before");
         assert!(passages[1..].iter().all(|p| p.lines == (2..3)));
@@ -447,7 +451,7 @@ mod tests {
             words(150, "prose"),
             code.join("\n")
         );
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(passages.len(), 2);
         assert!(passages[1].text.starts_with("```rust") && passages[1].text.ends_with("After."));
 
@@ -455,16 +459,14 @@ mod tests {
             .map(|i| format!("let x{i} = 1; // a b c d e"))
             .collect();
         let body = format!("```rust\n{}\n```\n", big.join("\n"));
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert!(passages.len() > 1);
         assert!(passages
             .iter()
             .all(|p| count_words(&p.text) <= PASSAGE_WORDS));
         // A `#` line in a code block is no heading.
         let body = format!("```\n# not a heading\n{}\n```\n", words(250, "x"));
-        assert!(Markdown::passages(&body)
-            .iter()
-            .all(|p| p.heading_path.is_empty()));
+        assert!(passages_of(&body).iter().all(|p| p.heading_path.is_empty()));
     }
 
     #[test]
@@ -474,7 +476,7 @@ mod tests {
             words(150, "intro"),
             words(150, "service"),
         );
-        let passages = Markdown::passages(&body);
+        let passages = passages_of(&body);
         assert_eq!(paths(&passages), vec!["Volvo", "Volvo > Service"]);
         assert_eq!(passages[1].lines, 5..9);
         assert!(passages[1].text.starts_with("Service\n-------\n"));

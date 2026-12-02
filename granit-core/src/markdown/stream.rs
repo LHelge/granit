@@ -46,22 +46,23 @@ struct Container {
 }
 
 impl Markdown<'_> {
-    /// [`Markdown::link_spans`] of `text`, a text that is still growing, and
-    /// how much of it is settled (see [`StreamSpans::settled`]).
-    pub fn stream_spans(text: &str) -> StreamSpans {
+    /// [`Markdown::link_spans`] of the body, a text that is still growing,
+    /// and how much of it is settled (see [`StreamSpans::settled`]).
+    pub fn stream_spans(&self) -> StreamSpans {
         StreamSpans {
-            spans: Markdown::link_spans(text),
-            settled: settled_len(text),
+            spans: self.link_spans(),
+            settled: settled_len(self.body()),
         }
     }
 
     /// The line that closes a fenced code block left open at the end of
-    /// `text`, so that a line appended after it is no longer code: the
+    /// the body, so that a line appended after it is no longer code: the
     /// opening fence, indented like it (and inside the same blockquotes),
     /// on a line of its own. `None` when no fenced block is open, or when
     /// any appended line ends it anyway (a fence in a blockquote or list
     /// item ends with its container).
-    pub fn closing_fence(text: &str) -> Option<String> {
+    pub fn closing_fence(&self) -> Option<String> {
+        let text = self.body();
         let block = Parser::new_ext(text, link_options())
             .into_offset_iter()
             .filter_map(|(event, range)| {
@@ -75,7 +76,10 @@ impl Markdown<'_> {
             .filter(|block| block.end >= text.len())?;
         // The block reaches the end; its last line may have closed it.
         let probe = format!("{text}\nx");
-        if !Markdown::link_spans(&probe).in_code(probe.len() - 1) {
+        if !Markdown::body_only(&probe)
+            .link_spans()
+            .in_code(probe.len() - 1)
+        {
             return None;
         }
         let line_start = text[..block.start].rfind('\n').map_or(0, |nl| nl + 1);
@@ -186,9 +190,21 @@ fn may_become_table_header(text: &str, container: &Range<usize>, at: usize) -> b
 mod tests {
     use super::*;
 
+    fn stream_spans(text: &str) -> StreamSpans {
+        Markdown::body_only(text).stream_spans()
+    }
+
+    fn link_spans(text: &str) -> LinkSpans {
+        Markdown::body_only(text).link_spans()
+    }
+
+    fn closing_fence(text: &str) -> Option<String> {
+        Markdown::body_only(text).closing_fence()
+    }
+
     /// The prefix of `text` that is settled.
     fn settled(text: &str) -> &str {
-        &text[..Markdown::stream_spans(text).settled]
+        &text[..stream_spans(text).settled]
     }
 
     #[test]
@@ -248,7 +264,7 @@ mod tests {
         assert_eq!(settled(text), text);
         let text = "- item\n\n      [[x]]";
         assert_eq!(settled(text), text);
-        assert!(Markdown::stream_spans(text).spans.links.is_empty());
+        assert!(stream_spans(text).spans.links.is_empty());
     }
 
     /// The ranges of the links of `spans` that end within `len`.
@@ -278,14 +294,14 @@ mod tests {
             "`[[a]]`` [[b]] `` c\n\n![[embed]] \\[[x]] [[a\nb]]",
         ];
         for text in texts {
-            let full = Markdown::link_spans(text);
+            let full = link_spans(text);
             let mut boundaries: Vec<usize> = (0..=text.len())
                 .filter(|&ix| text.is_char_boundary(ix))
                 .collect();
             boundaries.dedup();
             for at in boundaries {
                 let prefix = &text[..at];
-                let stream = Markdown::stream_spans(prefix);
+                let stream = stream_spans(prefix);
                 let settled = stream.settled;
                 assert!(
                     stream
@@ -314,7 +330,7 @@ mod tests {
     /// Whether the `x` of `text` + `closing` + `x` is code.
     fn x_after_is_code(text: &str, closing: &str) -> bool {
         let probe = format!("{text}{closing}x");
-        Markdown::link_spans(&probe).in_code(probe.len() - 1)
+        link_spans(&probe).in_code(probe.len() - 1)
     }
 
     #[test]
@@ -325,11 +341,7 @@ mod tests {
             ("  ```\ncode\n```x", "\n  ```\n"),
             ("Text\n\n````\n```\n", "````\n"),
         ] {
-            assert_eq!(
-                Markdown::closing_fence(text).as_deref(),
-                Some(closing),
-                "{text:?}"
-            );
+            assert_eq!(closing_fence(text).as_deref(), Some(closing), "{text:?}");
             assert!(!x_after_is_code(text, closing), "{text:?}");
         }
         for text in [
@@ -339,7 +351,7 @@ mod tests {
             "    code",
             "> ```\n> q",
         ] {
-            assert_eq!(Markdown::closing_fence(text), None, "{text:?}");
+            assert_eq!(closing_fence(text), None, "{text:?}");
             assert!(!x_after_is_code(text, "\n"), "{text:?}");
         }
     }

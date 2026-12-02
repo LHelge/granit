@@ -79,8 +79,9 @@ impl Transcript {
     /// they are is granit-core's to say (`Markdown::fenced_block_starts`,
     /// `Markdown::link_destinations`), not a parser here.
     pub fn restored(source: String) -> Self {
-        let thoughts = Markdown::fenced_block_starts(&source, thought::THOUGHT);
-        let targets = Markdown::link_destinations(&source, WIKI_SCHEME);
+        let markdown = Markdown::body_only(&source);
+        let thoughts = markdown.fenced_block_starts(thought::THOUGHT);
+        let targets = markdown.link_destinations(WIKI_SCHEME);
         Self {
             source,
             thoughts,

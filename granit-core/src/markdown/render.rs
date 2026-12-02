@@ -6,10 +6,10 @@ use super::links::link_options;
 use super::Markdown;
 
 impl Markdown<'_> {
-    /// Parse a markdown string and return only the plain text content,
-    /// stripping all formatting, links, images, etc.
-    pub fn strip(md: &str) -> String {
-        let parser = Parser::new_ext(md, link_options());
+    /// The plain text content of the body, stripped of all formatting,
+    /// links, images, etc.
+    pub fn strip(&self) -> String {
+        let parser = Parser::new_ext(self.body(), link_options());
         let mut plain = String::new();
         for event in parser {
             if let Event::Text(text) | Event::Code(text) = event {
@@ -25,7 +25,7 @@ impl Markdown<'_> {
     /// stays one word), while block boundaries insert whitespace — unlike
     /// [`Markdown::strip`], which would fuse the last word of one block with
     /// the first word of the next.
-    pub fn word_count(&self) -> usize {
+    fn word_count(&self) -> usize {
         let mut plain = String::new();
         for event in Parser::new_ext(self.body(), link_options()) {
             match event {
@@ -72,7 +72,7 @@ pub struct DocumentStats {
     pub created_display: Option<String>,
     /// `modified_at` in local time, if present.
     pub modified_display: Option<String>,
-    /// Words in the plain-text body ([`Markdown::word_count`]).
+    /// Words in the plain-text body.
     pub word_count: usize,
     /// Estimated reading time in whole minutes (~200 wpm, rounded up).
     pub reading_minutes: usize,
@@ -159,7 +159,7 @@ impl Markdown<'_> {
     /// Wiki-links inside code spans/blocks are not links and are not returned.
     /// The same links the editor marks ([`Markdown::link_spans`]).
     pub fn wiki_link_targets(&self) -> Vec<String> {
-        Markdown::link_spans(self.body())
+        self.link_spans()
             .links
             .into_iter()
             .map(|link| link.target)
@@ -171,7 +171,7 @@ impl Markdown<'_> {
     /// These are the headings that act as wiki-link targets. Plain headings
     /// without an attribute carry no id and are not returned.
     pub fn anchor_ids(&self) -> Vec<String> {
-        Markdown::link_spans(self.body())
+        self.link_spans()
             .anchors
             .into_iter()
             .map(|anchor| anchor.id)
@@ -180,22 +180,26 @@ impl Markdown<'_> {
 }
 
 impl Markdown<'_> {
-    /// Rewrite every wiki-link whose target resolves (case-insensitively) to
-    /// `old_slug` so it points to `new_slug`, preserving any `|label`. Returns
-    /// `Some(rewritten)` if at least one link changed, else `None`.
+    /// Rewrite every wiki-link of the body whose target resolves
+    /// (case-insensitively) to `old_slug` so it points to `new_slug`,
+    /// preserving any `|label`. Returns the whole document, frontmatter
+    /// included, as `Some(rewritten)` if at least one link changed, else
+    /// `None`.
     ///
     /// Operates on raw bytes via pulldown-cmark offsets, so links inside code
-    /// spans/blocks (which are not real wiki-links) are left untouched. The
-    /// caller passes the full file content; frontmatter is irrelevant since it
-    /// never contains wiki-links, and splicing raw bytes preserves it verbatim.
-    pub fn rename_wiki_links(text: &str, old_slug: &str, new_slug: &str) -> Option<String> {
+    /// spans/blocks (which are not real wiki-links) are left untouched, and
+    /// every other byte is kept verbatim.
+    pub fn rename_wiki_links(&self, old_slug: &str, new_slug: &str) -> Option<String> {
         // Unicode-lowercase, matching `Cave::lookup_slug_in_notes`: a link like
         // `[[övningar]]` resolves to the note `Övningar`, so renaming that note
         // must rewrite it too — ASCII-only case folding would skip it and leave
         // a permanently broken link on disk.
         let old_lower = old_slug.to_lowercase();
 
-        let edits: Vec<(Range<usize>, String)> = Markdown::link_spans(text)
+        // The body is a tail slice of the raw document.
+        let body_offset = self.raw.len() - self.body().len();
+        let edits: Vec<(Range<usize>, String)> = self
+            .link_spans()
             .links
             .into_iter()
             .filter(|link| link.target.trim().to_lowercase() == old_lower)
@@ -204,7 +208,8 @@ impl Markdown<'_> {
                     Some(label) => format!("[[{new_slug}|{label}]]"),
                     None => format!("[[{new_slug}]]"),
                 };
-                (link.range, replacement)
+                let range = link.range.start + body_offset..link.range.end + body_offset;
+                (range, replacement)
             })
             .collect();
 
@@ -212,7 +217,7 @@ impl Markdown<'_> {
             return None;
         }
 
-        let mut out = text.to_string();
+        let mut out = self.raw.to_string();
         // Apply right-to-left so earlier byte ranges stay valid.
         for (range, replacement) in edits.into_iter().rev() {
             out.replace_range(range, &replacement);
@@ -701,49 +706,51 @@ mod tests {
 
     // ── rename_wiki_links ─────────────────────────────────────────────
 
+    fn rename_wiki_links(text: &str, old_slug: &str, new_slug: &str) -> Option<String> {
+        Markdown::body_only(text).rename_wiki_links(old_slug, new_slug)
+    }
+
     #[test]
     fn test_rename_wiki_links_bare() {
-        let out = Markdown::rename_wiki_links("See [[old]] here.", "old", "new").unwrap();
+        let out = rename_wiki_links("See [[old]] here.", "old", "new").unwrap();
         assert_eq!(out, "See [[new]] here.");
     }
 
     #[test]
     fn test_rename_wiki_links_preserves_label() {
-        let out = Markdown::rename_wiki_links("See [[old|My Label]].", "old", "new").unwrap();
+        let out = rename_wiki_links("See [[old|My Label]].", "old", "new").unwrap();
         assert_eq!(out, "See [[new|My Label]].");
     }
 
     #[test]
     fn test_rename_wiki_links_case_insensitive_target() {
-        let out = Markdown::rename_wiki_links("See [[Old]] here.", "old", "new").unwrap();
+        let out = rename_wiki_links("See [[Old]] here.", "old", "new").unwrap();
         assert_eq!(out, "See [[new]] here.");
     }
 
     #[test]
     fn test_rename_wiki_links_multiple_in_one_note() {
-        let out =
-            Markdown::rename_wiki_links("[[old]] and [[old|again]] and [[old]]", "old", "new")
-                .unwrap();
+        let out = rename_wiki_links("[[old]] and [[old|again]] and [[old]]", "old", "new").unwrap();
         assert_eq!(out, "[[new]] and [[new|again]] and [[new]]");
     }
 
     #[test]
     fn test_rename_wiki_links_only_matched_target() {
-        let out = Markdown::rename_wiki_links("[[old]] and [[other]]", "old", "new").unwrap();
+        let out = rename_wiki_links("[[old]] and [[other]]", "old", "new").unwrap();
         assert_eq!(out, "[[new]] and [[other]]");
     }
 
     #[test]
     fn test_rename_wiki_links_skips_code_block() {
         let input = "```\n[[old]]\n```\nthen [[old]]";
-        let out = Markdown::rename_wiki_links(input, "old", "new").unwrap();
+        let out = rename_wiki_links(input, "old", "new").unwrap();
         assert_eq!(out, "```\n[[old]]\n```\nthen [[new]]");
     }
 
     #[test]
     fn test_rename_wiki_links_skips_inline_code() {
         let input = "`[[old]]` and [[old]]";
-        let out = Markdown::rename_wiki_links(input, "old", "new").unwrap();
+        let out = rename_wiki_links(input, "old", "new").unwrap();
         assert_eq!(out, "`[[old]]` and [[new]]");
     }
 
@@ -751,21 +758,22 @@ mod tests {
     fn test_rename_wiki_links_case_insensitive_non_ascii_target() {
         // Resolution is Unicode-case-insensitive ([[övningar]] resolves to
         // note "Övningar"), so the rename rewrite must match the same way.
-        let out =
-            Markdown::rename_wiki_links("See [[övningar]] here.", "Övningar", "Träning").unwrap();
+        let out = rename_wiki_links("See [[övningar]] here.", "Övningar", "Träning").unwrap();
         assert_eq!(out, "See [[Träning]] here.");
     }
 
     #[test]
     fn test_rename_wiki_links_no_match_returns_none() {
-        assert!(Markdown::rename_wiki_links("See [[other]] here.", "old", "new").is_none());
-        assert!(Markdown::rename_wiki_links("No links at all.", "old", "new").is_none());
+        assert!(rename_wiki_links("See [[other]] here.", "old", "new").is_none());
+        assert!(rename_wiki_links("No links at all.", "old", "new").is_none());
     }
 
     #[test]
     fn test_rename_wiki_links_preserves_frontmatter_and_body() {
         let input = "---\ntags:\n- a\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nLink to [[old]].";
-        let out = Markdown::rename_wiki_links(input, "old", "new").unwrap();
+        let out = Markdown::new(input)
+            .rename_wiki_links("old", "new")
+            .unwrap();
         assert_eq!(
             out,
             "---\ntags:\n- a\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nLink to [[new]]."

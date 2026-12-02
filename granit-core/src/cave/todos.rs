@@ -18,7 +18,7 @@ fn note_todos(raw: &str) -> Vec<(usize, bool, String)> {
         .into_iter()
         .filter_map(|line| {
             let task = TaskLine::parse(lines.get(line.checked_sub(1)?)?)?;
-            Some((line, task.checked, Markdown::strip(task.text)))
+            Some((line, task.checked, Markdown::body_only(task.text).strip()))
         })
         .collect()
 }
@@ -161,7 +161,7 @@ impl Cave {
         // Replace the state character in the body.
         let at = line_start - body_start + task.state;
         let new_body = format!("{}{new_state}{}", &body[..at], &body[at + 1..]);
-        let updated = Markdown::rebuild(&raw, &new_body, None, None, None, None);
+        let updated = markdown.rebuild(&new_body, None, None, None, None);
         super::helpers::write_atomic(abs_path, updated)?;
         Ok(())
     }
