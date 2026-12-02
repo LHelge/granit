@@ -22,7 +22,9 @@ use std::path::PathBuf;
 
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
 use granit_core::backup::{BackupError, BackupInfo, RestoreRequest};
+use granit_core::cave::CaveError;
 use granit_types::{BackupConfig, BackupStage, RestoreStage, Secret};
+use tokio::task::JoinError;
 
 use crate::config_ops;
 use crate::host::Host;
@@ -64,7 +66,7 @@ pub enum BackupEvent {
     /// A view asks for a restore; the workspace runs it.
     RestoreRequested(RestoreRequest),
     /// A backup finished.
-    BackedUp(Result<BackupInfo, String>),
+    BackedUp(Result<BackupInfo, BackupOpsError>),
     /// A restore failed. A successful one opens the restored cave.
     RestoreFailed(RestoreFailed),
 }
@@ -110,11 +112,37 @@ impl BackupOps {
     }
 }
 
+/// Why a backup operation failed. Its messages hold no passphrase, key or
+/// URL: the core's [`BackupError`] keeps them out, and the settings error is
+/// about the config file.
+#[derive(Debug, thiserror::Error)]
+pub enum BackupOpsError {
+    /// Typed settings edits (the credentials among them) could not be saved.
+    #[error("Could not save the settings: {0}")]
+    Settings(#[from] CaveError),
+
+    #[error(transparent)]
+    Backup(#[from] BackupError),
+
+    /// The flow's task on the runtime panicked or was cancelled.
+    #[error("The backup task stopped: {0}")]
+    Task(#[from] JoinError),
+}
+
 /// Commit typed settings edits, so the flows read the credentials as shown.
-fn flush_settings(cx: &mut App) -> Result<(), String> {
-    config_ops::flush_config(cx)
-        .map(|_| ())
-        .map_err(|err| format!("Could not save the settings: {err}"))
+fn flush_settings(cx: &mut App) -> Result<(), BackupOpsError> {
+    config_ops::flush_config(cx)?;
+    Ok(())
+}
+
+/// Run `work` on the runtime and bring its result back to the foreground.
+fn run<T, Fut>(work: Fut, cx: &mut App) -> Task<Result<T, BackupOpsError>>
+where
+    T: Send + 'static,
+    Fut: std::future::Future<Output = Result<T, BackupError>> + Send + 'static,
+{
+    let handle = runtime::spawn(work);
+    cx.spawn(async move |_| Ok(handle.await??))
 }
 
 /// Run `work` on tokio with a progress callback, showing each stage as
@@ -125,7 +153,7 @@ fn run_with_progress<S, T, F, Fut>(
     stage: fn(S) -> Running,
     work: F,
     cx: &mut App,
-) -> Task<Result<T, String>>
+) -> Task<Result<T, JoinError>>
 where
     S: Send + 'static,
     T: Send + 'static,
@@ -144,7 +172,7 @@ where
         while let Some(next) = stages.recv().await {
             cx.update(|cx| BackupOps::set_running(Some(stage(next)), cx));
         }
-        let output = handle.await.map_err(|err| err.to_string());
+        let output = handle.await;
         cx.update(|cx| BackupOps::set_running(None, cx));
         output
     })
@@ -161,7 +189,7 @@ pub fn backup_now(cx: &mut App) {
     let ticket = match core.backup_guard().start() {
         Ok(ticket) => ticket,
         Err(err) => {
-            BackupOps::emit(BackupEvent::BackedUp(Err(err.to_string())), cx);
+            BackupOps::emit(BackupEvent::BackedUp(Err(err.into())), cx);
             return;
         }
     };
@@ -177,8 +205,8 @@ pub fn backup_now(cx: &mut App) {
     );
     cx.spawn(async move |cx| {
         let result = match task.await {
-            Ok(result) => result.map_err(|err| err.to_string()),
-            Err(err) => Err(err),
+            Ok(result) => result.map_err(BackupOpsError::from),
+            Err(err) => Err(err.into()),
         };
         if let Err(err) = &result {
             log::warn!("Backup failed: {err}");
@@ -220,7 +248,8 @@ pub struct RestoreOutcome {
 /// edits first: an in-place restore closes the cave before it swaps the
 /// directories.
 pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
-    let fail = |message: String, cx: &mut App| {
+    let fail = |err: BackupOpsError, cx: &mut App| {
+        let message = err.to_string();
         report_restore_failure(message.clone(), cx);
         Task::ready(RestoreOutcome {
             open: None,
@@ -233,7 +262,7 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
     let core = Host::core(cx);
     let ticket = match core.backup_guard().start() {
         Ok(ticket) => ticket,
-        Err(err) => return fail(err.to_string(), cx),
+        Err(err) => return fail(err.into(), cx),
     };
     let task = run_with_progress(
         Running::Restore(RestoreStage::Downloading),
@@ -267,16 +296,19 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
                     Some(failed),
                 )
             }
-            Err(err) => (
-                RestoreOutcome {
-                    open: None,
-                    error: Some(err.clone()),
-                },
-                Some(RestoreFailed {
-                    message: err,
-                    needs_passphrase: false,
-                }),
-            ),
+            Err(err) => {
+                let message = BackupOpsError::from(err).to_string();
+                (
+                    RestoreOutcome {
+                        open: None,
+                        error: Some(message.clone()),
+                    },
+                    Some(RestoreFailed {
+                        message,
+                        needs_passphrase: false,
+                    }),
+                )
+            }
         };
         if let Some(failed) = failed {
             log::warn!("Restore failed: {}", failed.message);
@@ -291,42 +323,33 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
 pub fn list(
     credentials: Option<BackupConfig>,
     cx: &mut App,
-) -> Task<Result<Vec<BackupInfo>, String>> {
+) -> Task<Result<Vec<BackupInfo>, BackupOpsError>> {
     if credentials.is_none() {
         if let Err(err) = flush_settings(cx) {
             return Task::ready(Err(err));
         }
     }
     let core = Host::core(cx);
-    let handle = runtime::spawn(async move { core.list_backups(credentials).await });
-    cx.spawn(async move |_| match handle.await {
-        Ok(result) => result.map_err(|err| err.to_string()),
-        Err(err) => Err(err.to_string()),
-    })
+    run(async move { core.list_backups(credentials).await }, cx)
 }
 
 /// Delete a snapshot with the open cave's credentials.
-pub fn delete(info: &BackupInfo, cx: &mut App) -> Task<Result<(), String>> {
+pub fn delete(info: &BackupInfo, cx: &mut App) -> Task<Result<(), BackupOpsError>> {
     if let Err(err) = flush_settings(cx) {
         return Task::ready(Err(err));
     }
     let core = Host::core(cx);
     let id = info.id;
-    let handle = runtime::spawn(async move { core.delete_backup(id).await });
-    cx.spawn(async move |_| match handle.await {
-        Ok(result) => result.map_err(|err| err.to_string()),
-        Err(err) => Err(err.to_string()),
-    })
+    run(async move { core.delete_backup(id).await }, cx)
 }
 
 /// Derive and cache the open cave's backup key from `passphrase`.
-pub fn set_passphrase(passphrase: Secret, cx: &mut App) -> Task<Result<(), String>> {
+pub fn set_passphrase(passphrase: Secret, cx: &mut App) -> Task<Result<(), BackupOpsError>> {
     let core = Host::core(cx);
-    let handle = runtime::spawn(async move { core.set_backup_passphrase(passphrase).await });
-    cx.spawn(async move |_| match handle.await {
-        Ok(result) => result.map_err(|err| err.to_string()),
-        Err(err) => Err(err.to_string()),
-    })
+    run(
+        async move { core.set_backup_passphrase(passphrase).await },
+        cx,
+    )
 }
 
 /// Whether the open cave has a cached backup key.

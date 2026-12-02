@@ -7,10 +7,24 @@
 //! empty history); an effort change rebuilds it on the same history.
 
 use gpui::App;
+use granit_core::cave::CaveError;
 use granit_types::{AgentDocInfo, AgentMode, AppConfig, ProviderConfig, ReasoningEffort};
 
 use crate::config_ops;
 use crate::host::Host;
+
+/// Why an agent pick could not be made.
+#[derive(Debug, thiserror::Error)]
+pub enum AgentOpsError {
+    /// The picked provider's place in the list is past its end (the list
+    /// changed under the picker).
+    #[error("The provider picked is no longer in the settings; pick another one")]
+    NoSuchProvider { index: usize },
+
+    /// The config could not be saved.
+    #[error(transparent)]
+    Config(#[from] CaveError),
+}
 
 /// Change the config with `f` through the one config write path
 /// ([`config_ops::update_config_quietly`]: settings edits still pending are
@@ -22,23 +36,25 @@ use crate::host::Host;
 /// returns `Ok(false)`.
 fn update_agent_config(
     cx: &mut App,
-    f: impl FnOnce(&mut AppConfig) -> Result<bool, String>,
-) -> Result<bool, String> {
+    f: impl FnOnce(&mut AppConfig) -> Result<bool, AgentOpsError>,
+) -> Result<bool, AgentOpsError> {
     // Run `f` on a copy first, so a validation error or a no-op changes
     // nothing and commits nothing.
     let mut next = Host::core(cx).lock_config().clone();
     if !f(&mut next)? {
         return Ok(false);
     }
-    config_ops::update_config_quietly(cx, |config| *config = next)
+    Ok(config_ops::update_config_quietly(cx, |config| {
+        *config = next
+    })?)
 }
 
 /// Use the provider at `index`; its default model until one is picked.
 /// Returns whether the selection changed.
-pub fn select_provider(index: usize, cx: &mut App) -> Result<bool, String> {
+pub fn select_provider(index: usize, cx: &mut App) -> Result<bool, AgentOpsError> {
     update_agent_config(cx, |config| {
         if index >= config.agent.providers.len() {
-            return Err(format!("Provider index {index} out of range"));
+            return Err(AgentOpsError::NoSuchProvider { index });
         }
         if config.agent.selected_provider == index {
             return Ok(false);
@@ -51,7 +67,7 @@ pub fn select_provider(index: usize, cx: &mut App) -> Result<bool, String> {
 
 /// Use the model `id` of the selected provider. Returns whether the
 /// selection changed.
-pub fn select_model(id: String, cx: &mut App) -> Result<bool, String> {
+pub fn select_model(id: String, cx: &mut App) -> Result<bool, AgentOpsError> {
     update_agent_config(cx, |config| {
         if config.agent.selected_model.as_deref() == Some(id.as_str()) {
             return Ok(false);
@@ -62,7 +78,7 @@ pub fn select_model(id: String, cx: &mut App) -> Result<bool, String> {
 }
 
 /// Switch between Ask and Agent mode. Returns whether the mode changed.
-pub fn select_mode(mode: AgentMode, cx: &mut App) -> Result<bool, String> {
+pub fn select_mode(mode: AgentMode, cx: &mut App) -> Result<bool, AgentOpsError> {
     update_agent_config(cx, |config| {
         if config.agent.mode == mode {
             return Ok(false);
@@ -77,7 +93,7 @@ pub fn select_mode(mode: AgentMode, cx: &mut App) -> Result<bool, String> {
 /// agent on the same history (`CoreState::refresh_agent`), so a reply
 /// streaming meanwhile goes on at the old effort and the next message
 /// uses the new one.
-pub fn select_reasoning(effort: ReasoningEffort, cx: &mut App) -> Result<bool, String> {
+pub fn select_reasoning(effort: ReasoningEffort, cx: &mut App) -> Result<bool, AgentOpsError> {
     update_agent_config(cx, |config| {
         if config.agent.reasoning == effort {
             return Ok(false);
@@ -94,8 +110,9 @@ pub fn reasoning(cx: &App) -> ReasoningEffort {
 
 /// Remember whether the chat panel is shown, in the cave's config. Does not
 /// touch the agent.
-pub fn set_chat_visible(visible: bool, cx: &mut App) -> Result<(), String> {
-    config_ops::update_config_quietly(cx, |config| config.agent_panel.visible = visible).map(|_| ())
+pub fn set_chat_visible(visible: bool, cx: &mut App) -> Result<(), CaveError> {
+    config_ops::update_config_quietly(cx, |config| config.agent_panel.visible = visible)?;
+    Ok(())
 }
 
 /// The selected provider, for listing its models.
@@ -117,8 +134,30 @@ pub fn list_tasks(cx: &App) -> Vec<AgentDocInfo> {
 }
 
 /// Render the task `name` with `input` into the prompt to send.
-pub fn render_task(name: &str, input: &str, cx: &App) -> Result<String, String> {
-    Host::core(cx)
-        .with_cave(|cave| cave.render_task(name, input))
-        .map_err(|err| err.to_string())
+pub fn render_task(name: &str, input: &str, cx: &App) -> Result<String, CaveError> {
+    Host::core(cx).with_cave(|cave| cave.render_task(name, input))
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::TestAppContext;
+
+    use super::*;
+    use crate::tests::{fixture_cave, App};
+
+    #[gpui::test]
+    fn a_provider_past_the_list_is_refused_and_nothing_changes(cx: &mut TestAppContext) {
+        let dir = fixture_cave();
+        let _app = App::with_cave(dir.path(), cx);
+        let before = cx.update(|cx| Host::core(cx).lock_config().clone());
+
+        let result = cx.update(|cx| select_provider(99, cx));
+
+        assert!(
+            matches!(result, Err(AgentOpsError::NoSuchProvider { index: 99 })),
+            "{result:?}"
+        );
+        let after = cx.update(|cx| Host::core(cx).lock_config().clone());
+        assert!(after == before, "the config did not change");
+    }
 }

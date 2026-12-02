@@ -112,32 +112,41 @@ pub fn reject_all(slug: &str, cx: &mut App) {
 /// Keep everything staged, note by note. A note that cannot be kept (it
 /// changed on disk) stays staged and is returned with its error; the others
 /// are still written.
-pub fn keep_everything(cx: &mut App) -> Vec<(String, String)> {
+pub fn keep_everything(cx: &mut App) -> Vec<(String, CaveError)> {
     let mut failed = Vec::new();
     for entry in pending_summary(cx) {
         let kept = write_kept(&entry.slug, cx, |pending, disk| {
             Ok(pending.keep_all(&entry.slug, disk)?)
         });
         if let Err(err) = kept {
-            failed.push((entry.slug, err.to_string()));
+            failed.push((entry.slug, err));
         }
     }
     announce(cx);
     failed
 }
 
+/// Why the review of the agent's edits could not be switched.
+#[derive(Debug, thiserror::Error)]
+pub enum ReviewSettingError {
+    #[error(
+        "Keep or reject the agent's changes that wait for review before turning the review off"
+    )]
+    ChangesWaiting,
+
+    #[error(transparent)]
+    Config(#[from] CaveError),
+}
+
 /// Switch the review of the agent's edits (`agent.review_edits`) on or off.
 /// Switching it off is refused while changes are staged: they would have
 /// nowhere to be reviewed.
-pub fn set_review_edits(on: bool, cx: &mut App) -> Result<(), String> {
+pub fn set_review_edits(on: bool, cx: &mut App) -> Result<(), ReviewSettingError> {
     if !on && has_pending(cx) {
-        return Err(
-            "Keep or reject the agent's changes that wait for review before turning the \
-             review off"
-                .into(),
-        );
+        return Err(ReviewSettingError::ChangesWaiting);
     }
-    crate::config_ops::update_config(cx, |config| config.agent.review_edits = on).map(|_| ())
+    crate::config_ops::update_config(cx, |config| config.agent.review_edits = on)?;
+    Ok(())
 }
 
 /// Drop everything staged.

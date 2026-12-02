@@ -38,8 +38,20 @@ pub enum OpenCaveError {
     Cave(#[from] CaveError),
     /// `before_install` refused the switch (unsaved edits could not be
     /// written).
+    #[error(transparent)]
+    Refused(#[from] LeaveError),
+}
+
+/// Why the open cave cannot be left: edits made in it could not be written.
+#[derive(Debug, thiserror::Error)]
+pub enum LeaveError {
+    /// Settings edits (fields or the system prompt) could not be saved.
+    #[error("the settings could not be saved: {0}")]
+    Settings(#[from] CaveError),
+
+    /// The open note's edits could not be saved; the note view's message.
     #[error("{0}")]
-    Refused(String),
+    Note(String),
 }
 
 /// Open the cave at `path` and make it the app's cave: prepare and seed it
@@ -51,7 +63,7 @@ pub enum OpenCaveError {
 /// open.
 pub fn open_cave(
     path: PathBuf,
-    before_install: impl FnOnce(&mut App) -> Result<(), String> + 'static,
+    before_install: impl FnOnce(&mut App) -> Result<(), LeaveError> + 'static,
     cx: &mut App,
 ) -> Task<Result<(), OpenCaveError>> {
     cx.spawn(async move |cx| {
@@ -62,7 +74,7 @@ pub fn open_cave(
             })
             .await?;
         cx.update(|cx| {
-            before_install(cx).map_err(OpenCaveError::Refused)?;
+            before_install(cx)?;
             let core = Host::core(cx);
             core.install_cave(prepared);
             if let Some(store) = Host::last_cave(cx) {

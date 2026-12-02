@@ -1,10 +1,10 @@
 ---
 id: duj.zg
 title: Return typed errors from the app's operations
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:03.342120702Z"
-updated: "2026-12-02T20:19:03.342120702Z"
+updated: "2026-12-02T21:58:24.314730906Z"
 tags:
   - frontend
 depends_on:
@@ -12,6 +12,7 @@ depends_on:
   - duj.ps
   - duj.9a
   - duj.76
+attempts: 1
 ---
 
 ## Summary

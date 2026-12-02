@@ -54,7 +54,7 @@ use log::warn;
 use crate::agent_ops;
 use crate::assets::{AppIcon, APP_LOGO};
 use crate::backup_ops::{self, BackupEvent, BackupOps, RestoreOutcome, Running};
-use crate::cave_ops;
+use crate::cave_ops::{self, LeaveError};
 use crate::chat::{ChatEvent, ChatPanel};
 use crate::chat_ops;
 use crate::config_ops::{self, ConfigEvent, ConfigEvents};
@@ -799,15 +799,15 @@ impl Workspace {
     /// note's edits. The chat's saved conversation is written too, so
     /// none of its writes is still on its way when the cave is switched or
     /// restored in place.
-    fn save_before_switch(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    fn save_before_switch(&mut self, cx: &mut Context<Self>) -> Result<(), LeaveError> {
         chat_ops::flush(cx);
         match &self.settings {
             Some((settings, _)) => settings.update(cx, |settings, cx| settings.flush(cx)),
             None => config_ops::flush_all(cx),
-        }
-        .map_err(|err| format!("the settings could not be saved: {err}"))?;
+        }?;
         self.note_view
             .update(cx, |view, cx| view.save_before_leaving(cx))
+            .map_err(LeaveError::Note)
     }
 
     /// Open the cave at `path`, replacing the open one when it succeeds.
@@ -961,11 +961,11 @@ impl Workspace {
         let note_view = self.note_view.downgrade();
         let chat = self.chat.downgrade();
         let before_install = move |cx: &mut App| {
-            config_ops::flush_all(cx)
-                .map_err(|err| format!("the settings could not be saved: {err}"))?;
+            config_ops::flush_all(cx)?;
             note_view
                 .update(cx, |view, cx| view.save_before_leaving(cx))
-                .unwrap_or(Ok(()))?;
+                .unwrap_or(Ok(()))
+                .map_err(LeaveError::Note)?;
             chat.update(cx, |chat, cx| chat.stop_reply(cx)).ok();
             // The presented notes are this cave's: their pages end.
             present_ops::close_all(cx);

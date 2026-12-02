@@ -495,7 +495,15 @@ fn the_review_cannot_be_switched_off_while_changes_wait(cx: &mut TestAppContext)
 
     stage_b(cx);
     let refused = cx.update(|cx| crate::review_ops::set_review_edits(false, cx));
-    assert!(refused.unwrap_err().contains("Keep or reject"));
+    let refused = refused.unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            crate::review_ops::ReviewSettingError::ChangesWaiting
+        ),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("Keep or reject"));
     assert!(review_edits(cx));
 
     cx.update(crate::review_ops::reject_everything);

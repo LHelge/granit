@@ -72,7 +72,7 @@ impl ChatPanel {
     pub fn keep_all_staged(&mut self, cx: &mut Context<Self>) {
         self.review_card.errors = review_ops::keep_everything(cx)
             .into_iter()
-            .map(|(slug, error)| (slug, error.into()))
+            .map(|(slug, error)| (slug, error.to_string().into()))
             .collect();
         self.review_card.refresh(cx);
         cx.notify();

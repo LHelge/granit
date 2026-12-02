@@ -35,10 +35,10 @@ use granit_core::updater::{
     self, PendingNotes, PendingUpdate, UpdateError, UpdateOutcome, Updater,
 };
 use log::{info, warn};
-use serde::{de::DeserializeOwned, Serialize};
 
 use crate::external_links;
 use crate::host::HostOptions;
+use crate::json_file::{JsonFile, JsonFileError};
 use crate::runtime;
 
 /// The pending-update file's name inside the app's config directory.
@@ -47,19 +47,10 @@ const FILE_NAME: &str = "pending-update.json";
 /// The running app's version.
 pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 
-#[derive(Debug, thiserror::Error)]
-pub enum PendingUpdateError {
-    #[error("IO error: {0}")]
-    Io(#[from] std::io::Error),
-
-    #[error("JSON error: {0}")]
-    Json(#[from] serde_json::Error),
-}
-
 /// Where an installed update's release notes wait for the next launch.
 #[derive(Clone, Debug)]
 pub struct PendingUpdateStore {
-    file: PathBuf,
+    file: JsonFile,
 }
 
 impl PendingUpdateStore {
@@ -71,39 +62,36 @@ impl PendingUpdateStore {
 
     /// A store backed by `file`.
     pub fn at(file: PathBuf) -> Self {
-        Self { file }
-    }
-
-    pub fn load(&self) -> Result<Option<PendingUpdate>, PendingUpdateError> {
-        read_json(&self.file)
-    }
-
-    pub fn save(&self, pending: &PendingUpdate) -> Result<(), PendingUpdateError> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir)?;
+        Self {
+            file: JsonFile::new(file),
         }
-        write_json(&self.file, pending)
     }
 
-    pub fn clear(&self) -> Result<(), PendingUpdateError> {
-        match std::fs::remove_file(&self.file) {
-            Err(err) if err.kind() != std::io::ErrorKind::NotFound => Err(err.into()),
-            _ => Ok(()),
-        }
+    /// The notes waiting, or `None` when there are none.
+    pub fn load(&self) -> Result<Option<PendingUpdate>, JsonFileError> {
+        self.file.load()
+    }
+
+    /// Keep `pending` for the next launch.
+    pub fn save(&self, pending: &PendingUpdate) -> Result<(), JsonFileError> {
+        self.file.save(pending)
+    }
+
+    /// Forget the notes waiting.
+    pub fn clear(&self) -> Result<(), JsonFileError> {
+        self.file.clear()
     }
 }
 
-fn read_json<T: DeserializeOwned>(file: &std::path::Path) -> Result<Option<T>, PendingUpdateError> {
-    match std::fs::read(file) {
-        Ok(json) => Ok(Some(serde_json::from_slice(&json)?)),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(err) => Err(err.into()),
-    }
-}
+/// Why an update check failed.
+#[derive(Debug, thiserror::Error)]
+enum CheckError {
+    #[error(transparent)]
+    Update(#[from] UpdateError),
 
-fn write_json<T: Serialize>(file: &std::path::Path, value: &T) -> Result<(), PendingUpdateError> {
-    std::fs::write(file, serde_json::to_vec_pretty(value)?)?;
-    Ok(())
+    /// The check's task on the runtime panicked or was cancelled.
+    #[error("the update check stopped: {0}")]
+    Task(#[from] tokio::task::JoinError),
 }
 
 /// What the last update check came to, as the about dialog shows it.
@@ -204,7 +192,7 @@ impl Updates {
     }
 
     /// Take a finished check's result.
-    fn finish(&mut self, result: Result<UpdateOutcome, String>, cx: &mut Context<Self>) {
+    fn finish(&mut self, result: Result<UpdateOutcome, CheckError>, cx: &mut Context<Self>) {
         let status = match result {
             Ok(UpdateOutcome::Installed(installed)) => {
                 if let Some(store) = &self.store {
@@ -229,7 +217,7 @@ impl Updates {
             },
             Err(err) => {
                 warn!("Update check failed: {err}");
-                UpdateStatus::Failed(err)
+                UpdateStatus::Failed(err.to_string())
             }
         };
         self.set_status(status, cx);
@@ -262,8 +250,8 @@ pub fn check(cx: &mut App) {
         let result = match handle.await {
             Ok(Ok(outcome)) => Ok(outcome),
             Ok(Err(UpdateError::CheckInProgress)) => return,
-            Ok(Err(err)) => Err(err.to_string()),
-            Err(err) => Err(err.to_string()),
+            Ok(Err(err)) => Err(err.into()),
+            Err(err) => Err(err.into()),
         };
         cx.update(|cx| entity.update(cx, |updates, cx| updates.finish(result, cx)));
     })

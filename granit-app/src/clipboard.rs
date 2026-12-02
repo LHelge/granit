@@ -40,12 +40,35 @@ use std::sync::Arc;
 use gpui::{App, ClipboardEntry, ClipboardItem, Global, ImageFormat};
 use log::{debug, warn};
 
+/// Why the clipboard could not be written or read, or its image not saved.
+#[derive(Debug, thiserror::Error)]
+pub enum ClipboardError {
+    /// The system clipboard (`arboard`) refused.
+    #[error("the system clipboard failed: {0}")]
+    System(#[from] arboard::Error),
+
+    #[error("the image is too wide")]
+    TooWide,
+
+    #[error("the image is too tall")]
+    TooTall,
+
+    #[error("the clipboard's pixels do not fill the image")]
+    PixelsMissing,
+
+    /// The image could not be decoded (BMP, TIFF, ICO, PNM) or encoded as
+    /// PNG; the source says which.
+    #[error("could not convert the clipboard's image: {0}")]
+    Image(#[from] image::ImageError),
+}
+
 /// Puts `html` with its plain-text alternative on a clipboard.
-type HtmlWriter = Rc<dyn Fn(&str, &str) -> Result<(), String>>;
+type HtmlWriter = Rc<dyn Fn(&str, &str) -> Result<(), ClipboardError>>;
 
 /// Reads an image off a clipboard: `Ok(None)` when it holds none. Blocking,
 /// and callable from any thread.
-pub type ImageReader = Arc<dyn Fn() -> Result<Option<ClipboardImage>, String> + Send + Sync>;
+pub type ImageReader =
+    Arc<dyn Fn() -> Result<Option<ClipboardImage>, ClipboardError> + Send + Sync>;
 
 /// The clipboard [`write_html`] writes to and [`image_source`] falls back
 /// to.
@@ -77,17 +100,14 @@ pub fn init(cx: &mut App) {
         let mut handle = handle.borrow_mut();
         let opened = match handle.take() {
             Some(clipboard) => clipboard,
-            None => arboard::Clipboard::new().map_err(|err| err.to_string())?,
+            None => arboard::Clipboard::new()?,
         };
-        handle
-            .insert(opened)
-            .set_html(html, Some(plain))
-            .map_err(|err| err.to_string())
+        Ok(handle.insert(opened).set_html(html, Some(plain))?)
     });
     // Its own handle per read, on whichever thread reads (see the module
     // docs).
     let image_reader: ImageReader = Arc::new(|| {
-        let mut clipboard = arboard::Clipboard::new().map_err(|err| err.to_string())?;
+        let mut clipboard = arboard::Clipboard::new()?;
         match clipboard.get_image() {
             Ok(data) => Ok(Some(ClipboardImage::Rgba {
                 width: data.width,
@@ -95,7 +115,7 @@ pub fn init(cx: &mut App) {
                 bytes: data.bytes.into_owned(),
             })),
             Err(arboard::Error::ContentNotAvailable) => Ok(None),
-            Err(err) => Err(err.to_string()),
+            Err(err) => Err(err.into()),
         }
     });
     cx.set_global(RichClipboard {
@@ -119,14 +139,17 @@ fn test_clipboard(cx: &mut App) -> &mut RichClipboard {
 
 /// Replace the clipboard [`write_html`] writes to, for tests.
 #[cfg(test)]
-pub fn set_writer(writer: impl Fn(&str, &str) -> Result<(), String> + 'static, cx: &mut App) {
+pub fn set_writer(
+    writer: impl Fn(&str, &str) -> Result<(), ClipboardError> + 'static,
+    cx: &mut App,
+) {
     test_clipboard(cx).writer = Some(Rc::new(writer));
 }
 
 /// Replace the clipboard [`image_source`] falls back to, for tests.
 #[cfg(test)]
 pub fn set_image_reader(
-    reader: impl Fn() -> Result<Option<ClipboardImage>, String> + Send + Sync + 'static,
+    reader: impl Fn() -> Result<Option<ClipboardImage>, ClipboardError> + Send + Sync + 'static,
     cx: &mut App,
 ) {
     test_clipboard(cx).image_reader = Some(Arc::new(reader));
@@ -226,7 +249,7 @@ pub fn pasted_paths(cx: &App) -> Option<Vec<PathBuf>> {
 /// Formats a browser and the editor show (PNG, JPEG, GIF, WebP, SVG) are
 /// kept as they are; the others (BMP, TIFF, ICO, PNM, and raw pixels) are
 /// encoded as PNG. Blocking: run it off the UI thread.
-pub fn encode_for_saving(image: ClipboardImage) -> Result<(Vec<u8>, &'static str), String> {
+pub fn encode_for_saving(image: ClipboardImage) -> Result<(Vec<u8>, &'static str), ClipboardError> {
     let (format, bytes) = match image {
         ClipboardImage::Encoded { format, bytes } => (format, bytes),
         ClipboardImage::Rgba {
@@ -235,11 +258,11 @@ pub fn encode_for_saving(image: ClipboardImage) -> Result<(Vec<u8>, &'static str
             bytes,
         } => {
             let (width, height) = (
-                u32::try_from(width).map_err(|_| "the image is too wide")?,
-                u32::try_from(height).map_err(|_| "the image is too tall")?,
+                u32::try_from(width).map_err(|_| ClipboardError::TooWide)?,
+                u32::try_from(height).map_err(|_| ClipboardError::TooTall)?,
             );
             let pixels = image::RgbaImage::from_raw(width, height, bytes)
-                .ok_or("the clipboard's pixels do not fill the image")?;
+                .ok_or(ClipboardError::PixelsMissing)?;
             return Ok((encode_png(&pixels.into())?, "png"));
         }
     };
@@ -260,17 +283,14 @@ pub fn encode_for_saving(image: ClipboardImage) -> Result<(Vec<u8>, &'static str
         ImageFormat::Ico => image::ImageFormat::Ico,
         _ => image::ImageFormat::Pnm,
     };
-    let decoded = image::load_from_memory_with_format(&bytes, decoder_format)
-        .map_err(|err| format!("could not read the clipboard's image: {err}"))?;
+    let decoded = image::load_from_memory_with_format(&bytes, decoder_format)?;
     Ok((encode_png(&decoded)?, "png"))
 }
 
 /// `image` as a PNG file.
-fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, String> {
+fn encode_png(image: &image::DynamicImage) -> Result<Vec<u8>, ClipboardError> {
     let mut out = Cursor::new(Vec::new());
-    image
-        .write_to(&mut out, image::ImageFormat::Png)
-        .map_err(|err| format!("could not encode the image as PNG: {err}"))?;
+    image.write_to(&mut out, image::ImageFormat::Png)?;
     Ok(out.into_inner())
 }
 
@@ -320,6 +340,19 @@ mod tests {
             height: 4,
             bytes: vec![0; 4],
         };
-        assert!(encode_for_saving(short).is_err());
+        assert!(matches!(
+            encode_for_saving(short),
+            Err(ClipboardError::PixelsMissing)
+        ));
+
+        // Bytes that are no BMP say the image could not be converted.
+        let broken = ClipboardImage::Encoded {
+            format: ImageFormat::Bmp,
+            bytes: b"not a bmp".to_vec(),
+        };
+        assert!(matches!(
+            encode_for_saving(broken),
+            Err(ClipboardError::Image(_))
+        ));
     }
 }
