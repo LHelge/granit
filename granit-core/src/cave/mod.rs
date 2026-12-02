@@ -559,13 +559,11 @@ impl Cave {
     /// for paths that are about to be created as well as paths that already exist.
     /// Returns `CaveError::InvalidName` if the path escapes the cave root.
     pub fn check_containment(&self, abs_path: &Path) -> Result<(), CaveError> {
-        let canonical_root =
-            std::fs::canonicalize(&self.path).map_err(|e| CaveError::Io(e.to_string()))?;
+        let canonical_root = std::fs::canonicalize(&self.path)?;
         let mut candidate = abs_path;
         let canonical_candidate = loop {
             if candidate.exists() {
-                break std::fs::canonicalize(candidate)
-                    .map_err(|e| CaveError::Io(e.to_string()))?;
+                break std::fs::canonicalize(candidate)?;
             }
             candidate = candidate
                 .parent()

@@ -1,15 +1,16 @@
 ---
 id: duj.ng
 title: Give cave errors typed sources
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:51.853110598Z"
-updated: "2026-12-02T20:17:51.853110598Z"
+updated: "2026-12-02T21:45:49.647548256Z"
 tags:
   - backend
 depends_on:
   - duj.na
   - duj.q8
+attempts: 1
 ---
 
 ## Summary
