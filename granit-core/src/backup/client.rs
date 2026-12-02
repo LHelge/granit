@@ -199,3 +199,55 @@ impl BackupApi for BackupApiClient {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncReadExt;
+    use tokio::net::TcpListener;
+
+    /// A presigned URL on a loopback listener that accepts the connection,
+    /// reads the request and closes without answering, so the request
+    /// fails with a reqwest error rather than a status.
+    async fn hanging_up_url() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = socket.read(&mut buf).await;
+                drop(socket);
+            }
+        });
+        format!(
+            "http://{addr}/bucket/secret-object-path?X-Amz-Credential=AKIDSECRET&X-Amz-Signature=deadbeefsig"
+        )
+    }
+
+    fn assert_no_url(err: &BackupError) {
+        assert!(matches!(err, BackupError::Http(_)), "{err:?}");
+        let text = err.to_string();
+        for leaked in ["X-Amz", "AKIDSECRET", "deadbeefsig", "secret-object-path"] {
+            assert!(!text.contains(leaked), "error leaks {leaked}: {text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_upload_keeps_the_presigned_url_out_of_the_error() {
+        let url = hanging_up_url().await;
+        let client = BackupApiClient::new("http://127.0.0.1:1", "key").unwrap();
+        let err = client
+            .upload(&url, &BTreeMap::new(), b"archive".to_vec())
+            .await
+            .unwrap_err();
+        assert_no_url(&err);
+    }
+
+    #[tokio::test]
+    async fn a_failed_download_keeps_the_presigned_url_out_of_the_error() {
+        let url = hanging_up_url().await;
+        let client = BackupApiClient::new("http://127.0.0.1:1", "key").unwrap();
+        let err = client.download(&url).await.unwrap_err();
+        assert_no_url(&err);
+    }
+}

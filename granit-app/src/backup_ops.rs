@@ -180,8 +180,9 @@ pub fn backup_now(cx: &mut App) {
             Ok(result) => result.map_err(|err| err.to_string()),
             Err(err) => Err(err),
         };
-        // Not logged: a request error can quote a presigned URL, whose
-        // signature is a credential. The Backup page shows it.
+        if let Err(err) = &result {
+            log::warn!("Backup failed: {err}");
+        }
         cx.update(|cx| BackupOps::emit(BackupEvent::BackedUp(result), cx));
     })
     .detach();
@@ -277,8 +278,8 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
                 }),
             ),
         };
-        // Not logged, like a failed backup.
         if let Some(failed) = failed {
+            log::warn!("Restore failed: {}", failed.message);
             cx.update(|cx| BackupOps::emit(BackupEvent::RestoreFailed(failed), cx));
         }
         outcome
