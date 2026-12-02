@@ -20,7 +20,7 @@ use crate::assets::APP_LOGO;
 use crate::ui;
 
 /// The app's name, repository, version and build.
-pub fn metadata() -> AppMetadata {
+fn metadata() -> AppMetadata {
     AppMetadata::new(
         option_env!("GRANIT_GIT_HASH").unwrap_or("unknown"),
         option_env!("GRANIT_GIT_DIRTY").unwrap_or("false") == "true",

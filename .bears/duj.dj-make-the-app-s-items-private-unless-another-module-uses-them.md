@@ -1,15 +1,16 @@
 ---
 id: duj.dj
 title: Make the app's items private unless another module uses them
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:20:47.950302632Z"
-updated: "2026-12-02T20:20:47.950302632Z"
+updated: "2026-12-02T23:52:58.933816477Z"
 tags:
   - frontend
 depends_on:
   - duj.vg
   - duj.v3
+attempts: 1
 ---
 
 ## Summary

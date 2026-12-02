@@ -96,13 +96,13 @@ gpui_kit::actions!(
 
 /// The narrowest and widest width of the sidebar's panel column.
 pub const SIDEBAR_MIN_WIDTH: f32 = 240.;
-pub const SIDEBAR_MAX_WIDTH: f32 = 600.;
+const SIDEBAR_MAX_WIDTH: f32 = 600.;
 /// The width of the icon rail left of the sidebar.
 pub const RAIL_WIDTH: f32 = 48.;
 /// The least width the main area keeps beside the side panels. A window
 /// too narrow for it and the chat collapses the chat, without touching
 /// its setting (`Workspace::chat_shown`).
-pub const MIN_MAIN_WIDTH: f32 = 360.;
+const MIN_MAIN_WIDTH: f32 = 360.;
 /// The height of the sidebar's header (and of the other panels' headers).
 const HEADER_HEIGHT: gpui::Pixels = px(44.);
 /// The height of the sidebar's footer (the note count).

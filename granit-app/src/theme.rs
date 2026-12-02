@@ -123,7 +123,7 @@ impl Flavour {
     }
 
     /// `accent`'s colour in the flavour, as `0xrrggbb`.
-    pub fn accent_rgb(self, accent: Accent) -> u32 {
+    fn accent_rgb(self, accent: Accent) -> u32 {
         // `Accent` declares its variants in `Accent::ALL`'s order, so the
         // discriminant is the index (a test checks).
         self.accents()[accent as usize]
@@ -139,7 +139,7 @@ impl Flavour {
     /// else its `text`, else black or white, the first that keeps
     /// [`MIN_CONTRAST`] against the accent. Latte's lighter accents and its
     /// blue reach it with none of Latte's own colours.
-    pub fn accent_foreground_rgb(self, accent: Accent) -> u32 {
+    fn accent_foreground_rgb(self, accent: Accent) -> u32 {
         let background = self.accent_rgb(accent);
         let candidates = [self.on_accent(), self.text(), 0x000000, 0xffffff];
         candidates
@@ -208,7 +208,7 @@ const MOCHA_ACCENTS: [u32; 14] = [
 ];
 
 /// The contrast the text on the accent keeps (WCAG AA for normal text).
-pub const MIN_CONTRAST: f32 = 4.5;
+const MIN_CONTRAST: f32 = 4.5;
 
 /// The selected row's tint of the accent in `themes.json`: `29` is 16 % (of
 /// 255), [`crate::ui::accent_tint`]'s alpha.
@@ -227,7 +227,7 @@ pub struct FlavourColors {
 }
 
 /// The WCAG contrast ratio of two `0xrrggbb` colours, from 1 to 21.
-pub fn contrast(a: u32, b: u32) -> f32 {
+fn contrast(a: u32, b: u32) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -337,7 +337,7 @@ fn configured(cx: &App) -> (ThemeChoice, DarkFlavour, Accent) {
 }
 
 /// The theme mode for `choice` in a window of `appearance`.
-pub fn mode_for(choice: ThemeChoice, appearance: WindowAppearance) -> ThemeMode {
+fn mode_for(choice: ThemeChoice, appearance: WindowAppearance) -> ThemeMode {
     match choice {
         ThemeChoice::System => appearance.into(),
         ThemeChoice::Light => ThemeMode::Light,

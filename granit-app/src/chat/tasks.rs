@@ -143,7 +143,7 @@ pub fn suggestions(input: &str, tasks: &[AgentDocInfo]) -> Vec<Suggestion> {
 /// The tasks to offer while `input` is being typed: those whose names
 /// start with the text after a leading `/`, case-insensitively. None when
 /// the input does not start with `/`.
-pub fn matching_tasks<'a>(input: &str, tasks: &'a [AgentDocInfo]) -> Vec<&'a AgentDocInfo> {
+fn matching_tasks<'a>(input: &str, tasks: &'a [AgentDocInfo]) -> Vec<&'a AgentDocInfo> {
     let Some(query) = input.strip_prefix('/') else {
         return Vec::new();
     };

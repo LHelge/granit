@@ -2,10 +2,10 @@
 id: duj
 title: "Epic: Bring the codebase in line with the Rust rules"
 type: epic
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:15:16.104087016Z"
-updated: "2026-12-02T20:15:16.104087016Z"
+updated: "2026-12-02T23:52:58.935510071Z"
 tags:
   - backend
   - frontend

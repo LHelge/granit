@@ -41,7 +41,7 @@ impl FindBar {
     /// the matches are of) with the replace field's text: one range from
     /// the first match to the end of the last, so it is a single undo step,
     /// with the caret after the last replacement. `None` without matches.
-    pub fn replace_all_edit(&self, text: &str, cx: &gpui::App) -> Option<Edit> {
+    pub(super) fn replace_all_edit(&self, text: &str, cx: &gpui::App) -> Option<Edit> {
         let (first, last) = (self.matches.first()?, self.matches.last()?);
         let replacement = self.replace.read(cx).value();
         let mut out = String::new();
@@ -279,7 +279,7 @@ impl NoteView {
     }
 
     /// Make the next (`delta` 1) or previous (-1) match current, wrapping.
-    pub(super) fn step_match(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn step_match(&mut self, delta: isize, cx: &mut Context<Self>) {
         let (Some(find), Some(editor)) = (&mut self.find, &self.editor) else {
             return;
         };

@@ -18,7 +18,7 @@
 //! part of the selection.
 
 mod row;
-pub mod tree_model;
+mod tree_model;
 
 use std::collections::{HashMap, HashSet};
 
@@ -167,7 +167,7 @@ impl Explorer {
     /// rebuild the tree ([`Self::show_tree`]). Replacing `_refresh` drops
     /// (cancels) a refresh still running, so an older result, a previous
     /// cave's included, never lands after a newer one.
-    pub fn refresh(&mut self, cx: &mut Context<Self>) {
+    fn refresh(&mut self, cx: &mut Context<Self>) {
         let query = cave_ops::list_tree(cx);
         self._refresh = Some(cx.spawn(async move |this, cx| {
             let result = query.await;

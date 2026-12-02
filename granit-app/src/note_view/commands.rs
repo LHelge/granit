@@ -31,7 +31,7 @@ pub struct Edit {
 /// URL is what [`external_links::is_external_url`] would let the editor
 /// open, so a linked URL is always one a click opens.
 /// Returns the edit and whether to open link completion.
-pub fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
+fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
     let selected = &text[selection.clone()];
     if selected.is_empty() {
         let edit = Edit {
@@ -63,7 +63,7 @@ pub fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
 /// [`Markdown::toggle_task_line`], so the Todos panel lists exactly the lines
 /// this makes tasks; here only the edits are joined and the caret kept on
 /// its text.
-pub fn toggle_tasks(text: &str, selection: Range<usize>, caret: usize) -> Edit {
+fn toggle_tasks(text: &str, selection: Range<usize>, caret: usize) -> Edit {
     let start = text[..selection.start].rfind('\n').map_or(0, |at| at + 1);
     let end = text[selection.end..]
         .find('\n')
@@ -121,7 +121,7 @@ fn word_at(text: &str, offset: usize) -> Option<Range<usize>> {
 ///
 /// The web editor adds the occurrence as another selection; zorite-editor
 /// has a single selection, so here the selection moves to it.
-pub fn select_next(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
+pub(super) fn select_next(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
     if selection.is_empty() {
         return word_at(text, selection.start);
     }

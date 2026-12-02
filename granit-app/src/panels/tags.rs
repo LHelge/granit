@@ -37,7 +37,7 @@ enum TagRow {
 }
 
 /// The list delegate.
-pub struct TagRows {
+struct TagRows {
     rows: Vec<TagRow>,
 }
 

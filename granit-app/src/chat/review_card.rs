@@ -69,7 +69,7 @@ impl ChatPanel {
 
     /// Keep everything staged. A note that cannot be kept (it changed on
     /// disk) stays listed with its error; the others are written.
-    pub fn keep_all_staged(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn keep_all_staged(&mut self, cx: &mut Context<Self>) {
         self.review_card.errors = review_ops::keep_everything(cx)
             .into_iter()
             .map(|(slug, error)| (slug, error.to_string().into()))
@@ -79,7 +79,7 @@ impl ChatPanel {
     }
 
     /// Reject everything staged.
-    pub fn reject_all_staged(&mut self, cx: &mut Context<Self>) {
+    fn reject_all_staged(&mut self, cx: &mut Context<Self>) {
         review_ops::reject_everything(cx);
         self.review_card.refresh(cx);
         cx.notify();

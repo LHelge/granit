@@ -106,7 +106,7 @@ impl ChatPanel {
     /// told the user declined. The reply goes on either way, and the focus
     /// goes back to where it was when the request arrived (the composer if
     /// that was in the chat).
-    pub fn answer_delete(&mut self, allow: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn answer_delete(&mut self, allow: bool, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(request), restore) = self.delete_card.take() else {
             return;
         };
