@@ -1,3 +1,6 @@
+//! The HTTP API's router: `/api/v1/backups/...` for authenticated clients and
+//! an unauthenticated `/healthz`.
+
 mod backups;
 
 use std::sync::Arc;

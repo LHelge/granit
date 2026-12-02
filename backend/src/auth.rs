@@ -1,3 +1,9 @@
+//! API keys: issuing them and authenticating requests by them.
+//!
+//! A key is a random bearer token shown to the operator once; the database
+//! keeps only its SHA-256. A handler that takes an [`AuthedKey`] runs only for
+//! a request whose `Authorization: Bearer` token hashes to an unrevoked key.
+
 use axum::extract::FromRequestParts;
 use axum::http::header::AUTHORIZATION;
 use axum::http::request::Parts;
@@ -59,6 +65,7 @@ pub fn generate_api_key() -> (String, [u8; 32]) {
     (token, hash)
 }
 
+/// The value stored in `api_keys.key_hash` for `token`: its SHA-256.
 pub fn hash_token(token: &str) -> [u8; 32] {
     Sha256::digest(token.as_bytes()).into()
 }

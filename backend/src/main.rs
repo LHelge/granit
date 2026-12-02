@@ -1,3 +1,11 @@
+//! `granit-server`: the self-hosted backup server and its operator CLI.
+//!
+//! Without a subcommand (or with `serve`) it reads its configuration from the
+//! environment, connects to Postgres and applies pending migrations, makes
+//! sure the bucket exists and serves the HTTP API. The other subcommands
+//! manage API keys against the same database and exit. Logging goes through
+//! `tracing`, filtered by `RUST_LOG` (default `granit_server=info`).
+
 mod auth;
 mod cli;
 mod config;
@@ -51,10 +59,7 @@ async fn connect_pool() -> Result<PgPool, ServerError> {
         .max_connections(5)
         .connect(&database_url)
         .await?;
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .map_err(|err| ServerError::Config(format!("migration failed: {err}")))?;
+    sqlx::migrate!("./migrations").run(&pool).await?;
     Ok(pool)
 }
 
@@ -68,11 +73,14 @@ async fn serve() -> Result<(), ServerError> {
     let router = routes::router(AppCtx { db: pool, storage });
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
-        .map_err(|err| ServerError::Config(format!("cannot bind {}: {err}", config.bind_addr)))?;
+        .map_err(|source| ServerError::Bind {
+            addr: config.bind_addr.clone(),
+            source,
+        })?;
     tracing::info!("listening on {}", config.bind_addr);
     axum::serve(listener, router)
         .await
-        .map_err(|err| ServerError::Config(format!("server failed: {err}")))?;
+        .map_err(ServerError::Serve)?;
     Ok(())
 }
 
@@ -94,7 +102,7 @@ async fn main() {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| "granit_server=info,tower_http=info".into()),
+                .unwrap_or_else(|_| "granit_server=info".into()),
         )
         .init();
 
