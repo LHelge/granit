@@ -2,7 +2,7 @@
 //!
 //! The agent's edits are staged for review, but `delete_note` and
 //! `delete_folder` cannot be undone, so they wait for the user. Every run
-//! carries a [`DeleteApproval`] hook (rig's `AgentHook::on_dispatch`): before
+//! carries a `DeleteApproval` hook (rig's `AgentHook::on_dispatch`): before
 //! either tool runs, it reads from the cave what the call would remove (a
 //! [`DeleteSubject`]), hands an [`ApprovalRequest`] to the run's stream
 //! ([`super::AgentStreamItem::ApprovalRequested`]) and waits for the host's

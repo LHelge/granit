@@ -209,7 +209,7 @@ impl Cave {
     /// `SKILL.md`, returning name → SKILL.md path. Directories with invalid
     /// names or without a `SKILL.md` are logged and skipped rather than
     /// refusing to open the cave.
-    pub fn scan_skills(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
+    pub(super) fn scan_skills(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
         if !dir.is_dir() {
             return Ok(HashMap::new());
         }
@@ -272,7 +272,7 @@ impl Cave {
     }
 
     /// Raw contents of a skill's `SKILL.md`, frontmatter included.
-    pub fn read_skill_raw(&self, name: &str) -> Result<String, CaveError> {
+    fn read_skill_raw(&self, name: &str) -> Result<String, CaveError> {
         Ok(std::fs::read_to_string(self.skill_md_path(name)?)?)
     }
 
@@ -440,7 +440,7 @@ impl Cave {
     }
 
     /// Raw contents of a task file, frontmatter included.
-    pub fn read_task_raw(&self, slug: &str) -> Result<String, CaveError> {
+    fn read_task_raw(&self, slug: &str) -> Result<String, CaveError> {
         Ok(std::fs::read_to_string(self.task_path(slug)?)?)
     }
 

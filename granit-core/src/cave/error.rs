@@ -1,3 +1,12 @@
+//! [`CaveError`], the one error of every cave operation.
+//!
+//! Each variant's message is written for the user (and the agent, whose
+//! tools hand it to the model as is): it names the note, folder or template
+//! by the name the user knows and holds nothing secret. Lower-level errors
+//! (I/O, YAML, Tera, the staged edits' [`PendingError`](super::PendingError))
+//! join through `#[from]`, so `?` converts them.
+
+/// Why a cave operation failed.
 #[derive(Debug, thiserror::Error)]
 pub enum CaveError {
     #[error("No cave is currently open")]

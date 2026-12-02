@@ -73,7 +73,7 @@ const ANTHROPIC_FALLBACK_MAX_TOKENS: u64 = 64_000;
 ///
 /// The rig agent runtime takes the provider's model erased
 /// (`DynModel<Completion>`), so a single `rig_agent::Agent` covers every
-/// provider; [`completion_model`] builds that model per provider.
+/// provider; `completion_model` builds that model per provider.
 ///
 /// The history is kept in whole turns, each the messages one run committed
 /// (the prompt, the assistant messages with their tool calls and reasoning,
@@ -179,7 +179,7 @@ impl Agent {
 
     /// An agent over `model` instead of a configured provider: `config`'s
     /// toolset (without semantic search), limits and generation options
-    /// ([`generation_options`], caching on), and `system_prompt` as it is. For tests,
+    /// (`generation_options`, caching on), and `system_prompt` as it is. For tests,
     /// which pass rig's `MockCompletionModel`, and hosts that bring a model
     /// of their own.
     pub fn with_model(
@@ -985,7 +985,7 @@ fn caches_prompts(provider: &ProviderConfig) -> bool {
 /// stays listed whenever the provider lists it. Deduplicated by id, in the
 /// provider's order, except OpenRouter's (hundreds of models from many
 /// vendors), which are sorted by name so each vendor's models stand
-/// together ([`sort_by_name`]).
+/// together.
 pub async fn list_models(
     provider: &ProviderConfig,
     selected: Option<&str>,
@@ -1149,7 +1149,7 @@ impl AgentStream {
         self.approver.get(&self.approvals)
     }
 
-    /// Wait for the next item, bounded by [`Self::ITEM_TIMEOUT`] like
+    /// Wait for the next item, bounded by two minutes of silence like
     /// [`Self::collect_with`], except while a delete waits for the user's
     /// answer: that wait has no limit, and the bound applies again from the
     /// answer on. `None` once the stream has ended.
@@ -1179,7 +1179,7 @@ impl AgentStream {
     /// Calls `on_chunk` for each text chunk received, and `on_tool` for
     /// each tool call's start and end.
     ///
-    /// Each wait for the next item is bounded by [`Self::ITEM_TIMEOUT`]; if
+    /// Each wait for the next item is bounded by two minutes; if
     /// the provider produces nothing in that window the stream is aborted
     /// with [`AgentError::StreamTimeout`].
     pub async fn collect_with(

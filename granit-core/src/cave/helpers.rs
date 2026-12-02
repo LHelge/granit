@@ -1,3 +1,13 @@
+//! Small building blocks the cave's operations share: the two ways a file
+//! is written (`write_atomic` replaces, `write_new` creates and never
+//! overwrites), the name and folder-path checks that keep every path inside
+//! the cave, `untitled`-style numbering, and the metadata of a template
+//! file.
+//!
+//! They take paths and names rather than a [`Cave`](super::Cave), because
+//! they need none of its indexes; the checks that do (slug uniqueness,
+//! containment through symlinks) are `Cave` methods.
+
 use std::path::{Component, Path};
 
 use super::CaveError;

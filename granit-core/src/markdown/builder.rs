@@ -1,3 +1,14 @@
+//! Writing documents: the file of a new note, and a new body put under an
+//! existing file's frontmatter.
+//!
+//! A new note's frontmatter is serialized once, fresh. An existing block is
+//! never re-serialized: [`Markdown::rebuild`] finds the line of each key it
+//! owns (`tags`, `icon`, `favorite`, `presentation`, `modified_at`) and
+//! replaces only that entry (a tag list keeps its block or flow style),
+//! so unknown keys, comments, key order and line
+//! endings stay as the user wrote them. A rebuild that changes nothing
+//! returns the input byte for byte, which is how callers skip a write.
+
 use chrono::{DateTime, SecondsFormat, Utc};
 use granit_types::Frontmatter;
 

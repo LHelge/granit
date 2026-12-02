@@ -415,7 +415,8 @@ impl Updater {
     }
 
     /// The updater of the running app, from the release endpoint: `None`
-    /// when this install cannot update itself ([`current_install`]).
+    /// when this install cannot update itself (a debug build, or one not
+    /// started from an app bundle, AppImage or NSIS install).
     pub fn for_this_app(current_version: &str) -> Option<Self> {
         let install = current_install()?;
         let target = platform_key()?;

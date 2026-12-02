@@ -257,7 +257,7 @@ pub enum WebSearchSource {
     /// Granit's Brave Search tool, with the configured key.
     Brave,
     /// The selected provider's own search, which the provider runs (and
-    /// bills) itself: Anthropic's and OpenAI's ([`super::hosted_web_search`]).
+    /// bills) itself: Anthropic's and OpenAI's.
     Provider,
 }
 

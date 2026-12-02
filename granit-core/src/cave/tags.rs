@@ -1,3 +1,12 @@
+//! The tags used across the cave, for the tags panel and the agent.
+//!
+//! A note's tags are its frontmatter `tags` together with the inline
+//! `#tags` of its body, both found and normalized by the markdown parser
+//! ([`Markdown::all_tags`](crate::markdown::Markdown::all_tags)), so the
+//! panel, the agent's `list_tags` and its `list_notes` tag filter agree on
+//! what a tag is. Like search, it reads the notes from disk on each call;
+//! a note that cannot be read is left out.
+
 use super::{Cave, CaveError};
 use granit_types::TagMap;
 use std::collections::BTreeMap;

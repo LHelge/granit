@@ -1,3 +1,18 @@
+//! Markdown: Granit's one parser of notes, for the editor, the reader, the
+//! cave's indexes, slides and the agent alike.
+//!
+//! Everything goes through [`Markdown`], a short-lived handle over a
+//! borrowed document that parses its frontmatter lazily, once. Its methods
+//! are split by subject over the child modules: reading frontmatter and
+//! tags (`frontmatter`), writing a file back (`builder`), where links,
+//! tags, images, headings and anchors are (`links`, whose
+//! [`Markdown::link_spans`] every other pass agrees with), task lines
+//! (`tasks`), alerts, passages for the RAG index, stats and export
+//! (`render`), slides (`presentation`, with `highlight` and `mermaid`), and
+//! a reply still streaming in (`stream`).
+//!
+//! Decisions and their reasons are in `architecture/markdown.md`.
+
 mod alerts;
 mod builder;
 mod frontmatter;
@@ -11,8 +26,7 @@ mod stream;
 mod tasks;
 
 pub use alerts::{AlertKind, AlertQuery};
-pub(crate) use frontmatter::locate_frontmatter;
-pub use frontmatter::split_frontmatter;
+pub(crate) use frontmatter::{locate_frontmatter, split_frontmatter};
 pub use links::{
     AnchorHeading, Heading, ImageSpan, LinkQuery, LinkSpans, TagQuery, TagSpan, WikiLinkSpan,
 };

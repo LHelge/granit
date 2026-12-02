@@ -159,7 +159,8 @@ impl ModelReasoning {
         listed.map_or(Self::Unknown, Self::Catalog)
     }
 
-    /// The facts of the model `name` of `provider` ([`Self::of_model`]).
+    /// The facts of the model `name` of `provider`, from rig's catalog and
+    /// what its Ollama daemon said (`probed`).
     pub fn of(provider: &ProviderConfig, name: &str, probed: Option<&ModelReasoning>) -> Self {
         Self::of_model(provider, &super::completion_model(provider, name), probed)
     }

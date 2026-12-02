@@ -1,3 +1,13 @@
+//! Full-text search of note bodies: a case-insensitive substring match,
+//! line by line, over every note the index holds.
+//!
+//! There is no search index: each search reads the notes from disk, so it
+//! always sees what is saved. Results are sorted by slug
+//! (case-insensitive); [`Cave::search_content_bounded`] searches every note
+//! before it cuts, so the notes it returns do not depend on the order of
+//! the notes map. Frontmatter is not searched, and line numbers count body
+//! lines, as the editor shows them.
+
 use super::{Cave, CaveError};
 use granit_types::ContentMatch;
 

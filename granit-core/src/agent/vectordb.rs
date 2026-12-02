@@ -197,7 +197,7 @@ impl CaveVectorIndex {
     ///
     /// Loads cached embeddings from `.granit/embeddings.bin` if the file
     /// exists and the model name matches. Does **not** rebuild — call
-    /// [`rebuild`] afterwards (typically on a background task).
+    /// [`Self::rebuild`] afterwards (typically on a background task).
     ///
     /// Blocking (it loads the model and reads the cache): call it from a
     /// `spawn_blocking` closure, whose runtime debounced updates are then
@@ -266,8 +266,8 @@ impl CaveVectorIndex {
 
     /// Queue a debounced embedding update for `slug`.
     ///
-    /// The first call arms a flush task that sleeps for
-    /// [`EMBED_UPDATE_HOLDOFF`], then embeds every slug queued in the
+    /// The first call arms a flush task that sleeps for 30 s (the holdoff),
+    /// then embeds every slug queued in the
     /// meantime; repeated saves of the same note collapse into one update.
     pub fn schedule_note_update(&self, slug: String) {
         self.inner.pending_updates.lock().insert(slug);

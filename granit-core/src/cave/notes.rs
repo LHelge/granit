@@ -1,3 +1,19 @@
+//! Notes: create, read, save, edit, move, rename and delete, and the
+//! wiki-link indexes built from their bodies.
+//!
+//! Every write that changes an existing note goes through one
+//! read-modify-rebuild-write cycle (`rewrite_note`): the body is replaced
+//! and only the frontmatter keys the change owns are spliced in
+//! (`Markdown::rebuild`), so the rest of the file keeps its bytes. A new
+//! note is written by `create_note_in`, with `create_new`, so an existing
+//! file is never overwritten.
+//!
+//! The link indexes (backlinks, broken links, heading anchors) are rebuilt
+//! from disk after any change that can affect them (`rebuild_link_indexes`).
+//! On a full scan a duplicate anchor refuses to open the cave; after a
+//! mutation it is dropped instead, so an edit in progress is never refused.
+//! Renaming a note rewrites the wiki-links to it in the other notes.
+
 use super::helpers::{
     ensure_md_extension, normalize_note_name, validate_name, write_atomic, write_new,
 };
@@ -537,7 +553,7 @@ impl Cave {
     /// backlink graph (resolved targets) and the broken-link list
     /// (unresolved targets, deduplicated case-insensitively keeping the
     /// first-seen spelling, sorted, each with the notes that use it).
-    pub fn build_link_graph(
+    pub(super) fn build_link_graph(
         notes: &HashMap<String, std::path::PathBuf>,
         anchors: &HashMap<String, String>,
     ) -> (HashMap<String, Vec<String>>, Vec<BrokenLink>) {
@@ -610,7 +626,7 @@ impl Cave {
     /// returned as the second tuple element. The map keeps the first occurrence
     /// in a deterministic (sorted-by-note) order, so callers that ignore the
     /// error still get a consistent index.
-    pub fn collect_anchors(
+    pub(super) fn collect_anchors(
         notes: &HashMap<String, std::path::PathBuf>,
     ) -> (HashMap<String, String>, Option<CaveError>) {
         let mut anchors: HashMap<String, String> = HashMap::new();
@@ -662,7 +678,7 @@ impl Cave {
     /// Anchors are rebuilt leniently (collisions are dropped, first wins) so a
     /// duplicate introduced during live editing never blocks the mutation; the
     /// strict check that refuses to open the cave runs only on a full scan.
-    pub fn rebuild_link_indexes(&mut self) {
+    pub(super) fn rebuild_link_indexes(&mut self) {
         let (anchors, _collision) = Self::collect_anchors(&self.notes);
         self.anchors = anchors;
         (self.backlinks, self.broken_links) = Self::build_link_graph(&self.notes, &self.anchors);
