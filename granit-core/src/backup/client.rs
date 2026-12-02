@@ -227,9 +227,10 @@ mod tests {
 
     fn assert_no_url(err: &BackupError) {
         assert!(matches!(err, BackupError::Http(_)), "{err:?}");
-        let text = err.to_string();
-        for leaked in ["X-Amz", "AKIDSECRET", "deadbeefsig", "secret-object-path"] {
-            assert!(!text.contains(leaked), "error leaks {leaked}: {text}");
+        for text in [err.to_string(), format!("{err:?}")] {
+            for leaked in ["X-Amz", "AKIDSECRET", "deadbeefsig", "secret-object-path"] {
+                assert!(!text.contains(leaked), "error leaks {leaked}: {text}");
+            }
         }
     }
 

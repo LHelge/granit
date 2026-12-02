@@ -1,14 +1,15 @@
 ---
 id: duj.ps
 title: Give backup errors typed sources
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:13.702128035Z"
-updated: "2026-12-02T20:17:13.702128035Z"
+updated: "2026-12-02T21:07:26.862015443Z"
 tags:
   - backend
 depends_on:
   - duj.eh
+attempts: 1
 ---
 
 ## Summary
