@@ -15,6 +15,8 @@
 
 use granit_core::markdown::{Markdown, WikiLinkSpan};
 
+use super::transcript::escape_markdown;
+
 /// The URL scheme rewritten wiki-links point at.
 pub const WIKI_SCHEME: &str = "wiki:";
 
@@ -109,24 +111,9 @@ fn link_markdown(link: &WikiLinkSpan) -> (String, String) {
         destination.push(c);
     }
     (
-        format!(
-            "[{}](<{WIKI_SCHEME}{destination}>)",
-            escape_punctuation(label)
-        ),
+        format!("[{}](<{WIKI_SCHEME}{destination}>)", escape_markdown(label)),
         target,
     )
-}
-
-/// `text` with every ASCII punctuation character backslash-escaped.
-fn escape_punctuation(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        if c.is_ascii_punctuation() {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
 }
 
 #[cfg(test)]

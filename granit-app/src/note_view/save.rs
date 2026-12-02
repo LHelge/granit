@@ -8,7 +8,9 @@
 //! taking it and writing it cannot send one note's text to another. A
 //! snapshot is only produced when the note was edited *and* the text differs
 //! from the saved body, so loading a note, or typing a character and deleting
-//! it again, never touches the file.
+//! it again, never touches the file. Writing a snapshot needs the app
+//! (`SaveSnapshot::write`, beside `DocRef`'s reads in the note view's
+//! `mod.rs`), so it is not here.
 //!
 //! A write that fails is a [`SaveError`]: the flush returns it in
 //! [`FlushOutcome::Failed`], and the session keeps only its text, in
@@ -19,6 +21,7 @@ use std::time::Duration;
 
 use granit_core::cave::CaveError;
 
+use super::DocRef;
 use crate::clipboard::ClipboardError;
 use crate::events::AgentDocKind;
 
@@ -154,6 +157,18 @@ impl DocKind {
             DocKind::Note | DocKind::Template => None,
         }
     }
+
+    /// The badge the top bar shows before the name: none for a note, whose
+    /// folders say where it is; templates, skills and tasks live in fixed
+    /// folders, so the badge says what they are.
+    pub fn badge(self) -> Option<&'static str> {
+        match self {
+            DocKind::Note => None,
+            DocKind::Template => Some("Template"),
+            DocKind::Skill => Some("Skill"),
+            DocKind::Task => Some("Task"),
+        }
+    }
 }
 
 impl From<AgentDocKind> for DocKind {
@@ -217,6 +232,14 @@ impl NoteSession {
 
     pub fn slug(&self) -> &str {
         &self.slug
+    }
+
+    /// The document this session holds, under its current name.
+    pub fn doc(&self) -> DocRef {
+        DocRef {
+            kind: self.kind,
+            slug: self.slug.clone(),
+        }
     }
 
     /// Whether `snapshot` was taken of this document (under its current

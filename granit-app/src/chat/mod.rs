@@ -61,7 +61,6 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants},
     h_flex,
     input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
-    list::ListEvent,
     menu::{DropdownMenu, PopupMenuItem},
     resizable::HandleEdge,
     text::{MarkdownExtensions, TextView, TextViewState},
@@ -91,7 +90,7 @@ use crate::review_ops;
 use crate::runtime;
 use crate::ui;
 use links::{LinkTarget, LinkTargets};
-use tasks::{parse_command, parse_task_invocation, suggestions, Command, Suggestion};
+use tasks::{suggestions, Command, Suggestion, TaskInvocation};
 use transcript::{ToolOutcome, Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
 
 /// What the chat asks of the workspace.
@@ -239,16 +238,12 @@ impl ChatPanel {
                 .submit_on_enter(true)
                 .placeholder("Ask about your notes, or / for a task or command")
         });
-        let model_picker = model_picker::ModelPicker::new(window, cx);
+        let model_picker =
+            model_picker::ModelPicker::new(window, cx, |this, picked, window, cx| {
+                this.model_picker_closed(picked, window, cx)
+            });
         let subscriptions =
             vec![
-                cx.subscribe_in(
-                    model_picker.list(),
-                    window,
-                    |this, _, event: &ListEvent, window, cx| {
-                        this.on_model_list_event(event, window, cx)
-                    },
-                ),
                 cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
                     match event {
                         InputEvent::PressEnter { shift: false, .. } => this.on_enter(window, cx),
@@ -836,7 +831,7 @@ impl ChatPanel {
     fn on_enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A built-in typed in full runs at once, though the list still
         // offers it.
-        if parse_command(&self.input.read(cx).value()).is_some() {
+        if self.input.read(cx).value().parse::<Command>().is_ok() {
             return self.send(window, cx);
         }
         let pick = self
@@ -853,7 +848,7 @@ impl ChatPanel {
     /// works while a reply streams and without a model).
     pub fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let raw = self.input.read(cx).value().to_string();
-        if let Some(command) = parse_command(&raw) {
+        if let Ok(command) = raw.parse::<Command>() {
             self.input
                 .update(cx, |input, cx| input.set_value("", window, cx));
             return self.run_command(command, cx);
@@ -874,7 +869,7 @@ impl ChatPanel {
     /// Send `raw` as typed: a `/task` invocation renders the task's prompt
     /// with the rest as its input, anything else is sent as it is.
     pub fn submit(&mut self, raw: String, cx: &mut Context<Self>) {
-        let invocation = parse_task_invocation(&raw, &self.tasks);
+        let invocation = TaskInvocation::parse(&raw, &self.tasks);
         self.send_message(raw, invocation, cx);
     }
 
@@ -895,7 +890,7 @@ impl ChatPanel {
         if self.is_streaming() {
             return;
         }
-        let invocation = Some((name.to_string(), String::new()));
+        let invocation = Some(TaskInvocation::without_input(name));
         self.send_message(format!("/{name}"), invocation, cx);
     }
 
@@ -904,7 +899,7 @@ impl ChatPanel {
     fn send_message(
         &mut self,
         raw: String,
-        invocation: Option<(String, String)>,
+        invocation: Option<TaskInvocation>,
         cx: &mut Context<Self>,
     ) {
         if !self.ready_to_send(cx) {
@@ -915,7 +910,8 @@ impl ChatPanel {
         let shown = self.transcript.push_user(&raw);
         self.push_view(shown, cx);
         let message = match invocation {
-            Some((name, input)) => match agent_ops::render_task(&name, &input, cx) {
+            Some(TaskInvocation { name, input }) => match agent_ops::render_task(&name, &input, cx)
+            {
                 Ok(prompt) => prompt,
                 Err(err) => return self.show_error(&format!("Task error: {err}"), cx),
             },
@@ -1280,24 +1276,17 @@ impl ChatPanel {
         cx.notify();
     }
 
-    /// A model was picked in the picker's list (Enter or a click), or
-    /// Escape pressed in it.
-    fn on_model_list_event(
+    /// A model was picked in the picker's list (Enter or a click: `picked`
+    /// is its id), or Escape pressed in it (`None`).
+    fn model_picker_closed(
         &mut self,
-        event: &ListEvent,
+        picked: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        match event {
-            ListEvent::Confirm(ix) => {
-                let picked = self.model_picker.model_at(ix.row, cx);
-                self.close_model_picker(window, cx);
-                if let Some(id) = picked {
-                    self.select_model(id, cx);
-                }
-            }
-            ListEvent::Cancel => self.close_model_picker(window, cx),
-            ListEvent::Select(_) => {}
+        self.close_model_picker(window, cx);
+        if let Some(id) = picked {
+            self.select_model(id, cx);
         }
     }
 
@@ -2065,7 +2054,7 @@ impl ChatPanel {
                 .rounded(ui::RADIUS_CONTROL)
                 .tooltip("Send message")
                 .disabled(
-                    !self.can_send(cx) && parse_command(&self.input.read(cx).value()).is_none(),
+                    !self.can_send(cx) && self.input.read(cx).value().parse::<Command>().is_err(),
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
@@ -2131,7 +2120,6 @@ impl ChatPanel {
 impl Render for ChatPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_delete_focus(window, cx);
-        self.model_picker.sync(window, cx);
         let task_list = self.render_task_list(cx);
         let theme = cx.theme();
         let (width, font) = {

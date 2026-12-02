@@ -12,6 +12,8 @@
 //! shadows a task of the same name in the completion list and when typed
 //! alone.
 
+use std::str::FromStr;
+
 use granit_types::AgentDocInfo;
 
 /// A built-in chat command.
@@ -40,13 +42,64 @@ impl Command {
     }
 }
 
-/// The built-in command `raw` is, if it is exactly `/name` of one
-/// (surrounding whitespace ignored). `/clear more text` is not a command.
-pub fn parse_command(raw: &str) -> Option<Command> {
-    let name = raw.trim().strip_prefix('/')?;
-    Command::ALL
-        .into_iter()
-        .find(|command| command.name() == name)
+/// A typed message that is not a built-in command alone.
+#[derive(Debug, thiserror::Error)]
+#[error("not a built-in command")]
+pub struct NotACommand;
+
+impl FromStr for Command {
+    type Err = NotACommand;
+
+    /// The built-in command `raw` is, if it is exactly `/name` of one
+    /// (surrounding whitespace ignored). `/clear more text` is not a
+    /// command.
+    fn from_str(raw: &str) -> Result<Self, NotACommand> {
+        let name = raw.trim().strip_prefix('/').ok_or(NotACommand)?;
+        Command::ALL
+            .into_iter()
+            .find(|command| command.name() == name)
+            .ok_or(NotACommand)
+    }
+}
+
+/// A task to run: its name and the text typed after it, the task's input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskInvocation {
+    pub name: String,
+    pub input: String,
+}
+
+impl TaskInvocation {
+    /// The task `raw` invokes, if it is one: `/name rest of text` (or
+    /// exactly `/name`) invokes the task `name` with `rest of text` as its
+    /// input. Task names may contain spaces, so the longest matching name
+    /// wins. `None` when the message is not a task invocation: it is then
+    /// sent as a plain message.
+    pub fn parse(raw: &str, tasks: &[AgentDocInfo]) -> Option<Self> {
+        let rest = raw.strip_prefix('/')?;
+        let name = tasks
+            .iter()
+            .map(|t| t.name.as_str())
+            .filter(|name| {
+                rest == *name
+                    || rest
+                        .strip_prefix(name)
+                        .is_some_and(|r| r.starts_with(char::is_whitespace))
+            })
+            .max_by_key(|name| name.len())?;
+        Some(Self {
+            name: name.to_string(),
+            input: rest[name.len()..].trim().to_string(),
+        })
+    }
+
+    /// The task `name` with no input, as a typed `/name` would run it.
+    pub fn without_input(name: &str) -> Self {
+        Self {
+            name: name.to_string(),
+            input: String::new(),
+        }
+    }
 }
 
 /// One row of the `/` completion list: a built-in command or a task.
@@ -87,28 +140,6 @@ pub fn suggestions(input: &str, tasks: &[AgentDocInfo]) -> Vec<Suggestion> {
     commands.chain(tasks).collect()
 }
 
-/// Parse a task invocation out of a typed message.
-///
-/// `/name rest of text` (or exactly `/name`) invokes the task `name` with
-/// `rest of text` as its input. Task names may contain spaces, so the
-/// longest matching name wins. Returns `None` when the message is not a
-/// task invocation: it is then sent as a plain message.
-pub fn parse_task_invocation(raw: &str, tasks: &[AgentDocInfo]) -> Option<(String, String)> {
-    let rest = raw.strip_prefix('/')?;
-    let name = tasks
-        .iter()
-        .map(|t| t.name.as_str())
-        .filter(|name| {
-            rest == *name
-                || rest
-                    .strip_prefix(name)
-                    .is_some_and(|r| r.starts_with(char::is_whitespace))
-        })
-        .max_by_key(|name| name.len())?;
-    let input = rest[name.len()..].trim().to_string();
-    Some((name.to_string(), input))
-}
-
 /// The tasks to offer while `input` is being typed: those whose names
 /// start with the text after a leading `/`, case-insensitively. None when
 /// the input does not start with `/`.
@@ -137,24 +168,35 @@ mod tests {
             .collect()
     }
 
+    fn invocation(name: &str, input: &str) -> Option<TaskInvocation> {
+        Some(TaskInvocation {
+            name: name.into(),
+            input: input.into(),
+        })
+    }
+
     #[test]
     fn plain_messages_are_not_task_invocations() {
         let tasks = tasks(&["summarize"]);
-        assert_eq!(parse_task_invocation("hello world", &tasks), None);
-        assert_eq!(parse_task_invocation("/unknown-task text", &tasks), None);
-        assert_eq!(parse_task_invocation("/summarizer", &tasks), None);
+        assert_eq!(TaskInvocation::parse("hello world", &tasks), None);
+        assert_eq!(TaskInvocation::parse("/unknown-task text", &tasks), None);
+        assert_eq!(TaskInvocation::parse("/summarizer", &tasks), None);
     }
 
     #[test]
     fn task_invocation_with_and_without_input() {
         let tasks = tasks(&["summarize"]);
         assert_eq!(
-            parse_task_invocation("/summarize", &tasks),
-            Some(("summarize".to_string(), String::new()))
+            TaskInvocation::parse("/summarize", &tasks),
+            invocation("summarize", "")
         );
         assert_eq!(
-            parse_task_invocation("/summarize chapter two", &tasks),
-            Some(("summarize".to_string(), "chapter two".to_string()))
+            TaskInvocation::parse("/summarize", &tasks),
+            Some(TaskInvocation::without_input("summarize"))
+        );
+        assert_eq!(
+            TaskInvocation::parse("/summarize chapter two", &tasks),
+            invocation("summarize", "chapter two")
         );
     }
 
@@ -162,12 +204,12 @@ mod tests {
     fn longest_task_name_wins_for_names_with_spaces() {
         let tasks = tasks(&["daily", "daily review"]);
         assert_eq!(
-            parse_task_invocation("/daily review extra input", &tasks),
-            Some(("daily review".to_string(), "extra input".to_string()))
+            TaskInvocation::parse("/daily review extra input", &tasks),
+            invocation("daily review", "extra input")
         );
         assert_eq!(
-            parse_task_invocation("/daily stand-up", &tasks),
-            Some(("daily".to_string(), "stand-up".to_string()))
+            TaskInvocation::parse("/daily stand-up", &tasks),
+            invocation("daily", "stand-up")
         );
     }
 
@@ -187,12 +229,13 @@ mod tests {
 
     #[test]
     fn clear_alone_is_the_command() {
-        assert_eq!(parse_command("/clear"), Some(Command::Clear));
-        assert_eq!(parse_command("  /clear \n"), Some(Command::Clear));
-        assert_eq!(parse_command("/clear the notes"), None);
-        assert_eq!(parse_command("/clearer"), None);
-        assert_eq!(parse_command("/Clear"), None);
-        assert_eq!(parse_command("clear"), None);
+        let command = |raw: &str| raw.parse::<Command>().ok();
+        assert_eq!(command("/clear"), Some(Command::Clear));
+        assert_eq!(command("  /clear \n"), Some(Command::Clear));
+        assert_eq!(command("/clear the notes"), None);
+        assert_eq!(command("/clearer"), None);
+        assert_eq!(command("/Clear"), None);
+        assert_eq!(command("clear"), None);
     }
 
     #[test]
