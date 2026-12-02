@@ -1,9 +1,29 @@
+//! The integrated AI agent: [`Agent`], a rig agent over the configured
+//! provider with the cave's tools and the conversation's history, and
+//! [`AgentStream`], what one reply streams to a host.
+//!
+//! [`Agent::from_config_probed`] builds it from the cave's `AgentConfig`:
+//! the selected provider's model as a type-erased rig model
+//! (`completion_model`), the system prompt rendered from the cave's
+//! `system.md` (`prompt`), the tools the config enables (`tools`), the
+//! reasoning the model takes (`reasoning`), the provider's own web search
+//! when it backs `web_search`, and in Ask mode the passages of the RAG
+//! index added to each request (`context`, over `vectordb`). A host
+//! rebuilds it whenever the config changes; the history it keeps is in
+//! whole turns, so trimming never splits a tool call from its result.
+//!
+//! [`Agent::stream_with_history`] runs one reply and maps rig's items to
+//! [`AgentStreamItem`]s, the same for every provider; every run carries the
+//! hook that makes deletes wait for the user (`approval`). What a host
+//! shows of a reply comes from here too: the status line (`activity`) and
+//! the context meter (`usage`). Each submodule's own docs say how it works.
+
 pub mod activity;
 pub mod approval;
-pub mod context;
+mod context;
 mod error;
 pub mod models;
-pub mod prompt;
+mod prompt;
 pub mod reasoning;
 pub mod tools;
 pub mod usage;
@@ -98,7 +118,7 @@ impl Agent {
 
     /// Build a provider-agnostic agent from the provided config and shared
     /// cave handle, with what the Ollama daemon said of the model's
-    /// reasoning (`probed`, see [`reasoning::probe_reasoning`]), which
+    /// reasoning (`probed`, see [`reasoning::ModelReasoning::probe`]), which
     /// decides what the effort sends for a model rig's catalog does not
     /// describe.
     pub fn from_config_probed(
@@ -109,17 +129,12 @@ impl Agent {
     ) -> Result<Self, AgentError> {
         config.validate()?;
         // `validate` checked that the selected provider exists.
-        let entry = config.providers.get(config.selected_provider).ok_or(
-            ConfigError::SelectedOutOfRange {
+        let (provider, model) = config
+            .selected_model()
+            .ok_or(ConfigError::SelectedOutOfRange {
                 selected: config.selected_provider,
                 count: config.providers.len(),
-            },
-        )?;
-
-        let model = config
-            .selected_model
-            .as_deref()
-            .unwrap_or(entry.provider.default_model());
+            })?;
         // The system prompt is a Tera template: the user's `.granit/agent/system.md`
         // when a cave is open, else the built-in default. The cave lock is taken
         // and released here, before the toolset/agent construction below.
@@ -133,30 +148,29 @@ impl Agent {
         let presentations = crate::state::with_shared_cave(&cave, |c| c.list_presentations())
             .map(|list| list.into_iter().map(|p| p.slug).collect())
             .unwrap_or_default();
-        let system_prompt = prompt::assemble_system_prompt(
-            &base,
-            &prompt::PromptContext::from_config(
-                config,
-                vector_index.is_some(),
-                skills,
-                presentations,
-            ),
-        );
+        let system_prompt = prompt::PromptContext::from_config(
+            config,
+            vector_index.is_some(),
+            skills,
+            presentations,
+        )
+        .render(&base);
         // The toolset gets the vector index in both modes (semantic_search
         // is read-only); the Ask-only gate below applies to the automatic
         // note context.
         let cave_tools = tools::build_toolset(cave.clone(), config, vector_index.as_ref());
-        let model = completion_model(&entry.provider, model);
-        let sent = reasoning::facts_of(&entry.provider, &model, probed).sent(config.reasoning);
+        let model = completion_model(provider, model);
+        let sent =
+            reasoning::ModelReasoning::of_model(provider, &model, probed).sent(config.reasoning);
         let window = context_window(&model);
-        let hosted_search = hosted_search_for(config, &entry.provider, &model);
+        let hosted_search = hosted_search_for(config, provider, &model);
         let inner = configure_agent(
             model,
             cave_tools,
             hosted_search,
             &system_prompt,
             ask_context(config, vector_index),
-            options_with(sent.reasoning, caches_prompts(&entry.provider)),
+            options_with(sent.reasoning, caches_prompts(provider)),
             sent.think.then(reasoning::ollama_think),
         );
 
@@ -1050,17 +1064,14 @@ pub enum AgentStreamItem {
     /// A chunk of the model's reasoning, never part of the reply text. A
     /// reasoning part starts with an empty one, so a redacted thought (which
     /// streams no text) is still seen; the thought lasts until anything but
-    /// reasoning follows ([`ReplyActivity::update`]).
+    /// reasoning follows ([`ReplyActivity::follow`]).
     Reasoning(String),
     /// The model began writing a tool call: its arguments stream now, and
     /// it starts running later ([`Self::ToolStarted`]).
     ToolCallOpened,
     /// A tool call starts running. `id` is the call's id, which its
     /// [`Self::ToolEnded`] carries too.
-    ToolStarted {
-        id: String,
-        call: ToolCallInfo,
-    },
+    ToolStarted { id: String, call: ToolCallInfo },
     /// A tool call ended, once per call: as soon as it is done, not when
     /// its batch settles. `failed` when the tool failed, was refused or
     /// never ran; `denied` (with `failed`) when the user declined it
@@ -1077,6 +1088,10 @@ pub enum AgentStreamItem {
     ApprovalRequested(ApprovalRequest),
     /// The run finished; the last item of a successful stream.
     Done(FinishedTurn),
+    /// Anything else rig streams that a host has nothing to show for: the
+    /// committed tool call, tool-call argument deltas, a model call's
+    /// usage. It neither ends a thought nor restarts a thought's clock
+    /// ([`ReplyActivity::follow`]).
     Other,
 }
 
@@ -1222,6 +1237,13 @@ impl futures::Stream for AgentStream {
     }
 }
 
+/// The prompt sent for the user's message `msg` with `attached_notes`: the
+/// message as it is without attachments; with them, a line telling the
+/// model to use them, then `<attached_notes>` holding one
+/// `<attached_note>` per note (its `<slug>`, the `<selected_text>` when the
+/// user selected some, and its `<content>`), then the message in
+/// `<user_request>`. This is the wire format the model sees, and a saved
+/// conversation keeps it.
 pub fn build_agent_prompt(msg: &str, attached_notes: &[AttachedNote]) -> String {
     if attached_notes.is_empty() {
         return msg.to_string();
@@ -2462,7 +2484,7 @@ mod tests {
                     provider: &dyn Fn(&str) -> ProviderConfig,
                     probed: Option<&ModelReasoning>| {
             let local = provider("http://127.0.0.1:9");
-            let sent = reasoning::model_reasoning(&local, name, probed).sent(effort);
+            let sent = reasoning::ModelReasoning::of(&local, name, probed).sent(effort);
             let mut request = rig_core::completion::CompletionRequest::new("hi")
                 .options(options_with(sent.reasoning, false));
             if sent.think {

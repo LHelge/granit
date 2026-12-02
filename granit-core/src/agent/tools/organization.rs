@@ -7,7 +7,6 @@
 use rig_core::tool::{Tool, ToolContext, ToolExecutionError};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{model_error, on_cave, IndexUpdates, SharedCave};
@@ -393,12 +392,7 @@ impl Tool for DeleteFolderTool {
         args: Self::Args,
     ) -> Result<Self::Output, Self::Error> {
         let (output, removed) = on_cave(&self.cave, move |cave| {
-            let before: HashSet<String> = cave.note_paths().keys().cloned().collect();
-            cave.delete_folder(Path::new(&args.path))?;
-            let removed: Vec<String> = before
-                .into_iter()
-                .filter(|slug| !cave.note_paths().contains_key(slug))
-                .collect();
+            let removed = cave.delete_folder(Path::new(&args.path))?;
             Ok((DeleteFolderOutput { deleted: args.path }, removed))
         })
         .await?;

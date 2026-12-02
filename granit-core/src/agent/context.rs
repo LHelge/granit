@@ -4,7 +4,7 @@
 //! [`PassageContext`] is a rig hook (rig's own `dynamic_context` would hand
 //! the model each document as pretty-printed JSON and has no score
 //! threshold). On every model call it searches the passage index with the
-//! message's text and adds what [`context_documents`] keeps: at most
+//! message's text and adds what `ContextLimits::documents` keeps: at most
 //! `rag.top_n` passages, at most [`CONTEXT_PASSAGES_PER_NOTE`] of one note,
 //! each scoring at least `rag.min_score`, best first, and no more than
 //! `rag.max_context_chars` characters in all (whole passages only). A
@@ -37,76 +37,78 @@ use super::vectordb::{CaveVectorIndex, PassageMatch};
 
 /// At most this many passages of one note are added to a message, so one
 /// long note cannot fill the context.
-pub const CONTEXT_PASSAGES_PER_NOTE: usize = 2;
+const CONTEXT_PASSAGES_PER_NOTE: usize = 2;
 
 /// What Ask mode adds to a message, from the cave's [`RagConfig`].
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ContextLimits {
+pub(crate) struct ContextLimits {
     /// The most passages.
-    pub top_n: usize,
+    top_n: usize,
     /// The lowest score a passage needs.
-    pub min_score: f64,
+    min_score: f64,
     /// The most characters of document text, headers included.
-    pub max_chars: usize,
+    max_chars: usize,
 }
 
 impl ContextLimits {
     /// The limits `rag` sets, each read within its range.
-    pub fn from_config(rag: &RagConfig) -> Self {
+    pub(crate) fn from_config(rag: &RagConfig) -> Self {
         Self {
             top_n: rag.top_n,
             min_score: rag.min_score(),
             max_chars: rag.max_context_chars(),
         }
     }
+
+    /// The documents Ask mode adds for `found` (best first): the passages
+    /// that score at least `min_score`, at most `top_n` of them and
+    /// [`CONTEXT_PASSAGES_PER_NOTE`] of one note, as long as their texts
+    /// fit in `max_chars` together. A passage that does not fit in what is
+    /// left is skipped whole (never cut), and a smaller later one may still
+    /// fit.
+    fn documents(&self, found: Vec<PassageMatch>) -> Vec<Document> {
+        let mut documents = Vec::new();
+        let mut per_note: std::collections::HashMap<String, usize> = Default::default();
+        let mut left = self.max_chars;
+        for found in found {
+            if documents.len() >= self.top_n {
+                break;
+            }
+            if found.score < self.min_score {
+                continue;
+            }
+            let taken = per_note.entry(found.slug.clone()).or_default();
+            if *taken >= CONTEXT_PASSAGES_PER_NOTE {
+                continue;
+            }
+            let text = format!("{}\n{}", found.header(), found.text);
+            let chars = text.chars().count();
+            if chars > left {
+                continue;
+            }
+            left -= chars;
+            *taken += 1;
+            documents.push(Document {
+                id: format!("{}:{}", found.slug, found.line),
+                text,
+                additional_props: Default::default(),
+            });
+        }
+        documents
+    }
 }
 
-/// The header line of a passage: `[[slug]] > Heading > Sub (line N)`.
-pub fn passage_header(found: &PassageMatch) -> String {
-    let mut header = format!("[[{}]]", found.slug);
-    for heading in &found.heading_path {
-        header.push_str(" > ");
-        header.push_str(heading);
+impl PassageMatch {
+    /// The header line of a passage: `[[slug]] > Heading > Sub (line N)`.
+    fn header(&self) -> String {
+        let mut header = format!("[[{}]]", self.slug);
+        for heading in &self.heading_path {
+            header.push_str(" > ");
+            header.push_str(heading);
+        }
+        header.push_str(&format!(" (line {})", self.line));
+        header
     }
-    header.push_str(&format!(" (line {})", found.line));
-    header
-}
-
-/// The documents Ask mode adds for `found` (best first): the passages that
-/// score at least `limits.min_score`, at most `limits.top_n` of them and
-/// [`CONTEXT_PASSAGES_PER_NOTE`] of one note, as long as their texts fit
-/// in `limits.max_chars` together. A passage that does not fit in what is
-/// left is skipped whole (never cut), and a smaller later one may still
-/// fit.
-pub fn context_documents(found: Vec<PassageMatch>, limits: ContextLimits) -> Vec<Document> {
-    let mut documents = Vec::new();
-    let mut per_note: std::collections::HashMap<String, usize> = Default::default();
-    let mut left = limits.max_chars;
-    for found in found {
-        if documents.len() >= limits.top_n {
-            break;
-        }
-        if found.score < limits.min_score {
-            continue;
-        }
-        let taken = per_note.entry(found.slug.clone()).or_default();
-        if *taken >= CONTEXT_PASSAGES_PER_NOTE {
-            continue;
-        }
-        let text = format!("{}\n{}", passage_header(&found), found.text);
-        let chars = text.chars().count();
-        if chars > left {
-            continue;
-        }
-        left -= chars;
-        *taken += 1;
-        documents.push(Document {
-            id: format!("{}:{}", found.slug, found.line),
-            text,
-            additional_props: Default::default(),
-        });
-    }
-    documents
 }
 
 /// The hook that adds the matching passages to every model call of an Ask
@@ -142,7 +144,7 @@ impl PassageContext {
                 return Vec::new();
             }
         };
-        context_documents(found, self.limits)
+        self.limits.documents(found)
     }
 }
 
@@ -208,10 +210,8 @@ mod tests {
 
     #[test]
     fn a_passage_is_headed_by_its_note_headings_and_line() {
-        let documents = context_documents(
-            vec![found("volvo", 12, "Pads replaced.", 0.6)],
-            limits(5, 0.3, 6_000),
-        );
+        let documents =
+            limits(5, 0.3, 6_000).documents(vec![found("volvo", 12, "Pads replaced.", 0.6)]);
         assert_eq!(documents.len(), 1);
         assert_eq!(documents[0].id, "volvo:12");
         assert_eq!(
@@ -226,41 +226,35 @@ mod tests {
 
         let mut intro = found("pasta", 1, "Boil it.", 0.5);
         intro.heading_path.clear();
-        assert_eq!(passage_header(&intro), "[[pasta]] (line 1)");
+        assert_eq!(intro.header(), "[[pasta]] (line 1)");
     }
 
     #[test]
     fn passages_below_the_threshold_are_left_out() {
-        let documents = context_documents(
-            vec![
-                found("a", 1, "one", 0.62),
-                found("b", 1, "two", 0.30),
-                found("c", 1, "three", 0.29),
-            ],
-            limits(5, 0.30, 6_000),
-        );
+        let documents = limits(5, 0.30, 6_000).documents(vec![
+            found("a", 1, "one", 0.62),
+            found("b", 1, "two", 0.30),
+            found("c", 1, "three", 0.29),
+        ]);
         let ids: Vec<&str> = documents.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["a:1", "b:1"], "a score at the threshold is kept");
 
-        assert!(
-            context_documents(vec![found("c", 1, "three", 0.2)], limits(5, 0.3, 6_000)).is_empty()
-        );
+        assert!(limits(5, 0.3, 6_000)
+            .documents(vec![found("c", 1, "three", 0.2)])
+            .is_empty());
     }
 
     #[test]
     fn the_cap_skips_whole_passages_and_top_n_counts_passages() {
         let long = "x".repeat(400);
         let short = "short";
-        let header = passage_header(&found("a", 1, "", 0.0)).chars().count() + 1;
-        let documents = context_documents(
-            vec![
-                found("a", 1, &long, 0.9),
-                found("b", 1, &long, 0.8),
-                found("c", 1, short, 0.7),
-            ],
-            // Room for one long passage and the short one, not two long.
-            limits(5, 0.3, header + 400 + header + short.len() + 10),
-        );
+        let header = found("a", 1, "", 0.0).header().chars().count() + 1;
+        // Room for one long passage and the short one, not two long.
+        let documents = limits(5, 0.3, header + 400 + header + short.len() + 10).documents(vec![
+            found("a", 1, &long, 0.9),
+            found("b", 1, &long, 0.8),
+            found("c", 1, short, 0.7),
+        ]);
         let ids: Vec<&str> = documents.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["a:1", "c:1"]);
         assert!(
@@ -275,20 +269,17 @@ mod tests {
         let many: Vec<PassageMatch> = (0..8)
             .map(|i| found(&format!("n{i}"), 1, "t", 0.9))
             .collect();
-        assert_eq!(context_documents(many, limits(5, 0.3, 6_000)).len(), 5);
+        assert_eq!(limits(5, 0.3, 6_000).documents(many).len(), 5);
     }
 
     #[test]
     fn at_most_two_passages_of_one_note_are_added() {
-        let documents = context_documents(
-            vec![
-                found("a", 1, "one", 0.9),
-                found("a", 8, "two", 0.8),
-                found("a", 20, "three", 0.7),
-                found("b", 1, "four", 0.6),
-            ],
-            limits(5, 0.3, 6_000),
-        );
+        let documents = limits(5, 0.3, 6_000).documents(vec![
+            found("a", 1, "one", 0.9),
+            found("a", 8, "two", 0.8),
+            found("a", 20, "three", 0.7),
+            found("b", 1, "four", 0.6),
+        ]);
         let ids: Vec<&str> = documents.iter().map(|d| d.id.as_str()).collect();
         assert_eq!(ids, ["a:1", "a:8", "b:1"]);
     }
@@ -340,7 +331,7 @@ mod tests {
         let models = tempfile::tempdir().unwrap();
         let index = CaveVectorIndex::new(
             shared.clone(),
-            "AllMiniLML6V2Q",
+            Some("AllMiniLML6V2Q"),
             models.path(),
             Some(&bundled_model_dir()),
         )

@@ -1,3 +1,22 @@
+//! The RAG index: [`CaveVectorIndex`], one embedding per passage of every
+//! note ([`Markdown::passages`]), computed locally with fastembed, and
+//! searched by cosine similarity ([`CaveVectorIndex::search_passages`])
+//! for `semantic_search` and Ask mode's note context.
+//!
+//! The embeddings are kept in `.granit/embeddings.bin` (a versioned header,
+//! then an rkyv archive), read back when the index is built and discarded
+//! when its version or model differs. [`CaveVectorIndex::rebuild`] compares
+//! each note's mtime with the cached one and embeds only the new or changed
+//! notes, so a cave that changed while the app was closed catches up there.
+//! While the app runs, a note's change is a debounced update
+//! ([`CaveVectorIndex::schedule_note_update`], coalesced over
+//! `EMBED_UPDATE_HOLDOFF`) and its removal is spawned at once
+//! ([`CaveVectorIndex::schedule_note_removal`]), both on the runtime the
+//! index was built on, so a host thread outside it can call them. An index
+//! that is replaced (another cave, another RAG config) is
+//! [`cancel`](CaveVectorIndex::cancel)led, and a rebuild in flight stops
+//! between chunks instead of racing its successor on the cache file.
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -167,9 +186,11 @@ struct CaveVectorIndexInner {
 const EMBED_UPDATE_HOLDOFF: Duration = Duration::from_secs(30);
 
 impl CaveVectorIndex {
-    /// Create a new vector index for the given cave.
+    /// Create a new vector index for the given cave, embedding with
+    /// `model_name` (the config's `rag.embedding_model`), the default
+    /// quantized model when `None`.
     ///
-    /// When `bundled_model_dir` is `Some` and `model_name` is the default
+    /// When `bundled_model_dir` is `Some` and the model is the default
     /// quantized model, the ONNX + tokenizer files are loaded directly from
     /// that directory (shipped with the app). Otherwise the model is
     /// downloaded via HuggingFace Hub into `models_dir`.
@@ -183,10 +204,11 @@ impl CaveVectorIndex {
     /// spawned on.
     pub fn new(
         cave: SharedCave,
-        model_name: &str,
+        model_name: Option<&str>,
         models_dir: &Path,
         bundled_model_dir: Option<&Path>,
     ) -> Result<Self, VectorIndexError> {
+        let model_name = model_name.unwrap_or(DEFAULT_EMBEDDING_MODEL);
         let runtime = tokio::runtime::Handle::try_current()?;
         let t0 = Instant::now();
         let model = match bundled_model_dir {
@@ -811,11 +833,6 @@ fn decode_cache(bytes: &[u8]) -> Result<EmbeddingCache, CacheError> {
     rkyv::from_bytes::<EmbeddingCache, rkyv::rancor::Error>(&archive).map_err(CacheError::Corrupt)
 }
 
-/// Resolve the model name from config, falling back to the default.
-pub fn resolve_model_name(config_model: Option<&str>) -> &str {
-    config_model.unwrap_or(DEFAULT_EMBEDDING_MODEL)
-}
-
 /// Load cached embeddings from disk. Returns an empty map on any failure,
 /// for a cache of another format version (the one-vector-per-note cache of
 /// earlier versions included) or if the model name doesn't match; the next
@@ -1089,13 +1106,7 @@ mod tests {
     fn index_of(cave: crate::cave::Cave) -> CaveVectorIndex {
         let shared: SharedCave = Arc::new(Mutex::new(Some(cave)));
         let models = tempfile::tempdir().unwrap();
-        CaveVectorIndex::new(
-            shared,
-            DEFAULT_EMBEDDING_MODEL,
-            models.path(),
-            Some(&bundled_model_dir()),
-        )
-        .unwrap()
+        CaveVectorIndex::new(shared, None, models.path(), Some(&bundled_model_dir())).unwrap()
     }
 
     const GARDEN: [&str; 8] = [
@@ -1310,7 +1321,7 @@ mod tests {
         let models = tempfile::tempdir().unwrap();
         let result = CaveVectorIndex::new(
             Arc::new(Mutex::new(None)),
-            DEFAULT_EMBEDDING_MODEL,
+            None,
             models.path(),
             Some(&bundled_model_dir()),
         );

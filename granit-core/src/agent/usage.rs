@@ -92,7 +92,7 @@ pub struct TurnUsage {
 impl TurnUsage {
     /// The usage of a finished rig run: its summed usage, the input tokens
     /// of its last model call, and `context_window`.
-    pub fn of_run(
+    pub(crate) fn of_run(
         response: &rig_agent::agent::PromptResponse,
         context_window: Option<u64>,
     ) -> Self {
@@ -237,7 +237,7 @@ impl ConversationUsage {
 
 /// `context` as a whole-number share of `window`, rounded; `None` for an
 /// empty window. It can exceed 100 when the catalog's window is too small.
-pub fn context_percent(context: u64, window: u64) -> Option<u32> {
+fn context_percent(context: u64, window: u64) -> Option<u32> {
     if window == 0 {
         return None;
     }
@@ -246,13 +246,13 @@ pub fn context_percent(context: u64, window: u64) -> Option<u32> {
 }
 
 /// Whether `percent` of the context is enough to warn.
-pub fn is_near_limit(percent: u32) -> bool {
+fn is_near_limit(percent: u32) -> bool {
     percent >= WARNING_PERCENT
 }
 
 /// A token count for the meter: "842", "18.4k" (one decimal below 100k),
 /// "184k", "1.2M" (from a million).
-pub fn format_tokens(tokens: u64) -> String {
+fn format_tokens(tokens: u64) -> String {
     if tokens < 1_000 {
         return tokens.to_string();
     }
@@ -272,7 +272,7 @@ pub fn format_tokens(tokens: u64) -> String {
 
 /// A price for the tooltip: "About $0.42", or "Less than $0.01" for a
 /// price that rounds to nothing but is not free.
-pub fn format_cost(cost: f64) -> String {
+fn format_cost(cost: f64) -> String {
     if cost > 0.0 && cost < 0.005 {
         "Less than $0.01".to_string()
     } else {

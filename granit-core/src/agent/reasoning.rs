@@ -143,6 +143,59 @@ impl ModelReasoning {
         }
         sent
     }
+
+    /// The facts of the built `model` of `provider`: the catalog's, or for
+    /// a model the Ollama daemon is asked about, `probed` (what it
+    /// answered; `Unknown` until it has).
+    pub(crate) fn of_model(
+        provider: &ProviderConfig,
+        model: &DynModel<Completion>,
+        probed: Option<&ModelReasoning>,
+    ) -> Self {
+        let listed = model.spec().map(|spec| spec.reasoning.clone());
+        if asks_daemon(provider, listed.as_ref()) {
+            return probed.cloned().unwrap_or(Self::Unknown);
+        }
+        listed.map_or(Self::Unknown, Self::Catalog)
+    }
+
+    /// The facts of the model `name` of `provider` ([`Self::of_model`]).
+    pub fn of(provider: &ProviderConfig, name: &str, probed: Option<&ModelReasoning>) -> Self {
+        Self::of_model(provider, &super::completion_model(provider, name), probed)
+    }
+
+    /// Ask the Ollama daemon of `provider` about the model `name`
+    /// (`POST /api/show`): `OllamaThinking` when its capabilities include
+    /// `thinking`, else `Unknown`. `None` when there is no answer (the
+    /// daemon is not running, the request failed or timed out, an HTTP
+    /// error such as 404 for a model not pulled yet, or not an Ollama
+    /// provider): nothing is known, so the host asks again later instead of
+    /// recording it. A network call: run it off the UI thread.
+    pub async fn probe(provider: &ProviderConfig, name: &str) -> Option<Self> {
+        let ProviderConfig::Ollama { base_url } = provider else {
+            return None;
+        };
+        let url = format!("{}/api/show", ollama_base(base_url.as_deref()));
+        let answer = async {
+            reqwest::Client::new()
+                .post(&url)
+                .json(&serde_json::json!({ "model": name }))
+                .timeout(std::time::Duration::from_secs(10))
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<serde_json::Value>()
+                .await
+        };
+        match answer.await {
+            Ok(show) if thinks(&show) => Some(Self::OllamaThinking),
+            Ok(_) => Some(Self::Unknown),
+            Err(err) => {
+                log::warn!("Could not ask Ollama about {name}: {err}");
+                None
+            }
+        }
+    }
 }
 
 /// Whether the facts of `model` of `provider` come from the Ollama daemon:
@@ -151,30 +204,6 @@ impl ModelReasoning {
 fn asks_daemon(provider: &ProviderConfig, listed: Option<&ReasoningSupport>) -> bool {
     matches!(provider, ProviderConfig::Ollama { .. })
         && matches!(listed, None | Some(ReasoningSupport::Unknown { .. }))
-}
-
-/// The facts of the built `model` of `provider`: the catalog's, or for a
-/// model the Ollama daemon is asked about, `probed` (what it answered;
-/// `Unknown` until it has).
-pub(crate) fn facts_of(
-    provider: &ProviderConfig,
-    model: &DynModel<Completion>,
-    probed: Option<&ModelReasoning>,
-) -> ModelReasoning {
-    let listed = model.spec().map(|spec| spec.reasoning.clone());
-    if asks_daemon(provider, listed.as_ref()) {
-        return probed.cloned().unwrap_or(ModelReasoning::Unknown);
-    }
-    listed.map_or(ModelReasoning::Unknown, ModelReasoning::Catalog)
-}
-
-/// The facts of the model `name` of `provider` ([`facts_of`]).
-pub fn model_reasoning(
-    provider: &ProviderConfig,
-    name: &str,
-    probed: Option<&ModelReasoning>,
-) -> ModelReasoning {
-    facts_of(provider, &super::completion_model(provider, name), probed)
 }
 
 /// Where the facts of a model the Ollama daemon is asked about are kept
@@ -194,39 +223,6 @@ fn ollama_base(base_url: Option<&str>) -> &str {
     base_url
         .unwrap_or(super::DEFAULT_OLLAMA_BASE_URL)
         .trim_end_matches('/')
-}
-
-/// Ask the Ollama daemon of `provider` about the model `name`
-/// (`POST /api/show`): `OllamaThinking` when its capabilities include
-/// `thinking`, else `Unknown`. `None` when there is no answer (the daemon
-/// is not running, the request failed or timed out, an HTTP error such as
-/// 404 for a model not pulled yet, or not an Ollama provider): nothing is
-/// known, so the host asks again later instead of recording it. A network
-/// call: run it off the UI thread.
-pub async fn probe_reasoning(provider: &ProviderConfig, name: &str) -> Option<ModelReasoning> {
-    let ProviderConfig::Ollama { base_url } = provider else {
-        return None;
-    };
-    let url = format!("{}/api/show", ollama_base(base_url.as_deref()));
-    let answer = async {
-        reqwest::Client::new()
-            .post(&url)
-            .json(&serde_json::json!({ "model": name }))
-            .timeout(std::time::Duration::from_secs(10))
-            .send()
-            .await?
-            .error_for_status()?
-            .json::<serde_json::Value>()
-            .await
-    };
-    match answer.await {
-        Ok(show) if thinks(&show) => Some(ModelReasoning::OllamaThinking),
-        Ok(_) => Some(ModelReasoning::Unknown),
-        Err(err) => {
-            log::warn!("Could not ask Ollama about {name}: {err}");
-            None
-        }
-    }
 }
 
 /// Whether an `/api/show` answer lists the `thinking` capability.
@@ -269,7 +265,7 @@ pub(crate) mod tests {
     fn a_listed_model_offers_the_catalogs_choices() {
         use ReasoningEffort::*;
         let offered = |provider: &ProviderConfig, name: &str| {
-            model_reasoning(provider, name, None)
+            ModelReasoning::of(provider, name, None)
                 .choices()
                 .into_iter()
                 .map(|choice| choice.effort)
@@ -318,7 +314,7 @@ pub(crate) mod tests {
         use ReasoningEffort::*;
         let k = || granit_types::Secret::from("k".to_string());
         let offered = |provider: ProviderConfig, name: &str| {
-            model_reasoning(&provider, name, None)
+            ModelReasoning::of(&provider, name, None)
                 .choices()
                 .into_iter()
                 .map(|choice| choice.effort)
@@ -355,7 +351,7 @@ pub(crate) mod tests {
             all
         );
         // One level: a stored Medium is used at Auto.
-        let mistral = model_reasoning(
+        let mistral = ModelReasoning::of(
             &ProviderConfig::Mistral { api_key: k() },
             "mistral-small-latest",
             None,
@@ -430,18 +426,18 @@ pub(crate) mod tests {
             api_key: "k".to_string().into(),
             base_url: "http://127.0.0.1:9/v1".into(),
         };
-        let facts = model_reasoning(&compatible, "my-model", None);
+        let facts = ModelReasoning::of(&compatible, "my-model", None);
         assert_eq!(facts, ModelReasoning::Unknown);
         assert_eq!(efforts(&facts), vec![(ReasoningEffort::Auto, "Auto")]);
         assert_eq!(facts.sent(ReasoningEffort::High).reasoning, None);
         assert_eq!(probe_key(&compatible, "my-model"), None);
         // An unlisted Ollama model is unknown until its daemon answers.
         assert_eq!(
-            model_reasoning(&ollama(), "my-model:7b", None),
+            ModelReasoning::of(&ollama(), "my-model:7b", None),
             ModelReasoning::Unknown
         );
         assert_eq!(
-            model_reasoning(
+            ModelReasoning::of(
                 &ollama(),
                 "my-model:7b",
                 Some(&ModelReasoning::OllamaThinking)
@@ -553,7 +549,7 @@ pub(crate) mod tests {
             base_url: Some(format!("{base}/")),
         };
         assert_eq!(
-            probe_reasoning(&provider, "qwen3:8b").await,
+            ModelReasoning::probe(&provider, "qwen3:8b").await,
             Some(ModelReasoning::OllamaThinking)
         );
         let request = server.join().unwrap();
@@ -565,7 +561,7 @@ pub(crate) mod tests {
             base_url: Some(base),
         };
         assert_eq!(
-            probe_reasoning(&provider, "llama3:8b").await,
+            ModelReasoning::probe(&provider, "llama3:8b").await,
             Some(ModelReasoning::Unknown)
         );
         server.join().unwrap();
@@ -574,10 +570,10 @@ pub(crate) mod tests {
         let provider = ProviderConfig::Ollama {
             base_url: Some(base),
         };
-        assert_eq!(probe_reasoning(&provider, "qwen3:8b").await, None);
+        assert_eq!(ModelReasoning::probe(&provider, "qwen3:8b").await, None);
         server.join().unwrap();
-        assert_eq!(probe_reasoning(&ollama(), "x").await, None);
+        assert_eq!(ModelReasoning::probe(&ollama(), "x").await, None);
         let anthropic = anthropic();
-        assert_eq!(probe_reasoning(&anthropic, "x").await, None);
+        assert_eq!(ModelReasoning::probe(&anthropic, "x").await, None);
     }
 }

@@ -14,10 +14,10 @@ use rig_core::message::ToolCall;
 use super::AgentStreamItem;
 
 /// What the status line says while the model works and no tool runs.
-pub const THINKING: &str = "Thinking…";
+pub(crate) const THINKING: &str = "Thinking…";
 
 /// What the status line says while a delete waits for the user.
-pub const WAITING: &str = "Waiting for you…";
+pub(crate) const WAITING: &str = "Waiting for you…";
 
 /// The tool name of `call` and its main argument, as the chat shows it.
 ///
@@ -328,7 +328,7 @@ pub const THOUGHT_TAIL_LINES: usize = 4;
 const THOUGHT_TAIL_CHARS: usize = 600;
 
 /// What a running reply is doing, kept by a host from the stream's items
-/// ([`Self::update`]) for its status line ([`Self::label`]).
+/// ([`Self::follow`]) for its status line ([`Self::label`]).
 ///
 /// A new reply is thinking. Reply text hides the status until the model
 /// begins writing a tool call (thinking again) or a call starts; a running
@@ -338,7 +338,7 @@ const THOUGHT_TAIL_CHARS: usize = 600;
 /// Reasoning the model streams is a thought: it starts with the first
 /// reasoning item and lasts until any other item that reports something
 /// follows (text, a tool call, the end of the run), which hands it back
-/// from [`Self::update`]. While it lasts the status says "Thinking…" and
+/// from [`Self::follow`]. While it lasts the status says "Thinking…" and
 /// [`Self::thought_tail`] has its last lines. A model that interleaves
 /// reasoning and tool calls has several thoughts in one reply.
 ///
@@ -393,9 +393,9 @@ impl ReplyActivity {
         }
     }
 
-    /// Follow one stream item that arrived at `now` ([`Self::update`]),
-    /// and hand back the thought it ended with how long it took (see the
-    /// type's docs for where a thought's time starts).
+    /// Follow one stream item that arrived at `now`, and hand back the
+    /// thought it ended with how long it took (see the type's docs for when
+    /// a thought ends and where its time starts).
     pub fn follow(&mut self, item: &AgentStreamItem, now: Instant) -> Option<EndedThought> {
         if matches!(item, AgentStreamItem::Reasoning(_)) && !self.is_thinking() {
             self.thought_since = Some(self.busy_since.unwrap_or(now));
@@ -423,11 +423,11 @@ impl ReplyActivity {
         EndedThought { reasoning, seconds }
     }
 
-    /// Follow one stream item. Returns the thought it ended, the reasoning
-    /// streamed since the thought began (empty when the provider sent none
-    /// of its text), when `item` is anything but reasoning or an item that
-    /// reports nothing (`Other`).
-    pub fn update(&mut self, item: &AgentStreamItem) -> Option<String> {
+    /// Follow one stream item, untimed ([`Self::follow`] times it). Returns
+    /// the thought it ended, the reasoning streamed since the thought began
+    /// (empty when the provider sent none of its text), when `item` is
+    /// anything but reasoning or an item that reports nothing (`Other`).
+    fn update(&mut self, item: &AgentStreamItem) -> Option<String> {
         match item {
             AgentStreamItem::Reasoning(delta) => {
                 self.text = false;
@@ -446,7 +446,8 @@ impl ReplyActivity {
                 return None;
             }
             AgentStreamItem::Other => return None,
-            AgentStreamItem::Text(_) => return self.text_arrived(),
+            // Reply text hides the status until a tool call starts.
+            AgentStreamItem::Text(_) => self.text = true,
             AgentStreamItem::ToolCallOpened => self.text = false,
             // Ids need not be unique (a provider may reuse one), so a start
             // adds a call and an end removes the oldest call of its id.
@@ -477,16 +478,9 @@ impl ReplyActivity {
         self.waiting
     }
 
-    /// Reply text arrived: the status hides until a tool call starts.
-    /// Returns the thought the text ended, as [`Self::update`] does.
-    pub fn text_arrived(&mut self) -> Option<String> {
-        self.text = true;
-        self.end_thought()
-    }
-
-    /// End the thought in progress, if there is one, and hand it back: for
-    /// a reply that is stopped or fails while the model thinks.
-    pub fn end_thought(&mut self) -> Option<String> {
+    /// End the thought in progress, if there is one, and hand back its
+    /// reasoning ([`Self::end_thought_at`] times it).
+    fn end_thought(&mut self) -> Option<String> {
         self.thought.take()
     }
 

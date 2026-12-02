@@ -1,16 +1,17 @@
 ---
 id: duj.kx
 title: Narrow the agent module's API and put its helpers on their types
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:20:26.227679283Z"
-updated: "2026-12-02T20:20:26.227679283Z"
+updated: "2026-12-02T23:23:54.667710432Z"
 tags:
   - agent
   - backend
 depends_on:
   - duj.hu
   - duj.xh
+attempts: 1
 ---
 
 ## Summary

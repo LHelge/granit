@@ -727,7 +727,7 @@ impl ChatPanel {
         self.reasoning_task = Some(cx.spawn(async move |this, cx| {
             let asked = (provider.clone(), model.clone());
             let facts = runtime::spawn_abortable(async move {
-                granit_core::agent::reasoning::probe_reasoning(&asked.0, &asked.1).await
+                granit_core::agent::reasoning::ModelReasoning::probe(&asked.0, &asked.1).await
             })
             .await;
             // No answer (no daemon yet, a model not pulled): nothing is

@@ -577,9 +577,14 @@ async fn built_index(cave: SharedCave, holdoff: std::time::Duration) -> CaveVect
     let model_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../granit-app/resources/models/all-MiniLM-L6-v2-onnx");
     let models = tempfile::tempdir().unwrap();
-    let index = CaveVectorIndex::new(cave, "AllMiniLML6V2Q", models.path(), Some(&model_dir))
-        .unwrap()
-        .with_update_holdoff(holdoff);
+    let index = CaveVectorIndex::new(
+        cave,
+        Some("AllMiniLML6V2Q"),
+        models.path(),
+        Some(&model_dir),
+    )
+    .unwrap()
+    .with_update_holdoff(holdoff);
     index.rebuild().await.unwrap();
     index
 }
