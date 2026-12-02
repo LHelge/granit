@@ -28,7 +28,7 @@ use parking_lot::Mutex;
 use similar::{Algorithm, ChangeTag, DiffTag, TextDiff};
 
 /// How many unchanged lines a [`Change`] shows before and after itself.
-pub const CONTEXT_LINES: usize = 2;
+const CONTEXT_LINES: usize = 2;
 
 /// The staging area shared by the core state, the open cave and the agent's
 /// tools. Lock order: a holder of the cave lock may take this lock, never
@@ -71,9 +71,9 @@ pub struct Change {
     pub removed: Vec<String>,
     /// The lines the change adds, without line terminators.
     pub added: Vec<String>,
-    /// Up to [`CONTEXT_LINES`] unchanged lines before the change.
+    /// Up to two unchanged lines before the change.
     pub context_before: Vec<String>,
-    /// Up to [`CONTEXT_LINES`] unchanged lines after the change.
+    /// Up to two unchanged lines after the change.
     pub context_after: Vec<String>,
     /// For a one-line-for-one-line replacement, the changed words of each
     /// side; `None` for any other change.

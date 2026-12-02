@@ -1,3 +1,14 @@
+//! Reading frontmatter: where the YAML block of a file is, what is in it,
+//! and the tags of a document.
+//!
+//! [`locate_frontmatter`] holds the one rule that tells a frontmatter block
+//! from a body that merely starts with a `---`-fenced block; everything
+//! else here, and the writer in `builder.rs`, goes through it. The block is
+//! parsed into [`Frontmatter`] once per [`Markdown`] handle, lazily, and a
+//! block that does not parse is kept as it is (never shown as body text)
+//! but reads as no frontmatter. Writing it back is `builder.rs`'s job, which
+//! splices keys instead of re-serializing.
+
 use granit_types::Frontmatter;
 
 use super::Markdown;
@@ -109,6 +120,10 @@ fn is_fence(line: &str, closing: bool) -> bool {
 /// `---\nkey: value\n---` keeps that block. A note *without* frontmatter
 /// whose body starts with such a block is indistinguishable from one with
 /// frontmatter and is read as frontmatter.
+///
+/// Free rather than a [`Markdown`] method: a `Markdown` handle is built on
+/// it (its lazy parse calls it), and the agent docs, whose frontmatter is
+/// not a note's, use it without one.
 pub(crate) fn locate_frontmatter(raw: &str) -> Option<FrontmatterSpan<'_>> {
     let start = if raw.starts_with(BOM) {
         BOM.len_utf8()
@@ -184,7 +199,11 @@ pub(super) fn key_end(line: &str) -> Option<usize> {
 /// returned unparsed so callers can deserialize it into whatever shape they
 /// need. The body is everything after the closing fence's line ending,
 /// byte for byte.
-pub fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
+///
+/// Free rather than a [`Markdown`] method, which parses the block as a
+/// note's [`Frontmatter`]: the agent's skills and tasks read theirs into
+/// shapes of their own.
+pub(crate) fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
     match locate_frontmatter(raw) {
         Some(span) => (Some(span.yaml.to_string()), &raw[span.body_start..]),
         None => (None, raw),

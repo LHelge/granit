@@ -1,10 +1,10 @@
 ---
 id: duj.b4
 title: Narrow the cave module's public API and document every core module
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:20:47.926537776Z"
-updated: "2026-12-02T20:20:47.926537776Z"
+updated: "2026-12-02T23:34:14.706608051Z"
 tags:
   - backend
   - docs
@@ -14,6 +14,7 @@ depends_on:
   - duj.kx
   - duj.2j
   - duj.ub
+attempts: 1
 ---
 
 ## Summary

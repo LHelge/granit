@@ -1,3 +1,18 @@
+//! Note templates and daily notes.
+//!
+//! Templates are markdown files in the flat `.granit/templates/`, with their
+//! own slug namespace (the `templates` index), apart from the notes. A new
+//! note seeded from one gets the template's body rendered with Tera
+//! (`render_template_body`: the note's `slug`, and the date variables when
+//! the note is named after a date) under fresh frontmatter; the note itself
+//! is written by `Cave::create_note_in` in `notes.rs`, which the daily note
+//! shares.
+//!
+//! A daily note is the note named after a date (`YYYY-MM-DD`, the format
+//! [`crate::calendar`] owns) in the configured daily folder, created on
+//! first open; the folder is validated and checked to stay inside the cave
+//! before it is created.
+
 use super::helpers::{
     ensure_md_extension, normalize_note_name, numbered_name, template_meta_from_path,
     template_meta_with_icon, validate_folder_path, validate_name, write_atomic, write_new,
@@ -170,7 +185,8 @@ impl Cave {
 
     // ── Template rendering helpers ─────────────────────────────────
 
-    pub fn read_template_body(&self, slug: &str) -> Result<String, CaveError> {
+    /// The body of the template `slug`, without its frontmatter.
+    fn read_template_body(&self, slug: &str) -> Result<String, CaveError> {
         let raw = self.read_template_raw(slug)?;
         Ok(crate::markdown::Markdown::new(&raw).body().to_string())
     }
@@ -179,7 +195,7 @@ impl Cave {
     /// note `note_slug`. The template gets `slug` (the note's name) always,
     /// and, when the note is named after a date (`YYYY-MM-DD`), `date`,
     /// `tomorrow`, `yesterday`, `year`, `month`, `day`, `weekday` and
-    /// `weekday_short` (see [`render_template_body`]).
+    /// `weekday_short`.
     pub fn render_note_template(
         &self,
         template_slug: &str,

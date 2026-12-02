@@ -2,7 +2,7 @@
 //! when the cave opens again: `.granit/conversation.json`.
 //!
 //! One conversation per cave. The file holds a format version
-//! ([`CONVERSATION_VERSION`]), what it was held with (the selected
+//! (`CONVERSATION_VERSION`), what it was held with (the selected
 //! provider's type, the model and the mode: [`HeldWith`]), the transcript
 //! as the chat showed it (self-contained Markdown, the model's thoughts
 //! included as fenced blocks), the agent's history in whole turns (rig
@@ -24,14 +24,14 @@ use super::Cave;
 use crate::agent::{ConversationUsage, Message};
 
 /// The file's name inside `.granit/`.
-pub const CONVERSATION_FILE: &str = "conversation.json";
+const CONVERSATION_FILE: &str = "conversation.json";
 
 /// The format version this build writes and reads.
-pub const CONVERSATION_VERSION: u32 = 1;
+const CONVERSATION_VERSION: u32 = 1;
 
 /// The largest file written: past it, the oldest turns of the history are
 /// left out (never the transcript) until it fits.
-pub const MAX_CONVERSATION_BYTES: usize = 2 * 1024 * 1024;
+const MAX_CONVERSATION_BYTES: usize = 2 * 1024 * 1024;
 
 /// What went wrong writing or removing the file.
 #[derive(Debug, thiserror::Error)]
@@ -70,7 +70,7 @@ impl HeldWith {
 /// A saved conversation, as `.granit/conversation.json` holds it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SavedConversation {
-    /// [`CONVERSATION_VERSION`] when written.
+    /// The format version it was written in (one per build).
     pub version: u32,
     pub held_with: HeldWith,
     /// The chat's transcript, the Markdown document it shows.
@@ -133,8 +133,8 @@ impl Cave {
     }
 }
 
-/// Save `conversation` for the cave at `cave_root`, atomically. Past
-/// [`MAX_CONVERSATION_BYTES`] the oldest turns of its history are left out.
+/// Save `conversation` for the cave at `cave_root`, atomically. Past 2 MiB
+/// the oldest turns of its history are left out.
 /// The cave's `.granit/` must exist: it is never created here.
 pub fn save_conversation(
     cave_root: &Path,

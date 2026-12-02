@@ -1,3 +1,19 @@
+//! What a document says beyond its markup, and the helpers the render
+//! passes share.
+//!
+//! On [`Markdown`]: the plain text (`strip`), the note header's
+//! [`DocumentStats`], the source lines of task checkboxes, the HTML of a
+//! clipboard export, the wiki-link targets and anchor ids, and the rewrite
+//! of the wiki-links to a renamed note. Each is a pulldown-cmark pass over
+//! the body with the options of [`Markdown::link_spans`], so code spans and
+//! blocks hold no links, tags or checkboxes for any of them.
+//!
+//! Below those, the pieces the other passes (slides, export) share: the
+//! parser options, HTML escaping and sanitizing (raw HTML becomes an
+//! escaped code block), and the resolution of a relative image source to
+//! a cave path ([`cave_image_path`]) and on to the URL a rendered page
+//! loads it from.
+
 use chrono::{Local, Utc};
 use pulldown_cmark::{html, Event, LinkType, Options, Parser, Tag, TagEnd};
 use std::ops::Range;
@@ -336,6 +352,9 @@ fn rewrite_image_src(base: ImageBase, src: &str) -> Option<String> {
 /// `/` resolves from the cave root; anything else from `base`. `.` and `..`
 /// segments are folded lexically; a path that would climb above the cave
 /// root yields `None`.
+///
+/// Free rather than a [`Markdown`] method: it resolves one source where no
+/// document is parsed (the editor's image loader, given a span's source).
 pub fn cave_image_path(base: &str, src: &str) -> Option<String> {
     cave_path(base, link_destination(src))
 }

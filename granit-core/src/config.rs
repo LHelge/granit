@@ -4,8 +4,8 @@
 //! [`CoreState::update_config`] is the one write path of the app's
 //! settings: it saves the cave's `.granit/config.yml` (never with
 //! `active_cave`), resets the agent when its config changed, and reports a
-//! [`ConfigChange`] the host applies (theme, fonts, the RAG index through
-//! [`rag_index_action`]).
+//! [`ConfigChange`] the host applies (theme, fonts, and the
+//! [`RagIndexAction`] the RAG config's change calls for).
 
 use granit_types::{AgentConfig, AppConfig, RagConfig};
 
@@ -25,7 +25,7 @@ pub enum RagIndexAction {
 }
 
 /// What changing the RAG config from `old` to `new` means for the index.
-pub fn rag_index_action(old: &RagConfig, new: &RagConfig) -> RagIndexAction {
+fn rag_index_action(old: &RagConfig, new: &RagConfig) -> RagIndexAction {
     if new.enabled && (!old.enabled || old.embedding_model != new.embedding_model) {
         RagIndexAction::Rebuild
     } else if old.enabled && !new.enabled {

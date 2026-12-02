@@ -20,9 +20,9 @@
 //! `localhost:<port>` is refused with 403 (DNS rebinding).
 //!
 //! - `deck/<slug>`: the page of a presented note
-//!   ([`crate::markdown::DeckBody::page`]), 404 for a note not presented.
+//!   (`DeckBody::page` in `markdown`), 404 for a note not presented.
 //! - `deck/<slug>/slides`: the deck as a live fragment
-//!   ([`crate::markdown::DeckBody::fragment`]).
+//!   (`DeckBody::fragment`).
 //! - `deck/<slug>/events`: server-sent events. `change` (data: the deck's
 //!   revision) on connecting and whenever the deck's rendering changed;
 //!   `follow` (data: a slide index) on connecting once the host named the
@@ -33,13 +33,13 @@
 //! - `presentations/<path>`: the files of `.granit/presentations/`, the
 //!   template CSS and its assets.
 //! - `builtin/<file>`: the built-in stylesheet of a note with no template
-//!   ([`BUILTIN_CSS`] as [`FALLBACK_TEMPLATE_FILE`]).
+//!   ([`BUILTIN_CSS`] as `FALLBACK_TEMPLATE_FILE`).
 //! - `cave/<path>`: files under the cave root, for images.
 //!
 //! The slug is one percent-encoded path segment, matched case-insensitively.
 //! No file path escapes its root (`..`, absolute paths, symlinks out), and
 //! nothing hidden is served (`.granit/` only through `presentations/`); see
-//! [`files::resolve`]. CSS and pages are `Cache-Control: no-store`, so a
+//! `files::resolve`. CSS and pages are `Cache-Control: no-store`, so a
 //! reload shows an edited template.
 //!
 //! The page links its images (`Markdown::with_image_url_prefix`) and its

@@ -13,19 +13,16 @@
 //!
 //! Platforms spell custom schemes differently: macOS and Linux use
 //! `granit://localhost/cave/a.png`, while WebView2 on Windows (and Android)
-//! maps custom schemes to `http://granit.localhost/cave/a.png`. [`base_url`]
+//! maps custom schemes to `http://granit.localhost/cave/a.png`. `base_url`
 //! hides that difference.
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 
-/// Scheme name the host registers.
-pub const SCHEME: &str = "granit";
-
 /// First path segment of the route serving files from the cave root.
-pub const ROUTE_CAVE: &str = "cave";
+const ROUTE_CAVE: &str = "cave";
 
 /// Origin the webview uses for scheme URLs, with a trailing slash.
-pub fn base_url() -> &'static str {
+fn base_url() -> &'static str {
     if cfg!(any(windows, target_os = "android")) {
         "http://granit.localhost/"
     } else {
@@ -63,7 +60,7 @@ pub fn encode_path(relative: &str) -> String {
 }
 
 /// URL of `relative` under `route`, each path segment percent-encoded.
-pub fn route_url(route: &str, relative: &str) -> String {
+fn route_url(route: &str, relative: &str) -> String {
     let mut url = String::from(base_url());
     url.push_str(route);
     let path = encode_path(relative);

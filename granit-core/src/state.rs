@@ -1,3 +1,20 @@
+//! [`CoreState`], the state a host keeps for the open cave, and
+//! [`with_shared_cave`], the one way into a [`SharedCave`].
+//!
+//! Each part of the state sits behind its own mutex, so that a caller locks
+//! only what it needs: the config, the cave, the agent (with the restored
+//! history waiting for it), the RAG index, the agent's staged edits and the
+//! probed reasoning facts. A caller takes one lock, reads or changes what it
+//! needs and drops the guard; the config, cave and agent locks are never
+//! held together.
+//!
+//! **Lock order**, where two locks are held at once: the cave, then the
+//! staged edits (the installed cave shares the core's [`SharedPendingEdits`]),
+//! never the reverse; the agent, then the restored history. No lock is held
+//! across an `.await`.
+//!
+//! The reasons behind this layout are in `architecture/core.md`.
+
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;

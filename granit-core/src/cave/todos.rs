@@ -1,3 +1,15 @@
+//! The todos of the cave: task-list checkboxes, listed across every note
+//! and toggled one at a time.
+//!
+//! What a todo is comes from the markdown parser
+//! ([`Markdown::checkbox_source_lines`]), so a checkbox in a code block or in
+//! frontmatter is none, for the list and the toggle alike. A todo is
+//! addressed by its 1-based line in the whole file, frontmatter included;
+//! since a note can change between listing and toggling,
+//! [`Cave::locate_todo`] finds a listed todo again by its text and state.
+//! Toggling changes the one state character and writes the file through
+//! `Markdown::rebuild`, so the frontmatter and line endings are kept.
+
 use super::{Cave, CaveError};
 use crate::markdown::{Markdown, TaskLine};
 use granit_types::{TodoItem, TodoList};

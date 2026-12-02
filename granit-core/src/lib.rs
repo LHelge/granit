@@ -25,3 +25,6 @@ pub mod updater;
 pub mod urls;
 
 pub use state::{with_shared_cave, CoreState, SharedCave};
+
+#[cfg(test)]
+mod module_docs_tests;

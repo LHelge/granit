@@ -1,3 +1,35 @@
+//! The cave: a directory of markdown notes plus its `.granit/` directory,
+//! and every read and write of it.
+//!
+//! [`Cave`] holds the root path and in-memory indexes built by one scan
+//! ([`Cave::ensure_scanned`], lazily, or [`Cave::open`]): notes (slug →
+//! path), backlinks, broken links, heading anchors, templates, skills, agent
+//! tasks and presentation templates. Its methods are split by subject over
+//! the child modules (`notes`, `folders`, `templates`, `images`, …); this
+//! file holds the scan, the config file and the path rules they share.
+//!
+//! Invariants every method keeps:
+//!
+//! - **Slug identity.** A note's filename stem is its slug, identity and
+//!   title; frontmatter never overrides it. Slugs are unique across the
+//!   whole cave and matched case-insensitively (`lookup_slug`, never the
+//!   case-sensitive `notes` map), so a scan that finds two stems differing
+//!   only by case refuses to open the cave. Heading anchors share that
+//!   namespace.
+//! - **Indexes in sync.** A mutation updates every index it affects before
+//!   it returns: the notes map on create, rename, move and delete; the
+//!   backlinks, broken links and anchors (`rebuild_link_indexes`) whenever a
+//!   body or a slug changes; the template, skill, task and presentation maps
+//!   on their own operations; and the shared [`PendingEdits`], whose entries
+//!   follow a rename and are dropped with a deleted note. The RAG index is
+//!   the app's to update, from what the method returns.
+//! - **Containment.** No path leaves the cave: names and folder paths are
+//!   validated, and a path that may lead through a symlink is checked
+//!   against the canonical root (`check_containment`). Hidden directories
+//!   and `.granit/` are not scanned for notes.
+//!
+//! Decisions and their reasons are in `architecture/core.md`.
+
 mod agent_docs;
 pub mod conversation;
 mod error;
@@ -82,7 +114,8 @@ pub struct Cave {
 impl Cave {
     /// Create a cave handle for the given directory without scanning its
     /// contents. Only the path is stored; the notes, backlinks, and templates
-    /// indexes remain empty until [`ensure_scanned`] (or [`open`]) is called.
+    /// indexes remain empty until [`Self::ensure_scanned`] (or
+    /// [`Self::open`]) is called.
     pub fn new(path: PathBuf) -> Self {
         Self {
             path,
@@ -286,10 +319,7 @@ impl Cave {
     /// Subdirectories starting with `.` (hidden) are skipped, as is `.granit/`.
     /// Returns an error if two files share the same slug, ignoring case
     /// (`Volvo.md` and `volvo.md` collide), naming both files.
-    pub fn scan_recursive(
-        cave_root: &Path,
-        dir: &Path,
-    ) -> Result<HashMap<String, PathBuf>, CaveError> {
+    fn scan_recursive(cave_root: &Path, dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
         let mut found: HashMap<String, (String, PathBuf)> = HashMap::new();
         Self::scan_notes_into(cave_root, dir, &mut found)?;
         Ok(found.into_values().collect())
@@ -342,16 +372,13 @@ impl Cave {
     }
 
     /// Scan the flat `.granit/templates` directory for markdown template files.
-    pub fn scan_templates(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
+    fn scan_templates(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
         Self::scan_flat_dir(dir, "md")
     }
 
     /// Scan a flat directory for files with the given extension and return a
     /// slug (file stem) → absolute-path map. A missing directory is empty.
-    pub fn scan_flat_dir(
-        dir: &Path,
-        extension: &str,
-    ) -> Result<HashMap<String, PathBuf>, CaveError> {
+    fn scan_flat_dir(dir: &Path, extension: &str) -> Result<HashMap<String, PathBuf>, CaveError> {
         if !dir.is_dir() {
             return Ok(HashMap::new());
         }
@@ -615,7 +642,7 @@ impl Cave {
     /// canonical paths. Walks up to the nearest existing ancestor so this works
     /// for paths that are about to be created as well as paths that already exist.
     /// Returns `CaveError::InvalidName` if the path escapes the cave root.
-    pub fn check_containment(&self, abs_path: &Path) -> Result<(), CaveError> {
+    fn check_containment(&self, abs_path: &Path) -> Result<(), CaveError> {
         let canonical_root = std::fs::canonicalize(&self.path)?;
         let mut candidate = abs_path;
         let canonical_candidate = loop {

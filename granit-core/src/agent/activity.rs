@@ -1,5 +1,5 @@
 //! What a running reply is doing, for a host's status line: the main
-//! argument of each tool call ([`tool_call_info`]), the phrase that says
+//! argument of each tool call (`tool_call_info`), the phrase that says
 //! what a call does ([`tool_phrase`]), and the state of a reply between its
 //! stream items ([`ReplyActivity`]).
 //!

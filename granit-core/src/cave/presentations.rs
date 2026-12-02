@@ -70,7 +70,7 @@ impl Cave {
     }
 
     /// Scan the flat presentations directory for `.css` files.
-    pub fn scan_presentations(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
+    pub(super) fn scan_presentations(dir: &Path) -> Result<HashMap<String, PathBuf>, CaveError> {
         Self::scan_flat_dir(dir, "css")
     }
 
