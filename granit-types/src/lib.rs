@@ -7,8 +7,8 @@ mod metadata;
 mod secret;
 
 pub use agent::{
-    AgentConfig, AgentDocInfo, AgentMode, AttachedNote, ModelInfo, ProviderConfig, ProviderEntry,
-    RagConfig, ReasoningEffort, ToolCallInfo, ToolInfo, ToolsConfig, WebFetchConfig,
+    AgentConfig, AgentDocInfo, AgentMode, AttachedNote, ConfigError, ModelInfo, ProviderConfig,
+    ProviderEntry, RagConfig, ReasoningEffort, ToolCallInfo, ToolInfo, ToolsConfig, WebFetchConfig,
     WebSearchConfig, DEFAULT_SYSTEM_PROMPT_TEMPLATE, EMBEDDING_MODELS,
 };
 pub use backup::{BackupConfig, BackupStage, RestoreStage, RestoreTarget};
