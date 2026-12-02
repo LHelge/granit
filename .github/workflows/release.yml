@@ -103,8 +103,8 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
-      # `publish` un-drafts the release of the pushed tag, so on a tag push
-      # the tag must name the version that is built. The runner image's
+      # Later jobs name the release v<version> from this output, so on a tag
+      # push the tag must name the version that is built. The runner image's
       # cargo is enough to read it.
       - name: Read version
         id: version
@@ -457,12 +457,14 @@ jobs:
   # Un-draft the release; the body was already set from the changelog job.
   # The updater endpoint (releases/latest/download/latest.json) only
   # resolves for published releases, so this is what makes the update
-  # visible to running apps. A pre-release tag (v1.2.3-rc.1) stops here,
+  # visible to running apps. A pre-release version (1.2.3-rc.1) stops here,
   # with the draft left to inspect: nothing is published, and the docs and
-  # the Homebrew cask, which need this job, are skipped with it.
+  # the Homebrew cask, which need this job, are skipped with it. The release
+  # is named from the built version, not the ref, so a manual run from a
+  # branch publishes v<version> too.
   publish:
-    needs: release
-    if: ${{ !(startsWith(github.ref, 'refs/tags/') && contains(github.ref_name, '-')) }}
+    needs: [draft, release]
+    if: ${{ !contains(needs.draft.outputs.version, '-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -473,13 +475,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "${{ github.ref_name }}" --draft=false
+          TAG: v${{ needs.draft.outputs.version }}
+        run: gh release edit "$TAG" --draft=false
 
   # Build the docs site into an nginx image and deploy it to hoster
   # (stack file: docs/docs.stack.toml). The docs follow the released app, so
   # they go out only once the GitHub release is published. Authenticated
   # with the job's OIDC token, no secret: the stack's [deploy] rule allows
-  # this repository's v* tags from the `production` environment.
+  # this repository's v* tags from the `production` environment, so a manual
+  # run from a branch publishes the release but leaves the docs as they are.
   docs:
     needs: publish
     if: startsWith(github.ref, 'refs/tags/v')
@@ -567,7 +571,7 @@ jobs:
   # regenerate Casks/granit.rb, and commit/push to the tap. A tap failure
   # must never fail the release, hence continue-on-error.
   bump-cask:
-    needs: publish
+    needs: [draft, publish]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     continue-on-error: true
@@ -576,13 +580,14 @@ jobs:
       - name: Download release dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release download "${{ github.ref_name }}" --repo ${{ github.repository }} --pattern '*_aarch64.dmg'
+          TAG: v${{ needs.draft.outputs.version }}
+        run: gh release download "$TAG" --repo ${{ github.repository }} --pattern '*_aarch64.dmg'
 
       - name: Compute sha256
         id: sha
+        env:
+          VERSION: ${{ needs.draft.outputs.version }}
         run: |
-          TAG="${{ github.ref_name }}"
-          VERSION="${TAG#v}"
           SHA=$(sha256sum "Granit_${VERSION}_aarch64.dmg" | cut -d' ' -f1)
           {
             echo "version=$VERSION"
