@@ -1,15 +1,16 @@
 ---
 id: duj.z6
 title: Ignore checkboxes inside code blocks in the todo list and the editor's task toggle
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:17:13.647107603Z"
-updated: "2026-12-02T20:17:13.647107603Z"
+updated: "2026-12-02T21:47:09.234573614Z"
 tags:
   - backend
   - editor
 depends_on:
   - duj.7w
+attempts: 1
 ---
 
 ## Summary

@@ -1,59 +1,26 @@
 use super::helpers::validate_name;
 use super::{Cave, CaveError};
-use crate::markdown::Markdown;
+use crate::markdown::{Markdown, TaskLine};
 use granit_types::{TodoItem, TodoList};
-
-/// A parsed todo checkbox line, e.g. `- [ ] text` or `1. [x] text`.
-struct Checkbox<'a> {
-    /// The list marker: `-`, `*`, `+`, or an ordered marker like `3.` / `3)`.
-    marker: &'a str,
-    checked: bool,
-    /// The todo text after the `"[x] "` prefix (unstripped markdown).
-    rest: &'a str,
-}
-
-/// Parse a line (already trimmed of leading whitespace) as a todo checkbox.
-///
-/// Recognises `-`/`*`/`+` and ordered markers (`1.` / `1)`, up to 9 digits
-/// per CommonMark) followed by ` [ ] `, ` [x] `, or ` [X] ` — the trailing
-/// space is required, matching how the markdown renderer treats task-list
-/// items.
-fn parse_checkbox(trimmed: &str) -> Option<Checkbox<'_>> {
-    let marker_len = match trimmed.chars().next()? {
-        '-' | '*' | '+' => 1,
-        c if c.is_ascii_digit() => {
-            let digits = trimmed
-                .find(|c: char| !c.is_ascii_digit())
-                .unwrap_or(trimmed.len());
-            match (digits <= 9, trimmed[digits..].chars().next()) {
-                (true, Some('.' | ')')) => digits + 1,
-                _ => return None,
-            }
-        }
-        _ => return None,
-    };
-    let (marker, after_marker) = trimmed.split_at(marker_len);
-    let checked = if after_marker.starts_with(" [ ] ") {
-        false
-    } else if after_marker.starts_with(" [x] ") || after_marker.starts_with(" [X] ") {
-        true
-    } else {
-        return None;
-    };
-    Some(Checkbox {
-        marker,
-        checked,
-        rest: &after_marker[5..],
-    })
-}
 
 /// The todos of a note's raw file: (1-based file line, checked, stripped
 /// text), as [`Cave::list_todos`] reports them.
-fn note_todos(raw: &str) -> impl Iterator<Item = (usize, bool, String)> + '_ {
-    raw.lines().enumerate().filter_map(|(idx, line)| {
-        let checkbox = parse_checkbox(line.trim_start())?;
-        Some((idx + 1, checkbox.checked, Markdown::strip(checkbox.rest)))
-    })
+///
+/// A todo is a line pulldown-cmark parses a task checkbox on
+/// ([`Markdown::checkbox_source_lines`]), so a checkbox in a code block or
+/// in frontmatter is none, that reads as a task line ([`TaskLine`]) on its
+/// own (a task inside a blockquote is not listed).
+fn note_todos(raw: &str) -> Vec<(usize, bool, String)> {
+    let mut task_lines = Markdown::new(raw).checkbox_source_lines();
+    task_lines.dedup();
+    let lines: Vec<&str> = raw.lines().collect();
+    task_lines
+        .into_iter()
+        .filter_map(|line| {
+            let task = TaskLine::parse(lines.get(line.checked_sub(1)?)?)?;
+            Some((line, task.checked, Markdown::strip(task.text)))
+        })
+        .collect()
 }
 
 impl Cave {
@@ -76,6 +43,7 @@ impl Cave {
             .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
         let raw = std::fs::read_to_string(abs_path)?;
         note_todos(&raw)
+            .into_iter()
             .filter(|(_, state, todo)| *state == checked && todo == text)
             .map(|(found, _, _)| found)
             .min_by_key(|found| found.abs_diff(line))
@@ -100,10 +68,10 @@ impl Cave {
 
     /// Collect all todo items (`- [ ]` / `- [x]`) across every note in the cave.
     ///
-    /// Todos are extracted from raw file lines (including frontmatter so that
-    /// line numbers are stable and can be used with [`toggle_todo`]). The
-    /// checkbox patterns `- [ ]`, `- [x]`, `- [X]`, `* [ ]`, `* [x]`,
-    /// `+ [ ]`, `+ [x]` are all supported, with any leading whitespace.
+    /// Line numbers count over the whole file, frontmatter included, so they
+    /// can be passed to [`Cave::toggle_todo`]. A todo is a task-list item of
+    /// any list marker (`-`, `*`, `+`, `1.`, `1)`) at any nesting; a
+    /// checkbox inside a code block or the frontmatter is not one.
     ///
     /// Results are split into two sorted lists: incomplete and completed,
     /// each sorted alphabetically by slug then by line number.
@@ -149,12 +117,13 @@ impl Cave {
         })
     }
 
-    /// Toggle the checkbox on a specific line (1-based) in a note.
+    /// Toggle the todo on a specific line (1-based, counted like
+    /// [`Cave::list_todos`]) in a note: `[ ]` → `[x]`, `[x]`/`[X]` → `[ ]`.
+    /// Only the state character changes; the rest of the line and its line
+    /// ending are kept.
     ///
-    /// `[ ]` → `[x]`, `[x]`/`[X]` → `[ ]`.  The surrounding marker prefix
-    /// (`-`, `*`, `+`) and any leading whitespace are preserved.
-    ///
-    /// Returns an error if the line does not contain a recognised checkbox pattern.
+    /// [`CaveError::InvalidTodoLine`] when the line is not a todo the list
+    /// would show, such as a checkbox inside a code block.
     pub fn toggle_todo(&self, slug: &str, line: usize) -> Result<(), CaveError> {
         validate_name(slug)?;
         let abs_path = self
@@ -170,102 +139,102 @@ impl Cave {
             .take(line.saturating_sub(1))
             .map(str::len)
             .sum();
-        let body = Markdown::new(&raw).body();
+        let markdown = Markdown::new(&raw);
+        let body = markdown.body();
         let body_start = raw.len() - body.len();
-        if line == 0 || line_start >= raw.len() || line_start < body_start {
+        if line == 0
+            || line_start >= raw.len()
+            || line_start < body_start
+            || !markdown.checkbox_source_lines().contains(&line)
+        {
             return Err(CaveError::InvalidTodoLine(line));
         }
 
         let rest_of_file = &raw[line_start..];
         let target_len = rest_of_file.find('\n').unwrap_or(rest_of_file.len());
         let target = rest_of_file[..target_len].trim_end_matches('\r');
-        let trimmed = target.trim_start();
-        let leading_ws = &target[..target.len() - trimmed.len()];
-
-        let Some(checkbox) = parse_checkbox(trimmed) else {
+        let Some(task) = TaskLine::parse(target) else {
             return Err(CaveError::InvalidTodoLine(line));
         };
-        let new_state = if checkbox.checked { ' ' } else { 'x' };
-        let toggled = format!(
-            "{leading_ws}{} [{new_state}] {}",
-            checkbox.marker, checkbox.rest
-        );
+        let new_state = if task.checked { " " } else { "x" };
 
-        // Splice the toggled line into the body, keeping its line ending.
-        let offset = line_start - body_start;
-        let new_body = format!(
-            "{}{toggled}{}",
-            &body[..offset],
-            &body[offset + target.len()..]
-        );
+        // Replace the state character in the body.
+        let at = line_start - body_start + task.state;
+        let new_body = format!("{}{new_state}{}", &body[..at], &body[at + 1..]);
         let updated = Markdown::rebuild(&raw, &new_body, None, None, None, None);
         super::helpers::write_atomic(abs_path, updated)?;
         Ok(())
-    }
-
-    /// Toggle the checkbox identified by its 0-based index among all
-    /// checkboxes of a note, as pulldown-cmark parses them.
-    ///
-    /// The index→line mapping comes from that parse
-    /// ([`Markdown::checkbox_source_lines`]). Counting raw `- [ ]` lines here
-    /// would diverge — e.g. a checkbox-looking line inside a fenced code block
-    /// is no checkbox, so every index after it would shift and toggle the
-    /// wrong line.
-    pub fn toggle_todo_by_index(&self, slug: &str, index: usize) -> Result<(), CaveError> {
-        validate_name(slug)?;
-        let abs_path = self
-            .notes
-            .get(slug)
-            .ok_or_else(|| CaveError::NotFound(slug.to_string()))?;
-
-        let raw = std::fs::read_to_string(abs_path)?;
-        let line = Markdown::new(&raw)
-            .checkbox_source_lines()
-            .get(index)
-            .copied()
-            .ok_or(CaveError::InvalidTodoLine(index))?;
-        self.toggle_todo(slug, line)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_checkbox;
     use crate::cave::{Cave, CaveError};
 
-    // ── parse_checkbox ─────────────────────────────────────────────
+    fn cave_with(content: &str) -> (tempfile::TempDir, Cave) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("note.md"), content).unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+        (dir, cave)
+    }
+
+    // ── code blocks and frontmatter ────────────────────────────────
 
     #[test]
-    fn test_parse_checkbox_markers_and_state() {
-        for (line, checked, marker) in [
-            ("- [ ] task", false, "-"),
-            ("* [x] task", true, "*"),
-            ("+ [X] task", true, "+"),
-            // The renderer emits checkboxes for ordered task items too.
-            ("1. [ ] task", false, "1."),
-            ("12) [x] task", true, "12)"),
-        ] {
-            let cb = parse_checkbox(line).unwrap();
-            assert_eq!(cb.checked, checked, "{line}");
-            assert_eq!(cb.marker, marker, "{line}");
-            assert_eq!(cb.rest, "task", "{line}");
-        }
+    fn list_todos_skips_checkboxes_in_code_blocks_and_frontmatter() {
+        let (_dir, cave) = cave_with(
+            "---\nnote: |\n  - [ ] in frontmatter\n---\n\
+             ```\n- [ ] in a fence\n```\n\n\
+             Paragraph.\n\n    - [ ] indented code\n\n\
+             - [ ] real\n",
+        );
+        let todos = cave.list_todos().unwrap();
+        let texts: Vec<_> = todos.incomplete.iter().map(|t| t.text.as_str()).collect();
+        assert_eq!(texts, ["real"]);
+        assert_eq!(todos.incomplete[0].line, 13);
+        assert!(todos.completed.is_empty());
     }
 
     #[test]
-    fn test_parse_checkbox_requires_trailing_space() {
-        assert!(parse_checkbox("- [ ]").is_none());
-        assert!(parse_checkbox("- [x]task").is_none());
+    fn toggle_todo_refuses_a_checkbox_in_a_code_block() {
+        let (dir, cave) = cave_with("```\n- [ ] example\n```\n- [ ] real\n");
+        assert!(matches!(
+            cave.toggle_todo("note", 2),
+            Err(CaveError::InvalidTodoLine(2))
+        ));
+        cave.toggle_todo("note", 4).unwrap();
+        let saved = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
+        assert_eq!(saved, "```\n- [ ] example\n```\n- [x] real\n");
     }
 
     #[test]
-    fn test_parse_checkbox_rejects_non_checkbox_lines() {
-        assert!(parse_checkbox("plain text").is_none());
-        assert!(parse_checkbox("- regular list item").is_none());
-        assert!(parse_checkbox("1.[ ] no space after marker").is_none());
-        // CommonMark caps ordered markers at 9 digits.
-        assert!(parse_checkbox("1234567890. [ ] too many digits").is_none());
-        assert!(parse_checkbox("").is_none());
+    fn list_and_toggle_nested_ordered_and_crlf_todos() {
+        let (dir, cave) = cave_with("1. [ ] first\r\n   - [x] nested\r\n2. [X] second\r\n");
+        let todos = cave.list_todos().unwrap();
+        let lines = |items: &[granit_types::TodoItem]| -> Vec<(usize, String)> {
+            items.iter().map(|t| (t.line, t.text.clone())).collect()
+        };
+        assert_eq!(lines(&todos.incomplete), [(1, "first".to_string())]);
+        assert_eq!(
+            lines(&todos.completed),
+            [(2, "nested".to_string()), (3, "second".to_string())]
+        );
+
+        cave.toggle_todo("note", 2).unwrap();
+        let saved = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
+        assert_eq!(
+            saved,
+            "1. [ ] first\r\n   - [ ] nested\r\n2. [X] second\r\n"
+        );
+    }
+
+    #[test]
+    fn toggle_todo_keeps_the_spacing_of_the_line() {
+        let (dir, cave) = cave_with("-  [ ]  two spaces\n- [x]\n");
+        cave.toggle_todo("note", 1).unwrap();
+        cave.toggle_todo("note", 2).unwrap();
+        let saved = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
+        assert_eq!(saved, "-  [x]  two spaces\n- [ ]\n");
     }
 
     #[test]
@@ -484,102 +453,5 @@ mod tests {
 
         assert_eq!(cave.todo_body_line("note", 5).unwrap(), 1);
         assert_eq!(cave.todo_body_line("plain", 2).unwrap(), 1);
-    }
-
-    // ── toggle_todo_by_index ───────────────────────────────────────
-
-    #[test]
-    fn test_toggle_todo_by_index_first() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("note.md"), "- [ ] first\n- [ ] second\n").unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.toggle_todo_by_index("note", 0).unwrap();
-
-        let content = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert!(content.contains("- [x] first"));
-        assert!(content.contains("- [ ] second"));
-    }
-
-    #[test]
-    fn test_toggle_todo_by_index_middle() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("note.md"),
-            "- [ ] first\n- [ ] second\n- [ ] third\n",
-        )
-        .unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.toggle_todo_by_index("note", 1).unwrap();
-
-        let content = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert!(content.contains("- [ ] first"));
-        assert!(content.contains("- [x] second"));
-        assert!(content.contains("- [ ] third"));
-    }
-
-    #[test]
-    fn test_toggle_todo_by_index_skips_checkbox_inside_code_block() {
-        // The renderer does not render a checkbox for the code-block line, so
-        // data-index 0 is the first *real* checkbox. The old raw-line counter
-        // would have toggled the line inside the code block instead.
-        let dir = tempfile::tempdir().unwrap();
-        let content = "```\n- [ ] example in code\n```\n\n- [ ] real first\n- [ ] real second\n";
-        std::fs::write(dir.path().join("note.md"), content).unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.toggle_todo_by_index("note", 0).unwrap();
-
-        let content = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert!(
-            content.contains("- [ ] example in code"),
-            "code block must be untouched: {content}"
-        );
-        assert!(content.contains("- [x] real first"), "{content}");
-        assert!(content.contains("- [ ] real second"), "{content}");
-    }
-
-    #[test]
-    fn test_toggle_todo_by_index_counts_frontmatter_lines() {
-        let dir = tempfile::tempdir().unwrap();
-        let content = "---\ntags:\n  - daily\n---\n# Title\n\n- [ ] after frontmatter\n";
-        std::fs::write(dir.path().join("note.md"), content).unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.toggle_todo_by_index("note", 0).unwrap();
-
-        let content = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert!(content.contains("- [x] after frontmatter"), "{content}");
-        assert!(content.contains("tags:"), "frontmatter intact: {content}");
-    }
-
-    #[test]
-    fn test_toggle_todo_by_index_ordered_list_checkbox() {
-        // pulldown-cmark treats `1. [ ] x` as a task-list item, so it counts
-        // as a checkbox — toggling must work.
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(
-            dir.path().join("note.md"),
-            "1. [ ] ordered first\n2. [x] ordered second\n",
-        )
-        .unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        cave.toggle_todo_by_index("note", 1).unwrap();
-
-        let content = std::fs::read_to_string(dir.path().join("note.md")).unwrap();
-        assert!(content.contains("1. [ ] ordered first"), "{content}");
-        assert!(content.contains("2. [ ] ordered second"), "{content}");
-    }
-
-    #[test]
-    fn test_toggle_todo_by_index_out_of_range() {
-        let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("note.md"), "- [ ] only\n").unwrap();
-        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
-
-        let err = cave.toggle_todo_by_index("note", 5).unwrap_err();
-        assert!(matches!(err, CaveError::InvalidTodoLine(_)));
     }
 }
