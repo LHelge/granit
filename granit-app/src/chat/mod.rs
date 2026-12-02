@@ -74,6 +74,7 @@ use granit_core::agent::{
     build_agent_prompt, partial_turn, AgentError, AgentStream, AgentStreamItem, Approver,
     ConversationUsage, Message, ReplyActivity, TurnUsage, THOUGHT_TAIL_LINES,
 };
+use granit_core::cave::ResolvedLink;
 use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ProviderConfig, ReasoningEffort};
 use log::warn;
 
@@ -89,7 +90,7 @@ use crate::resize::PanelResize;
 use crate::review_ops;
 use crate::runtime;
 use crate::ui;
-use links::{classify, LinkTarget, LinkTargets};
+use links::{LinkTarget, LinkTargets};
 use tasks::{parse_command, parse_task_invocation, suggestions, Command, Suggestion};
 use transcript::{ToolOutcome, Transcript, ERROR_SURFACE, TOOL_SURFACE, USER_SURFACE};
 
@@ -1486,7 +1487,10 @@ impl ChatPanel {
                 )
                 .into_any_element();
         }
+        // Both hooks read the same snapshot of resolved targets: one decides
+        // whether a `wiki:` link draws as a link, the other where a click goes.
         let links = self.links.clone();
+        let clicked = self.links.clone();
         let this = cx.entity().downgrade();
         let view = TextView::new(&self.view)
             .scrollable(true)
@@ -1494,13 +1498,15 @@ impl ChatPanel {
             .stream_fade(true)
             .markdown_extensions(self.markdown_extensions(cx))
             .link(move |link, _| links.retarget(link))
-            .on_link_click(move |url, _, _, cx| match classify(url) {
-                LinkTarget::Note { slug, anchor } => {
+            .on_link_click(move |url, _, _, cx| match clicked.classify(url) {
+                Some(LinkTarget::Note(ResolvedLink { slug, anchor })) => {
                     this.update(cx, |_, cx| cx.emit(ChatEvent::OpenNote { slug, anchor }))
                         .ok();
                 }
                 // The model writes these links: only web and mail open.
-                LinkTarget::External(url) => external_links::open(&url, cx),
+                Some(LinkTarget::External(url)) => external_links::open(&url, cx),
+                // A broken link draws as text; nothing to open.
+                None => {}
             });
         // `scrollable` needs a parent with a definite height.
         div()

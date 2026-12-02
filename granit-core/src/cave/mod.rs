@@ -9,6 +9,7 @@ mod listing;
 mod notes;
 pub mod pending;
 mod presentations;
+mod resolved_link;
 mod search;
 mod tags;
 mod templates;
@@ -30,6 +31,7 @@ pub use pending::{
     WordRanges,
 };
 pub use presentations::{PresentationChoice, BUILTIN_CSS, PRESENTATIONS_DIR, STARTER_CSS};
+pub use resolved_link::ResolvedLink;
 pub use search::{ContentSearch, LineMatch, NoteMatches};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -434,12 +436,11 @@ impl Cave {
             .map(String::as_str)
     }
 
-    /// Resolve a wiki-link target name to its href (case-insensitive).
-    ///
-    /// A note name resolves to its canonical slug; a heading anchor resolves to
-    /// `note-slug#anchor-id`. Notes take precedence over anchors. Returns `None`
-    /// for unresolved (broken) links. Used as the resolver for markdown rendering.
-    pub fn resolve_link(&self, name: &str) -> Option<String> {
+    /// Resolve a wiki-link target name (case-insensitive) to the note it
+    /// opens: a note name to its canonical slug, a heading anchor id to the
+    /// note declaring it and the anchor. Notes take precedence over anchors.
+    /// Returns `None` for unresolved (broken) links.
+    pub fn resolve_link(&self, name: &str) -> Option<ResolvedLink> {
         Self::resolve_link_in(&self.notes, &self.anchors, name)
     }
 
@@ -447,15 +448,15 @@ impl Cave {
         notes: &HashMap<String, PathBuf>,
         anchors: &HashMap<String, String>,
         name: &str,
-    ) -> Option<String> {
+    ) -> Option<ResolvedLink> {
         if let Some(slug) = Self::lookup_slug_in_notes(notes, name) {
-            return Some(slug.to_string());
+            return Some(ResolvedLink::note(slug));
         }
         let lower = name.to_lowercase();
         anchors
             .iter()
             .find(|(anchor_id, _)| anchor_id.to_lowercase() == lower)
-            .map(|(anchor_id, note_slug)| format!("{note_slug}#{anchor_id}"))
+            .map(|(anchor_id, note_slug)| ResolvedLink::anchor(note_slug, anchor_id))
     }
 
     /// Every heading anchor id with the slug of the note declaring it, in no
@@ -853,19 +854,19 @@ mod tests {
         .unwrap();
         let cave = Cave::open(dir.path().to_path_buf()).unwrap();
 
-        // Notes still take precedence and resolve to a bare slug.
+        // Notes still take precedence and resolve to the note alone.
         assert_eq!(
             cave.resolve_link("Car brands"),
-            Some("Car brands".to_string())
+            Some(ResolvedLink::note("Car brands"))
         );
-        // Anchors resolve to `note#anchor`, case-insensitively.
+        // Anchors resolve to their note and anchor, case-insensitively.
         assert_eq!(
             cave.resolve_link("Volvo"),
-            Some("Car brands#volvo".to_string())
+            Some(ResolvedLink::anchor("Car brands", "volvo"))
         );
         assert_eq!(
             cave.resolve_link("saab"),
-            Some("Car brands#saab".to_string())
+            Some(ResolvedLink::anchor("Car brands", "saab"))
         );
         assert!(cave.resolve_link("Ford").is_none());
 
@@ -876,6 +877,32 @@ mod tests {
             [("saab", "Car brands"), ("volvo", "Car brands")],
             "each anchor with the note declaring it"
         );
+    }
+
+    #[test]
+    fn a_note_name_holding_a_hash_resolves_to_that_note_and_its_anchors() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("C# notes.md"),
+            "# Heading {#Heading}\n\n# Deep {#a#b}\n",
+        )
+        .unwrap();
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        assert_eq!(
+            cave.resolve_link("c# NOTES"),
+            Some(ResolvedLink::note("C# notes"))
+        );
+        assert_eq!(
+            cave.resolve_link("heading"),
+            Some(ResolvedLink::anchor("C# notes", "Heading"))
+        );
+        // An anchor id that holds `#` itself stays whole.
+        assert_eq!(
+            cave.resolve_link("a#b"),
+            Some(ResolvedLink::anchor("C# notes", "a#b"))
+        );
+        assert!(cave.resolve_link("C").is_none());
     }
 
     // ── Broken links ───────────────────────────────────────────────────────

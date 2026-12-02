@@ -1,15 +1,16 @@
 ---
 id: duj.g3
 title: "Open the right note from a chat link when its name holds a #"
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:17:13.605738164Z"
-updated: "2026-12-02T20:17:13.605738164Z"
+updated: "2026-12-02T21:38:24.829440165Z"
 tags:
   - backend
   - frontend
 depends_on:
   - duj.2t
+attempts: 1
 ---
 
 ## Summary

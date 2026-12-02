@@ -19,7 +19,7 @@ use gpui::{
     Task, Window,
 };
 use gpui_kit::component::ActiveTheme;
-use granit_core::cave::CaveError;
+use granit_core::cave::{CaveError, ResolvedLink};
 use granit_core::markdown::{LinkSpans, Markdown};
 use log::warn;
 use zorite_editor::Diagnostic;
@@ -452,22 +452,9 @@ impl NoteView {
     /// note (its broken links are still marked).
     pub(super) fn navigate_to_link(&mut self, target: &str, cx: &mut Context<Self>) {
         let in_template = self.doc().is_some_and(|doc| doc.kind != DocKind::Note);
-        let resolved = Host::core(cx).with_cave(|cave| {
-            let Some(href) = cave.resolve_link(target) else {
-                return Ok(None);
-            };
-            // Notes take precedence over anchors, so only a non-note target
-            // carries a `#anchor` (and a slug may itself contain `#`).
-            Ok(Some(match cave.lookup_slug(target) {
-                Some(_) => (href, None),
-                None => match href.rsplit_once('#') {
-                    Some((slug, anchor)) => (slug.to_string(), Some(anchor.to_string())),
-                    None => (href, None),
-                },
-            }))
-        });
+        let resolved = Host::core(cx).with_cave(|cave| Ok(cave.resolve_link(target)));
         let (slug, anchor) = match resolved {
-            Ok(Some(found)) => found,
+            Ok(Some(ResolvedLink { slug, anchor })) => (slug, anchor),
             Ok(None) if in_template => return,
             Ok(None) => match cave_ops::create_linked_note(target, cx) {
                 Ok(meta) => (meta.slug, None),

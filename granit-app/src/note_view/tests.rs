@@ -652,6 +652,42 @@ fn an_anchor_link_opens_the_note_and_scrolls_to_the_heading(cx: &mut TestAppCont
     );
 }
 
+const HASH_LINKS: &str = "Note [[C# notes]] and heading [[Heading]].\n";
+const HASH_NOTE: &str = "# C#\n\nIntro\n\n## Heading {#Heading}\n";
+
+/// A note linking to `C# notes`, whose name holds `#`, and to its anchor.
+fn open_hash_links(cx: &mut TestAppContext) -> (tempfile::TempDir, App) {
+    let dir = fixture_cave();
+    std::fs::write(dir.path().join("hash.md"), HASH_LINKS).unwrap();
+    std::fs::write(dir.path().join("C# notes.md"), HASH_NOTE).unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "hash", cx);
+    app.draw(cx);
+    (dir, app)
+}
+
+#[gpui::test]
+fn a_link_to_a_note_named_with_a_hash_opens_that_note(cx: &mut TestAppContext) {
+    let (_dir, app) = open_hash_links(cx);
+    click_offset(&app, offset_in(HASH_LINKS, "[[C# notes]]") + 3, cx);
+    assert_eq!(app.active_note(cx).as_deref(), Some("C# notes"));
+    assert_eq!(text(&app, cx), HASH_NOTE);
+}
+
+#[gpui::test]
+fn a_link_to_an_anchor_in_a_note_named_with_a_hash_opens_it_at_the_heading(
+    cx: &mut TestAppContext,
+) {
+    let (_dir, app) = open_hash_links(cx);
+    click_offset(&app, offset_in(HASH_LINKS, "[[Heading]]") + 3, cx);
+    assert_eq!(app.active_note(cx).as_deref(), Some("C# notes"));
+    assert_eq!(
+        cursor(&app, cx),
+        offset_in(HASH_NOTE, "## Heading"),
+        "the caret is on the heading"
+    );
+}
+
 #[gpui::test]
 fn a_note_opens_at_a_line(cx: &mut TestAppContext) {
     let (_dir, app) = open_links(cx);

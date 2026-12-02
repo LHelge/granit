@@ -11,9 +11,10 @@ use gpui_kit::base::text::Link;
 use granit_core::agent::{
     Agent, AgentError, AgentStream, AgentStreamItem, FinishedTurn, Message, TokenCounts, TurnUsage,
 };
-use granit_core::cave::Cave;
+use granit_core::cave::{Cave, ResolvedLink};
 use granit_types::{AgentConfig, AgentMode, AppConfig, ReasoningEffort, ToolCallInfo};
 
+use super::links::LinkTarget;
 use super::{selection_preview, ChatEvent, ChatPanel};
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::CaveEvents;
@@ -173,9 +174,8 @@ async fn a_streamed_reply_renders_with_links_tools_and_code(cx: &mut TestAppCont
     // The view parsed exactly the rewritten links, none from code.
     let parsed = cx.read_entity(&chat, |chat, _| chat.parsed_links());
     assert_eq!(parsed, vec!["wiki:Volvo", "wiki:a", "wiki:ghost"]);
-    // Resolved links point at their note (an anchor at its note), a
-    // broken one is drawn as text.
-    let targets = cx.read_entity(&chat, |chat, _| {
+    // Resolved links stay links, a broken one is drawn as text.
+    let drawn = cx.read_entity(&chat, |chat, _| {
         ["wiki:a", "wiki:Volvo", "wiki:ghost"].map(|url| {
             chat.link_targets()
                 .retarget(&Link::new(url))
@@ -183,10 +183,22 @@ async fn a_streamed_reply_renders_with_links_tools_and_code(cx: &mut TestAppCont
         })
     });
     assert_eq!(
-        targets,
+        drawn,
         [
             Some("wiki:a".to_string()),
-            Some("wiki:cars#volvo".to_string()),
+            Some("wiki:Volvo".to_string()),
+            None
+        ]
+    );
+    // A click opens its note, an anchor at its note.
+    let clicked = cx.read_entity(&chat, |chat, _| {
+        ["wiki:a", "wiki:Volvo", "wiki:ghost"].map(|url| chat.link_targets().classify(url))
+    });
+    assert_eq!(
+        clicked,
+        [
+            Some(LinkTarget::Note(ResolvedLink::note("a"))),
+            Some(LinkTarget::Note(ResolvedLink::anchor("cars", "volvo"))),
             None
         ]
     );
@@ -230,6 +242,66 @@ fn click_link_in_reply(reply: &str, cx: &mut TestAppContext) -> Option<String> {
     );
     window.run_until_parked();
     window.opened_url()
+}
+
+/// Show `reply`, which starts with a wiki-link, in a cave that also holds
+/// `C# notes.md` with a `{#Heading}` anchor, click the link and return the
+/// notes the chat asked the workspace to open.
+fn click_wiki_link_in_reply(reply: &str, cx: &mut TestAppContext) -> Vec<ChatEvent> {
+    let dir = fixture_cave();
+    std::fs::write(dir.path().join("C# notes.md"), "# Heading {#Heading}\n").unwrap();
+    let app = App::with_cave(dir.path(), cx);
+    cx.update(|cx| Host::core(cx).lock_config().agent.providers.clear());
+    app.update_workspace(cx, |workspace, cx| workspace.toggle_chat(cx));
+    let chat = cx.read_entity(&app.workspace, |workspace, _| workspace.chat().clone());
+    let opened = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _listening = cx.update(|cx| {
+        let opened = opened.clone();
+        cx.subscribe(&chat, move |_, event: &ChatEvent, _| {
+            if matches!(event, ChatEvent::OpenNote { .. }) {
+                opened.borrow_mut().push(event.clone());
+            }
+        })
+    });
+    chat.update(cx, |chat, cx| {
+        chat.run_stream(std::future::pending(), "hi".into(), 0, cx);
+        chat.on_reply_text(reply, cx);
+    });
+    settle(&app, cx);
+    let mut window = VisualTestContext::from_window(app.window, cx);
+    let bounds = window
+        .debug_bounds("chat-conversation")
+        .expect("the conversation is drawn");
+    // Past the conversation's padding, on the link's first glyphs.
+    window.simulate_click(
+        bounds.origin + point(px(22.), px(20.)),
+        Modifiers::default(),
+    );
+    window.run_until_parked();
+    let opened = opened.borrow().clone();
+    opened
+}
+
+#[gpui::test]
+fn a_clicked_link_to_a_note_named_with_a_hash_opens_that_note(cx: &mut TestAppContext) {
+    assert_eq!(
+        click_wiki_link_in_reply("[[C# notes]] is the note.\n\n", cx),
+        vec![ChatEvent::OpenNote {
+            slug: "C# notes".into(),
+            anchor: None,
+        }]
+    );
+}
+
+#[gpui::test]
+fn a_clicked_link_to_an_anchor_in_a_note_named_with_a_hash_opens_it_there(cx: &mut TestAppContext) {
+    assert_eq!(
+        click_wiki_link_in_reply("[[Heading]] is the heading.\n\n", cx),
+        vec![ChatEvent::OpenNote {
+            slug: "C# notes".into(),
+            anchor: Some("Heading".into()),
+        }]
+    );
 }
 
 #[gpui::test]
