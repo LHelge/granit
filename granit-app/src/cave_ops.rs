@@ -22,6 +22,7 @@ use log::warn;
 
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::host::Host;
+use crate::note_view::SaveError;
 use crate::runtime;
 
 /// The name new notes start with; the core numbers duplicates
@@ -49,9 +50,13 @@ pub enum LeaveError {
     #[error("the settings could not be saved: {0}")]
     Settings(#[from] CaveError),
 
-    /// The open note's edits could not be saved; the note view's message.
-    #[error("{0}")]
-    Note(String),
+    /// The edits to the open document `slug` could not be saved.
+    #[error("the edits to {slug} could not be saved: {source}")]
+    Note {
+        slug: String,
+        #[source]
+        source: SaveError,
+    },
 }
 
 /// Open the cave at `path` and make it the app's cave: prepare and seed it

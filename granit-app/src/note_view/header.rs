@@ -45,7 +45,7 @@ use granit_core::cave::{DocumentHeader, HeaderEdit};
 use granit_types::{search_note_icons, NoteIconEntry};
 use log::warn;
 
-use super::save::{NoteSession, SaveStatus};
+use super::save::{NoteSession, SaveError, SaveStatus};
 use super::{DocKind, DocRef, FlushOutcome, Note, NoteView, NoteViewEvent};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
@@ -266,9 +266,9 @@ impl NoteView {
         };
         let result = if Host::cave_path(cx).as_ref() == Some(&loaded.cave) {
             cave_ops::set_agent_doc_description(kind, &doc.slug, &typed, cx)
-                .map_err(|err| err.to_string())
+                .map_err(SaveError::from)
         } else {
-            Err(format!("the {}'s cave is no longer open", kind.noun()))
+            Err(SaveError::CaveClosed { noun: kind.noun() })
         };
         cx.notify();
         match result {

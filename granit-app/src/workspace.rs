@@ -807,7 +807,6 @@ impl Workspace {
         }?;
         self.note_view
             .update(cx, |view, cx| view.save_before_leaving(cx))
-            .map_err(LeaveError::Note)
     }
 
     /// Open the cave at `path`, replacing the open one when it succeeds.
@@ -964,8 +963,7 @@ impl Workspace {
             config_ops::flush_all(cx)?;
             note_view
                 .update(cx, |view, cx| view.save_before_leaving(cx))
-                .unwrap_or(Ok(()))
-                .map_err(LeaveError::Note)?;
+                .unwrap_or(Ok(()))?;
             chat.update(cx, |chat, cx| chat.stop_reply(cx)).ok();
             // The presented notes are this cave's: their pages end.
             present_ops::close_all(cx);

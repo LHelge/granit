@@ -14,7 +14,7 @@ use granit_core::cave::{DocumentHeader, HeaderEdit};
 use granit_core::markdown::Markdown;
 use zorite_editor::EditorState;
 
-use super::save::{FlushOutcome, SaveStatus};
+use super::save::{FlushOutcome, SaveError, SaveStatus};
 use super::{wiki_links, NoteView, Reveal, AUTOSAVE_DELAY};
 use crate::cave_ops;
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
@@ -316,6 +316,61 @@ fn a_cave_switch_is_refused_while_the_edits_cannot_be_saved(cx: &mut TestAppCont
         "the refusal is shown"
     );
     app.draw(cx);
+}
+
+#[gpui::test]
+fn a_failed_write_is_the_caves_error(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    type_at_end(&app, "z", cx);
+    std::fs::remove_dir_all(dir.path().join("sub")).unwrap();
+    std::fs::write(dir.path().join("sub"), "").unwrap();
+
+    let outcome = flush(&app, cx);
+    let FlushOutcome::Failed(err) = outcome else {
+        panic!("the write fails: {outcome:?}");
+    };
+    assert!(matches!(err, SaveError::Cave(_)), "{err:?}");
+    let view = view(&app, cx);
+    let status = cx.read_entity(&view, |view, _| view.save_status());
+    assert_eq!(status, Some(SaveStatus::Failed(err.to_string())));
+}
+
+/// The core holds another cave (as it does when a cave switch was not
+/// made through the workspace): the note's edits are not written into it.
+#[gpui::test]
+fn edits_are_not_saved_once_the_notes_cave_is_closed(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let other = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    type_at_end(&app, "z", cx);
+    cx.update(|cx| {
+        let prepared = granit_core::open::prepare_cave(other.path().to_path_buf()).unwrap();
+        Host::core(cx).install_cave(prepared);
+    });
+
+    let outcome = flush(&app, cx);
+    assert!(
+        matches!(outcome, FlushOutcome::Failed(SaveError::CaveClosed { .. })),
+        "{outcome:?}"
+    );
+    let view = view(&app, cx);
+    let status = cx.read_entity(&view, |view, _| view.save_status());
+    assert_eq!(
+        status,
+        Some(SaveStatus::Failed(
+            "the note's cave is no longer open".into()
+        ))
+    );
+    let leaving = update_view(&app, cx, |view, _, cx| view.save_before_leaving(cx));
+    assert_eq!(
+        leaving.unwrap_err().to_string(),
+        "the edits to b could not be saved: the note's cave is no longer open"
+    );
+    assert_eq!(read(dir.path(), "sub/b.md"), NOTE_B);
+    assert_eq!(read(other.path(), "sub/b.md"), NOTE_B);
 }
 
 #[gpui::test]
@@ -1570,6 +1625,44 @@ fn a_tall_diagram_keeps_its_size(cx: &mut TestAppContext) {
     assert!(i32::from(bitmap.height) <= 8192, "the bitmap is capped");
 }
 
+#[gpui::test]
+fn an_invalid_diagram_is_a_render_error(cx: &mut TestAppContext) {
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let theme = super::style::mermaid_theme(&gpui_kit::component::Theme::default());
+    let result = super::diagrams::render_diagram("not a diagram at all", &theme, &svg);
+    assert!(
+        matches!(result, Err(super::diagrams::DiagramError::Render(_))),
+        "{:?}",
+        result.err()
+    );
+}
+
+#[gpui::test]
+fn an_image_that_cannot_be_shown_says_why(cx: &mut TestAppContext) {
+    use super::images::{load_image, ImageError};
+
+    let svg = cx.update(|cx| cx.svg_renderer());
+    let cave = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(cave.path().join("doc.pdf"), "%PDF").unwrap();
+    std::fs::write(cave.path().join("broken.png"), "not a png").unwrap();
+    std::fs::write(outside.path().join("away.png"), "not a png").unwrap();
+
+    let load = |name: &str| load_image(cave.path(), &cave.path().join(name), svg.clone());
+    assert!(matches!(load("doc.pdf"), Err(ImageError::NotAnImage)));
+    assert!(matches!(load("missing.png"), Err(ImageError::Io(_))));
+    assert!(matches!(load("broken.png"), Err(ImageError::Decode(_))));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(
+            outside.path().join("away.png"),
+            cave.path().join("link.png"),
+        )
+        .unwrap();
+        assert!(matches!(load("link.png"), Err(ImageError::OutsideCave)));
+    }
+}
+
 // ── Round-trip ──────────────────────────────────────────────────────────
 
 /// The edge-case fixtures of the core crate's round-trip tests, opened in
@@ -1604,7 +1697,7 @@ fn the_round_trip_fixtures_survive_the_editor_byte_for_byte(cx: &mut TestAppCont
 
         // An unedited save writes nothing; a save of the editor's text
         // writes the same bytes.
-        assert_eq!(flush(&app, cx), FlushOutcome::Unchanged, "{slug}");
+        assert!(matches!(flush(&app, cx), FlushOutcome::Unchanged), "{slug}");
         cx.update(|cx| cave_ops::save_note(slug, &shown, cx))
             .unwrap();
         let after = std::fs::read(dir.path().join(file)).unwrap();
@@ -1720,7 +1813,7 @@ fn a_template_round_trips_through_the_editor(cx: &mut TestAppContext) {
     cx.executor().advance_clock(AUTOSAVE_DELAY * 2);
     cx.run_until_parked();
     assert_eq!(read(dir.path(), ".granit/templates/day.md"), TEMPLATE);
-    assert_eq!(flush(&app, cx), FlushOutcome::Unchanged);
+    assert!(matches!(flush(&app, cx), FlushOutcome::Unchanged));
     let shown = text(&app, cx);
     cx.update(|cx| cave_ops::save_template("day", &shown, cx))
         .unwrap();
@@ -1838,7 +1931,7 @@ async fn a_skill_round_trips_through_the_editor(cx: &mut TestAppContext) {
     cx.executor().advance_clock(AUTOSAVE_DELAY * 2);
     cx.run_until_parked();
     assert_eq!(read(dir.path(), path), SKILL);
-    assert_eq!(flush(&app, cx), FlushOutcome::Unchanged);
+    assert!(matches!(flush(&app, cx), FlushOutcome::Unchanged));
     assert_eq!(
         cx.update(|cx| Host::core(cx).agent_generation()),
         generation
@@ -1946,7 +2039,7 @@ fn a_task_is_edited_and_renamed_in_the_editor(cx: &mut TestAppContext) {
         workspace.open_agent_doc_name(cx)
     });
     assert_eq!(shown, Some((AgentDocKind::Task, "brief".into())));
-    assert_eq!(flush(&app, cx), FlushOutcome::Saved);
+    assert!(matches!(flush(&app, cx), FlushOutcome::Saved));
     assert_eq!(read(&tasks, "brief.md"), format!("{TASK}Be brief."));
 
     update_view(&app, cx, |view, window, cx| {

@@ -21,7 +21,24 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{RenderImage, SharedString, SvgRenderer, SMOOTH_SVG_SCALE_FACTOR};
+use granit_core::markdown::MermaidError;
 use granit_core::markdown::{mermaid_svg_size, render_mermaid, MermaidTheme};
+
+/// Why a diagram is shown as its source. Only logged.
+#[derive(Debug, thiserror::Error)]
+pub enum DiagramError {
+    /// The core could not render the source to SVG (invalid, too large or
+    /// too slow).
+    #[error(transparent)]
+    Render(#[from] MermaidError),
+
+    /// GPUI could not rasterize the SVG.
+    #[error(transparent)]
+    Rasterize(Box<dyn std::error::Error + Send + Sync>),
+
+    #[error("the diagram is empty")]
+    Empty,
+}
 
 /// A rendered diagram: the bitmap and its logical (display) size in px.
 #[derive(Clone)]
@@ -44,21 +61,21 @@ pub fn render_diagram(
     source: &str,
     theme: &MermaidTheme,
     svg: &SvgRenderer,
-) -> Result<Diagram, String> {
-    let document = render_mermaid(source, theme).map_err(|err| err.to_string())?;
+) -> Result<Diagram, DiagramError> {
+    let document = render_mermaid(source, theme)?;
     let image = svg
         .render_single_frame(document.as_bytes(), 1.0)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| DiagramError::Rasterize(err.into()))?;
     let size = image.size(0);
     let (pixels_wide, pixels_high) = (i32::from(size.width) as f32, i32::from(size.height) as f32);
     if pixels_wide < 1. || pixels_high < 1. {
-        return Err("the diagram is empty".into());
+        return Err(DiagramError::Empty);
     }
     let width = mermaid_svg_size(&document)
         .map_or(pixels_wide / SMOOTH_SVG_SCALE_FACTOR, |(width, _)| width);
     let height = width * pixels_high / pixels_wide;
     if width < 1. || height < 1. {
-        return Err("the diagram is empty".into());
+        return Err(DiagramError::Empty);
     }
     Ok(Diagram {
         image,
@@ -133,7 +150,12 @@ impl DiagramCache {
     /// Record the result of rendering `source` with `theme`; a result for a
     /// theme no longer current, or for a source no longer wanted (it left
     /// the note meanwhile), is dropped.
-    pub fn finish(&self, source: String, theme: &MermaidTheme, result: Result<Diagram, String>) {
+    pub fn finish(
+        &self,
+        source: String,
+        theme: &MermaidTheme,
+        result: Result<Diagram, DiagramError>,
+    ) {
         if *self.theme.borrow() != *theme || !self.entries.borrow().contains_key(&source) {
             return;
         }
@@ -217,7 +239,7 @@ mod tests {
         assert_eq!(cache.request(&[a.clone(), b.clone()]).len(), 2);
         assert!(cache.request(&[a.clone(), b.clone()]).is_empty());
         cache.finish(a.to_string(), &cache.theme(), Ok(image()));
-        cache.finish(b.to_string(), &cache.theme(), Err("invalid".into()));
+        cache.finish(b.to_string(), &cache.theme(), Err(DiagramError::Empty));
         assert!(cache.get(&a).is_some());
         assert!(cache.get(&b).is_none(), "a failed diagram stays source");
         assert!(cache.request(from_ref(&b)).is_empty(), "not retried");

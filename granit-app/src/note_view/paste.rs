@@ -33,7 +33,7 @@ use log::warn;
 
 use super::commands::Edit;
 use super::images::is_image_file;
-use super::save::DocKind;
+use super::save::{DocKind, SaveError};
 use super::{Note, NoteView};
 use crate::cave_ops;
 use crate::clipboard;
@@ -202,20 +202,20 @@ impl NoteView {
         let slug = loaded.session.slug().to_string();
         let cave = loaded.cave.clone();
         let saving = encoded
-            .map_err(|err| err.to_string())
+            .map_err(SaveError::from)
             .and_then(|(bytes, extension)| {
                 if self.review.is_some() {
-                    return Err("the agent's changes to the note are being reviewed".to_string());
+                    return Err(SaveError::Reviewing);
                 }
                 if Host::cave_path(cx).as_ref() != Some(&cave) {
-                    return Err("the note's cave is no longer open".to_string());
+                    return Err(SaveError::CaveClosed { noun: "note" });
                 }
                 Ok(cave_ops::save_image(&slug, cave, bytes, extension, cx))
             });
         let saving = match saving {
             Ok(saving) => saving,
             Err(err) => {
-                self.image_paste_failed(&slug, &err, cx);
+                self.image_paste_failed(&slug, err, cx);
                 return;
             }
         };
@@ -233,7 +233,7 @@ impl NoteView {
                         this.clear_header_error(cx);
                         this.insert_image_links(&[saved.link], window, cx);
                     }
-                    Err(err) => this.image_paste_failed(&slug, &err.to_string(), cx),
+                    Err(err) => this.image_paste_failed(&slug, err.into(), cx),
                 }
             })
             .ok();
@@ -242,7 +242,7 @@ impl NoteView {
     }
 
     /// Show why the pasted image could not be saved; nothing is inserted.
-    fn image_paste_failed(&mut self, slug: &str, err: &str, cx: &mut Context<Self>) {
+    fn image_paste_failed(&mut self, slug: &str, err: SaveError, cx: &mut Context<Self>) {
         warn!("Could not paste an image into {slug}: {err}");
         self.show_header_error(format!("Could not paste the image: {err}").into(), cx);
     }

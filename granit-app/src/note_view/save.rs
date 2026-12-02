@@ -9,15 +9,42 @@
 //! snapshot is only produced when the note was edited *and* the text differs
 //! from the saved body, so loading a note, or typing a character and deleting
 //! it again, never touches the file.
+//!
+//! A write that fails is a [`SaveError`]: the flush returns it in
+//! [`FlushOutcome::Failed`], and the session keeps only its text, in
+//! [`SaveStatus::Failed`], for the top bar to draw.
 
 use std::borrow::Cow;
-use std::fmt::Display;
 use std::time::Duration;
 
+use granit_core::cave::CaveError;
+
+use crate::clipboard::ClipboardError;
 use crate::events::AgentDocKind;
 
 /// Quiet period after the last edit before the debounced save runs.
 pub const AUTOSAVE_DELAY: Duration = Duration::from_secs(2);
+
+/// Why an edit of the open document (its body, a skill's or task's
+/// description, a pasted image) could not be written.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// Another cave was opened after the document was; `noun` names what
+    /// was being saved ("note", "skill", …).
+    #[error("the {noun}'s cave is no longer open")]
+    CaveClosed { noun: &'static str },
+
+    /// The agent's staged changes to the note are under review.
+    #[error("the agent's changes to the note are being reviewed")]
+    Reviewing,
+
+    #[error(transparent)]
+    Cave(#[from] CaveError),
+
+    /// The clipboard's image could not be encoded for saving.
+    #[error(transparent)]
+    Clipboard(#[from] ClipboardError),
+}
 
 /// What the user should see about the open note's save state.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,18 +54,19 @@ pub enum SaveStatus {
     /// Edited since the last save; a save is pending.
     Edited,
     /// The last save attempt failed; the edits are still in the editor.
+    /// The [`SaveError`]'s text, as the top bar draws it.
     Failed(String),
 }
 
 /// Result of a flush.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum FlushOutcome {
     /// Nothing to write: not edited, or the text equals the saved body.
     Unchanged,
     /// The text was written.
     Saved,
     /// The write failed; the session stays dirty.
-    Failed(String),
+    Failed(SaveError),
 }
 
 /// The line endings of a loaded body.
@@ -254,10 +282,10 @@ impl NoteSession {
     /// Record the result of writing `snapshot`. A failure keeps the session
     /// dirty so the next flush retries. A snapshot of another note (taken
     /// before a switch) only updates this session if it is for this note.
-    pub fn finish<E: Display>(
+    pub fn finish(
         &mut self,
         snapshot: &SaveSnapshot,
-        result: Result<(), E>,
+        result: Result<(), SaveError>,
     ) -> FlushOutcome {
         match result {
             Ok(()) => {
@@ -269,21 +297,20 @@ impl NoteSession {
                 FlushOutcome::Saved
             }
             Err(err) => {
-                let message = err.to_string();
                 if self.is_for(snapshot) {
-                    self.status = SaveStatus::Failed(message.clone());
+                    self.status = SaveStatus::Failed(err.to_string());
                 }
-                FlushOutcome::Failed(message)
+                FlushOutcome::Failed(err)
             }
         }
     }
 
     /// Snapshot `text` and write it through `save(snapshot)`.
     #[cfg(test)]
-    pub fn flush<E: Display>(
+    pub fn flush(
         &mut self,
         text: &str,
-        save: impl FnOnce(&SaveSnapshot) -> Result<(), E>,
+        save: impl FnOnce(&SaveSnapshot) -> Result<(), SaveError>,
     ) -> FlushOutcome {
         let Some(snapshot) = self.snapshot(text) else {
             return FlushOutcome::Unchanged;
@@ -306,9 +333,9 @@ mod tests {
     }
 
     impl Disk {
-        fn save(&self, snapshot: &SaveSnapshot) -> Result<(), String> {
+        fn save(&self, snapshot: &SaveSnapshot) -> Result<(), SaveError> {
             if self.fail {
-                return Err("disk full".into());
+                return Err(CaveError::Io(std::io::Error::other("disk full")).into());
             }
             self.writes
                 .borrow_mut()
@@ -325,10 +352,10 @@ mod tests {
     fn loading_a_note_does_not_write() {
         let disk = Disk::default();
         let mut session = NoteSession::new("a", "body");
-        assert_eq!(
+        assert!(matches!(
             session.flush("body", |s| disk.save(s)),
             FlushOutcome::Unchanged
-        );
+        ));
         assert_eq!(disk.write_count(), 0);
         assert_eq!(session.status(), &SaveStatus::Clean);
     }
@@ -349,10 +376,10 @@ mod tests {
         let mut session = NoteSession::new("a", "body");
         session.mark_edited();
         assert_eq!(session.status(), &SaveStatus::Edited);
-        assert_eq!(
+        assert!(matches!(
             session.flush("body!", |s| disk.save(s)),
             FlushOutcome::Saved
-        );
+        ));
         assert_eq!(
             disk.writes.borrow().as_slice(),
             &[("a".to_string(), "body!".to_string())]
@@ -372,10 +399,10 @@ mod tests {
         let mut session = NoteSession::new("a", "body");
         session.mark_edited();
         session.mark_edited();
-        assert_eq!(
+        assert!(matches!(
             session.flush("body", |s| disk.save(s)),
             FlushOutcome::Unchanged
-        );
+        ));
         assert_eq!(disk.write_count(), 0);
         assert!(!session.is_dirty());
     }
@@ -388,22 +415,23 @@ mod tests {
         };
         let mut session = NoteSession::new("a", "body");
         session.mark_edited();
-        assert_eq!(
+        assert!(matches!(
             session.flush("edited", |s| disk.save(s)),
-            FlushOutcome::Failed("disk full".into())
-        );
+            FlushOutcome::Failed(SaveError::Cave(CaveError::Io(_)))
+        ));
         assert!(session.is_dirty());
-        assert_eq!(session.status(), &SaveStatus::Failed("disk full".into()));
+        let shown = SaveStatus::Failed("IO error: disk full".into());
+        assert_eq!(session.status(), &shown);
 
         // A further edit keeps the failure visible until a save succeeds.
         session.mark_edited();
-        assert_eq!(session.status(), &SaveStatus::Failed("disk full".into()));
+        assert_eq!(session.status(), &shown);
 
         disk.fail = false;
-        assert_eq!(
+        assert!(matches!(
             session.flush("edited", |s| disk.save(s)),
             FlushOutcome::Saved
-        );
+        ));
         assert_eq!(session.status(), &SaveStatus::Clean);
     }
 
@@ -415,10 +443,10 @@ mod tests {
         // The note is renamed before the write lands.
         session.retarget("b");
         assert_eq!(snapshot.slug, "a");
-        assert_eq!(
-            session.finish(&snapshot, Ok::<(), String>(())),
+        assert!(matches!(
+            session.finish(&snapshot, Ok(())),
             FlushOutcome::Saved
-        );
+        ));
         assert!(session.is_dirty(), "the write was for the old name");
         assert_eq!(session.snapshot("two").unwrap().slug, "b");
     }
@@ -433,12 +461,12 @@ mod tests {
         // A note of the same name is another file.
         let mut note = NoteSession::new("day", "x");
         note.mark_edited();
-        note.finish(&snapshot, Ok::<(), String>(()));
+        note.finish(&snapshot, Ok(()));
         assert!(note.is_dirty(), "the write was the template's");
-        assert_eq!(
-            template.finish(&snapshot, Ok::<(), String>(())),
+        assert!(matches!(
+            template.finish(&snapshot, Ok(())),
             FlushOutcome::Saved
-        );
+        ));
         assert!(!template.is_dirty());
     }
 
@@ -480,10 +508,10 @@ mod tests {
         assert_eq!(disk.writes.borrow()[0].1, "a\r\n\r\nb\r\n");
         // Unedited CRLF text compares equal after conversion.
         session.mark_edited();
-        assert_eq!(
+        assert!(matches!(
             session.flush("a\r\n\r\nb\r\n", |s| disk.save(s)),
             FlushOutcome::Unchanged
-        );
+        ));
     }
 
     #[test]

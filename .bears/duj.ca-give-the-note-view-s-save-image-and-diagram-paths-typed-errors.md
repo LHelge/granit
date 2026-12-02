@@ -1,15 +1,16 @@
 ---
 id: duj.ca
 title: Give the note view's save, image and diagram paths typed errors
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:19:03.360910212Z"
-updated: "2026-12-02T20:19:03.360910212Z"
+updated: "2026-12-02T22:12:38.561230541Z"
 tags:
   - editor
   - frontend
 depends_on:
   - duj.ng
+attempts: 1
 ---
 
 ## Summary
