@@ -278,11 +278,9 @@ impl SettingsView {
     /// and returned; the text stays pending in [`config_ops`], so it is
     /// written (or a cave switch refused) after the view is gone.
     fn flush_prompt(&mut self, cx: &mut Context<Self>) -> Result<(), CaveError> {
-        if self.prompt_commit.take().is_none() || Host::cave_path(cx) != self.cave {
+        let Some(result) = self.write_pending_prompt(cx) else {
             return Ok(());
-        }
-        let text = self.prompt.read(cx).value().to_string();
-        let result = config_ops::write_system_prompt(&text, cx);
+        };
         self.report(result.as_ref().map(|_| ()), cx);
         result
     }
@@ -293,13 +291,20 @@ impl SettingsView {
         if let Err(err) = config_ops::flush_config(cx) {
             log::warn!("Could not save the settings: {err}");
         }
-        if self.prompt_commit.take().is_none() || Host::cave_path(cx) != self.cave {
-            return;
-        }
-        let text = self.prompt.read(cx).value().to_string();
-        if let Err(err) = config_ops::write_system_prompt(&text, cx) {
+        if let Some(Err(err)) = self.write_pending_prompt(cx) {
             log::warn!("Could not save the system prompt: {err}");
         }
+    }
+
+    /// Write the system prompt typed in the editor, if an edit is pending
+    /// (the pending commit is dropped) and the cave it was typed for is
+    /// still open. `None` when nothing was written.
+    fn write_pending_prompt(&mut self, cx: &mut App) -> Option<Result<(), CaveError>> {
+        if self.prompt_commit.take().is_none() || Host::cave_path(cx) != self.cave {
+            return None;
+        }
+        let text = self.prompt.read(cx).value().to_string();
+        Some(config_ops::write_system_prompt(&text, cx))
     }
 
     /// Show a failed write; a successful one clears the error only once

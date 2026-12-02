@@ -17,20 +17,16 @@
 //! which announces them as `CaveEvent::AgentDoc*`.
 
 use gpui::{
-    div, prelude::FluentBuilder as _, AppContext as _, Context, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement as _, Styled, Subscription, Window,
+    div, prelude::FluentBuilder as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
+    KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement as _, Styled,
+    Subscription, Window,
 };
-use gpui_kit::component::{
-    h_flex,
-    input::{Input, InputEvent, InputState},
-    v_flex, ActiveTheme, Icon, IconName, Sizable,
-};
+use gpui_kit::component::{h_flex, input::Input, v_flex, ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::CaveError;
 use granit_types::AgentDocInfo;
 use log::warn;
 
-use super::{error_line, PanelEvent};
+use super::{error_line, report, InlineRename, PanelEvent};
 use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
@@ -103,20 +99,13 @@ fn section(kind: AgentDocKind) -> Section {
     }
 }
 
-/// The skill or task being renamed inline, with its text input.
-struct Rename {
-    kind: AgentDocKind,
-    name: String,
-    input: Entity<InputState>,
-    _events: Subscription,
-}
-
 pub struct AgentFilesPanel {
     skills: Vec<AgentDocInfo>,
     tasks: Vec<AgentDocInfo>,
     /// The skill or task open in the editor.
     active: Option<(AgentDocKind, String)>,
-    rename: Option<Rename>,
+    /// The skill or task being renamed inline.
+    rename: Option<InlineRename<(AgentDocKind, String)>>,
     /// Whether the help is folded out.
     show_help: bool,
     error: Option<SharedString>,
@@ -208,11 +197,8 @@ impl AgentFilesPanel {
     #[cfg(test)]
     pub fn renaming(&self, cx: &gpui::App) -> Option<(AgentDocKind, String, SharedString)> {
         let rename = self.rename.as_ref()?;
-        Some((
-            rename.kind,
-            rename.name.clone(),
-            rename.input.read(cx).value(),
-        ))
+        let (kind, name) = rename.key();
+        Some((*kind, name.clone(), rename.input().read(cx).value()))
     }
 
     /// Type `name` into the open rename input and press Enter, for tests.
@@ -221,7 +207,7 @@ impl AgentFilesPanel {
         if let Some(rename) = &self.rename {
             let name = name.to_string();
             rename
-                .input
+                .input()
                 .update(cx, |input, cx| input.set_value(name, window, cx));
         }
         self.commit_rename(cx);
@@ -231,21 +217,6 @@ impl AgentFilesPanel {
     pub fn toggle_help(&mut self, cx: &mut Context<Self>) {
         self.show_help = !self.show_help;
         cx.notify();
-    }
-
-    /// Show the result of an operation in the error line.
-    fn report<T>(&mut self, action: &str, result: Result<T, CaveError>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.error = None;
-                Some(value)
-            }
-            Err(err) => {
-                warn!("{action} failed: {err}");
-                self.error = Some(format!("{action} failed: {err}").into());
-                None
-            }
-        }
     }
 
     /// Ask the workspace to open the skill or task `name`.
@@ -262,7 +233,11 @@ impl AgentFilesPanel {
     /// Create a skill or task, open it and start renaming it.
     pub fn new_doc(&mut self, kind: AgentDocKind, window: &mut Window, cx: &mut Context<Self>) {
         let result = cave_ops::create_agent_doc(kind, cx);
-        if let Some(meta) = self.report(&format!("Creating the {}", kind.noun()), result) {
+        if let Some(meta) = report(
+            &mut self.error,
+            &format!("Creating the {}", kind.noun()),
+            result,
+        ) {
             cx.emit(PanelEvent::OpenAgentDoc {
                 kind,
                 name: meta.slug.clone(),
@@ -281,22 +256,14 @@ impl AgentFilesPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name.clone()));
-        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_rename(cx);
-            }
-        });
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        self.rename = Some(Rename {
-            kind,
-            name,
-            input,
-            _events: events,
-        });
+        let shown = name.clone();
+        self.rename = Some(InlineRename::start(
+            (kind, name),
+            shown,
+            Self::commit_rename,
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -312,19 +279,27 @@ impl AgentFilesPanel {
         let Some(rename) = self.rename.take() else {
             return;
         };
-        let new_name = rename.input.read(cx).value().trim().to_string();
         cx.notify();
-        if new_name.is_empty() || new_name == rename.name {
+        let Some(new_name) = rename.take_new_name(cx) else {
             return;
-        }
-        let result = cave_ops::rename_agent_doc(rename.kind, &rename.name, &new_name, cx);
-        self.report(&format!("Renaming the {}", rename.kind.noun()), result);
+        };
+        let (kind, name) = rename.key();
+        let result = cave_ops::rename_agent_doc(*kind, name, &new_name, cx);
+        report(
+            &mut self.error,
+            &format!("Renaming the {}", kind.noun()),
+            result,
+        );
     }
 
     /// Delete the skill (with its folder) or task `name`.
     pub fn delete(&mut self, kind: AgentDocKind, name: &str, cx: &mut Context<Self>) {
         let result = cave_ops::delete_agent_doc(kind, name, cx);
-        self.report(&format!("Deleting the {}", kind.noun()), result);
+        report(
+            &mut self.error,
+            &format!("Deleting the {}", kind.noun()),
+            result,
+        );
         cx.notify();
     }
 
@@ -361,8 +336,11 @@ impl AgentFilesPanel {
         let rename_input = self
             .rename
             .as_ref()
-            .filter(|rename| rename.kind == kind && rename.name == name)
-            .map(|rename| rename.input.clone());
+            .filter(|rename| {
+                let (rename_kind, rename_name) = rename.key();
+                *rename_kind == kind && *rename_name == name
+            })
+            .map(|rename| rename.input().clone());
         let icon = Icon::new(section.icon)
             .with_size(ui::row_icon_size())
             .text_color(if active {

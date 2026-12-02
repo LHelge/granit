@@ -1,14 +1,15 @@
 ---
 id: duj.mh
 title: Share the inline rename, the folder picker and panel refresh logic between views
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:57.874129884Z"
-updated: "2026-12-02T20:19:57.874129884Z"
+updated: "2026-12-02T22:28:54.065663522Z"
 tags:
   - frontend
 depends_on:
   - duj.zg
+attempts: 1
 ---
 
 ## Summary

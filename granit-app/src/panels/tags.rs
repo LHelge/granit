@@ -18,7 +18,7 @@ use granit_core::cave::CaveError;
 use granit_types::TagMap;
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent};
+use super::{empty_message, error_line, Freshness, PanelEvent};
 use crate::assets::{note_icon_path, AppIcon};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
@@ -36,29 +36,30 @@ enum TagRow {
     Note { slug: String, icon: Option<String> },
 }
 
-/// The rows of `tags`, with the notes of `expanded` under it.
-fn tag_rows(tags: &TagMap, expanded: Option<&str>) -> Vec<TagRow> {
-    let mut rows = Vec::new();
-    for (name, notes) in &tags.tags {
-        let is_expanded = expanded == Some(name.as_str());
-        rows.push(TagRow::Tag {
-            name: name.clone(),
-            count: notes.len(),
-            expanded: is_expanded,
-        });
-        if is_expanded {
-            rows.extend(notes.iter().map(|note| TagRow::Note {
-                slug: note.slug.clone(),
-                icon: note.icon.clone(),
-            }));
-        }
-    }
-    rows
-}
-
 /// The list delegate.
 pub struct TagRows {
     rows: Vec<TagRow>,
+}
+
+impl TagRows {
+    /// List `tags`, with the notes of `expanded` under it.
+    fn rebuild(&mut self, tags: &TagMap, expanded: Option<&str>) {
+        self.rows.clear();
+        for (name, notes) in &tags.tags {
+            let is_expanded = expanded == Some(name.as_str());
+            self.rows.push(TagRow::Tag {
+                name: name.clone(),
+                count: notes.len(),
+                expanded: is_expanded,
+            });
+            if is_expanded {
+                self.rows.extend(notes.iter().map(|note| TagRow::Note {
+                    slug: note.slug.clone(),
+                    icon: note.icon.clone(),
+                }));
+            }
+        }
+    }
 }
 
 impl ListDelegate for TagRows {
@@ -149,10 +150,9 @@ pub struct TagsPanel {
     tags: TagMap,
     /// The tag whose notes are listed.
     expanded: Option<String>,
-    /// Whether the panel is the sidebar's shown tab.
-    visible: bool,
-    /// A cave change happened while hidden: rerun the query once shown.
-    stale: bool,
+    /// Whether the panel is shown, and whether it must rerun the query once
+    /// shown.
+    freshness: Freshness,
     /// [`Self::select_tag`] asked for `expanded` to be revealed once the
     /// next query has listed it.
     reveal_pending: bool,
@@ -181,10 +181,8 @@ impl TagsPanel {
                     this.reveal_pending = false;
                     this.error = None;
                 }
-                if this.visible {
+                if this.freshness.changed() {
                     this.refresh(cx);
-                } else {
-                    this.stale = true;
                 }
             }),
         ];
@@ -192,8 +190,7 @@ impl TagsPanel {
             list,
             tags: TagMap::default(),
             expanded: None,
-            visible: false,
-            stale: true,
+            freshness: Freshness::unread(),
             reveal_pending: false,
             scroll_to: None,
             error: None,
@@ -204,15 +201,13 @@ impl TagsPanel {
 
     /// The panel was shown or hidden; a stale panel refreshes when shown.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible && self.stale {
+        if self.freshness.show(visible) {
             self.refresh(cx);
         }
     }
 
     /// Rerun the tag query on the background executor.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stale = false;
         let core = Host::core(cx);
         let query = cx.background_spawn(async move { core.with_cave(|cave| cave.list_tags()) });
         self._refresh = Some(cx.spawn(async move |this, cx| {
@@ -268,9 +263,9 @@ impl TagsPanel {
     }
 
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows = tag_rows(&self.tags, self.expanded.as_deref());
+        let (tags, expanded) = (&self.tags, self.expanded.as_deref());
         self.list.update(cx, |list, cx| {
-            list.delegate_mut().rows = rows;
+            list.delegate_mut().rebuild(tags, expanded);
             cx.notify();
         });
         cx.notify();

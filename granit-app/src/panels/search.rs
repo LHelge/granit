@@ -8,6 +8,7 @@
 //! on a note at its first match. A cave change reruns the query while the
 //! panel is shown.
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui::prelude::FluentBuilder as _;
@@ -24,7 +25,7 @@ use gpui_kit::component::{
 use granit_core::cave::{CaveError, NoteMatches};
 use log::warn;
 
-use super::{empty_message, PanelEvent};
+use super::{empty_message, Freshness, PanelEvent};
 use crate::events::CaveEvents;
 use crate::host::Host;
 use crate::note_view::Reveal;
@@ -53,33 +54,40 @@ enum SearchRow {
     },
 }
 
-fn search_rows(results: Vec<NoteMatches>) -> Vec<SearchRow> {
-    let mut rows = Vec::new();
-    for note in results {
-        rows.push(SearchRow::Note {
-            slug: note.slug.clone(),
-            matches: note.lines.len(),
-            first_line: note.lines.first().map_or(0, |line| line.line),
-        });
-        rows.extend(note.lines.into_iter().map(|line| SearchRow::Line {
-            slug: note.slug.clone(),
-            line: line.line,
-            text: line.text.trim().to_string(),
-        }));
-    }
-    rows
-}
-
 /// The list delegate: the query and its results.
 pub struct SearchRows {
     query: String,
     rows: Vec<SearchRow>,
     /// The notes whose agent changes wait for review, by slug.
-    pending: std::collections::HashSet<String>,
+    pending: HashSet<String>,
     error: Option<SharedString>,
 }
 
 impl SearchRows {
+    /// List `results`: each note, then its matching lines under it.
+    fn set_results(&mut self, results: Vec<NoteMatches>) {
+        self.rows.clear();
+        for note in results {
+            self.rows.push(SearchRow::Note {
+                slug: note.slug.clone(),
+                matches: note.lines.len(),
+                first_line: note.lines.first().map_or(0, |line| line.line),
+            });
+            self.rows
+                .extend(note.lines.into_iter().map(|line| SearchRow::Line {
+                    slug: note.slug.clone(),
+                    line: line.line,
+                    text: line.text.trim().to_string(),
+                }));
+        }
+    }
+
+    /// Mark the notes `pending` (agent changes wait for review) with the
+    /// review dot.
+    fn set_pending(&mut self, pending: HashSet<String>) {
+        self.pending = pending;
+    }
+
     /// Run `self.query` after [`SEARCH_DELAY`] and show the results. The
     /// returned task is the search: dropping it (a newer query) cancels it.
     /// Two searches can be in flight (one typed, one rerun after a cave
@@ -109,7 +117,7 @@ impl SearchRows {
                 }
                 match result {
                     Ok(results) => {
-                        rows.rows = search_rows(results);
+                        rows.set_results(results);
                         rows.error = None;
                     }
                     Err(CaveError::NoCaveOpen) => rows.rows.clear(),
@@ -213,10 +221,9 @@ impl ListDelegate for SearchRows {
 
 pub struct SearchPanel {
     list: Entity<ListState<SearchRows>>,
-    /// Whether the panel is the sidebar's shown tab.
-    visible: bool,
-    /// A cave change happened while hidden: rerun the query once shown.
-    stale: bool,
+    /// Whether the panel is shown, and whether it must rerun the query once
+    /// shown.
+    freshness: Freshness,
     _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -240,25 +247,20 @@ impl SearchPanel {
             }),
             cx.subscribe(&CaveEvents::entity(cx), |this, _, _, cx| {
                 // The review dots of the rows already listed.
-                let pending = crate::review_ops::pending_summary(cx)
-                    .into_iter()
-                    .map(|entry| entry.slug)
-                    .collect();
+                let pending = crate::review_ops::pending_slugs(cx);
                 this.list.update(cx, |list, cx| {
-                    list.delegate_mut().pending = pending;
+                    list.delegate_mut().set_pending(pending);
                     cx.notify();
                 });
-                if this.visible {
+                if this.freshness.changed() {
                     this.refresh(cx);
-                } else {
-                    this.stale = true;
                 }
             }),
         ];
         Self {
             list,
-            visible: false,
-            stale: false,
+            // An empty query box has nothing to rerun when first shown.
+            freshness: Freshness::default(),
             _refresh: None,
             _subscriptions: subscriptions,
         }
@@ -267,8 +269,7 @@ impl SearchPanel {
     /// The panel was shown or hidden; a stale panel searches again when
     /// shown.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible && self.stale {
+        if self.freshness.show(visible) {
             self.refresh(cx);
         }
     }
@@ -280,7 +281,6 @@ impl SearchPanel {
 
     /// Run the current query again (the cave changed).
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stale = false;
         let task = self
             .list
             .update(cx, |list, cx| list.delegate_mut().search(cx));

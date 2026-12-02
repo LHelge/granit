@@ -16,7 +16,7 @@ use gpui_kit::component::{ActiveTheme, Icon, IconName, Sizable};
 use granit_core::cave::{CaveError, DocumentMeta};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent};
+use super::{empty_message, error_line, Freshness, PanelEvent};
 use crate::assets::note_icon_path;
 use crate::cave_ops;
 use crate::events::CaveEvents;
@@ -28,10 +28,8 @@ pub struct FavoritesPanel {
     pending: std::collections::HashSet<String>,
     /// The note open in the main area.
     active: Option<String>,
-    /// Whether the panel is the sidebar's shown tab.
-    visible: bool,
-    /// A cave change happened while hidden: reread the list once shown.
-    stale: bool,
+    /// Whether the panel is shown, and whether it must reread once shown.
+    freshness: Freshness,
     error: Option<SharedString>,
     /// The refresh in flight; replacing it cancels the older one.
     _refresh: Option<Task<()>>,
@@ -43,10 +41,9 @@ impl EventEmitter<PanelEvent> for FavoritesPanel {}
 impl FavoritesPanel {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let subscriptions = vec![cx.subscribe(&CaveEvents::entity(cx), |this, _, _, cx| {
-            if this.visible {
+            if this.freshness.changed() {
                 this.refresh(cx);
             } else {
-                this.stale = true;
                 // A result still in flight is out of date: drop it.
                 this._refresh = None;
             }
@@ -55,8 +52,7 @@ impl FavoritesPanel {
             favorites: Vec::new(),
             pending: Default::default(),
             active: None,
-            visible: false,
-            stale: true,
+            freshness: Freshness::unread(),
             error: None,
             _refresh: None,
             _subscriptions: subscriptions,
@@ -65,8 +61,7 @@ impl FavoritesPanel {
 
     /// The panel was shown or hidden; a stale panel refreshes when shown.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible && self.stale {
+        if self.freshness.show(visible) {
             self.refresh(cx);
         }
     }
@@ -81,16 +76,12 @@ impl FavoritesPanel {
     /// `_refresh` drops (cancels) a refresh still running, so an older
     /// result, a previous cave's included, never lands after a newer one.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stale = false;
         let query = cave_ops::list_favorites(cx);
         self._refresh = Some(cx.spawn(async move |this, cx| {
             let result = query.await;
             this.update(cx, |this, cx| {
                 // Read with the list, so the dots match the rows shown.
-                this.pending = crate::review_ops::pending_summary(cx)
-                    .into_iter()
-                    .map(|entry| entry.slug)
-                    .collect();
+                this.pending = crate::review_ops::pending_slugs(cx);
                 match result {
                     Ok(favorites) => {
                         this.favorites = favorites;

@@ -9,6 +9,8 @@
 //! the chat after each tool result ([`announce`]), since the agent's tools
 //! stage on the tokio runtime.
 
+use std::collections::HashSet;
+
 use gpui::App;
 use granit_core::cave::{CaveError, Change, PendingSummary};
 use granit_core::markdown::Markdown;
@@ -25,6 +27,20 @@ pub fn announce(cx: &mut App) {
 /// Every note with staged changes, ordered by slug.
 pub fn pending_summary(cx: &App) -> Vec<PendingSummary> {
     Host::core(cx).pending_edits().summary()
+}
+
+/// The slugs of the notes with staged changes, for the views that mark
+/// them.
+pub fn pending_slugs(cx: &App) -> HashSet<String> {
+    pending_summary(cx)
+        .into_iter()
+        .map(|entry| entry.slug)
+        .collect()
+}
+
+/// How many notes have staged changes.
+pub fn pending_count(cx: &App) -> usize {
+    pending_summary(cx).len()
 }
 
 /// Whether any note has staged changes.

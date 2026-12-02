@@ -22,7 +22,7 @@ use granit_core::cave::CaveError;
 use granit_types::{TodoItem, TodoList};
 use log::warn;
 
-use super::{empty_message, error_line, PanelEvent};
+use super::{empty_message, error_line, Freshness, PanelEvent};
 use crate::events::{CaveEvent, CaveEvents};
 use crate::host::Host;
 use crate::note_view::Reveal;
@@ -39,40 +39,43 @@ enum TodoRow {
     Completed { count: usize, shown: bool },
 }
 
-/// The rows of a todo list: open todos grouped by note, then the fold and,
-/// when `show_completed`, the done ones grouped the same way.
-fn todo_rows(todos: &TodoList, show_completed: bool) -> Vec<TodoRow> {
-    fn grouped(rows: &mut Vec<TodoRow>, items: &[TodoItem], checked: bool) {
+/// The list delegate: the rows, and the panel a checkbox reports to.
+pub struct TodoRows {
+    rows: Vec<TodoRow>,
+    panel: WeakEntity<TodosPanel>,
+}
+
+impl TodoRows {
+    /// List `todos`: open todos grouped by note, then the fold and, when
+    /// `show_completed`, the done ones grouped the same way.
+    fn rebuild(&mut self, todos: &TodoList, show_completed: bool) {
+        self.rows.clear();
+        self.push_grouped(&todos.incomplete, false);
+        if !todos.completed.is_empty() {
+            self.rows.push(TodoRow::Completed {
+                count: todos.completed.len(),
+                shown: show_completed,
+            });
+            if show_completed {
+                self.push_grouped(&todos.completed, true);
+            }
+        }
+    }
+
+    /// Add `items`, each note's under a row naming it.
+    fn push_grouped(&mut self, items: &[TodoItem], checked: bool) {
         let mut note: Option<&str> = None;
         for item in items {
             if note != Some(item.slug.as_str()) {
                 note = Some(item.slug.as_str());
-                rows.push(TodoRow::Note(item.slug.clone()));
+                self.rows.push(TodoRow::Note(item.slug.clone()));
             }
-            rows.push(TodoRow::Todo {
+            self.rows.push(TodoRow::Todo {
                 item: item.clone(),
                 checked,
             });
         }
     }
-    let mut rows = Vec::new();
-    grouped(&mut rows, &todos.incomplete, false);
-    if !todos.completed.is_empty() {
-        rows.push(TodoRow::Completed {
-            count: todos.completed.len(),
-            shown: show_completed,
-        });
-        if show_completed {
-            grouped(&mut rows, &todos.completed, true);
-        }
-    }
-    rows
-}
-
-/// The list delegate: the rows, and the panel a checkbox reports to.
-pub struct TodoRows {
-    rows: Vec<TodoRow>,
-    panel: WeakEntity<TodosPanel>,
 }
 
 impl ListDelegate for TodoRows {
@@ -201,10 +204,9 @@ pub struct TodosPanel {
     list: Entity<ListState<TodoRows>>,
     todos: TodoList,
     show_completed: bool,
-    /// Whether the panel is the sidebar's shown tab.
-    visible: bool,
-    /// A cave change happened while hidden: rerun the query once shown.
-    stale: bool,
+    /// Whether the panel is shown, and whether it must rerun the query once
+    /// shown.
+    freshness: Freshness,
     error: Option<SharedString>,
     _refresh: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -230,15 +232,16 @@ impl TodosPanel {
                     this.show_completed = false;
                     this.error = None;
                 }
-                this.cave_changed(cx);
+                if this.freshness.changed() {
+                    this.refresh(cx);
+                }
             }),
         ];
         Self {
             list,
             todos: TodoList::default(),
             show_completed: false,
-            visible: false,
-            stale: true,
+            freshness: Freshness::unread(),
             error: None,
             _refresh: None,
             _subscriptions: subscriptions,
@@ -247,8 +250,7 @@ impl TodosPanel {
 
     /// The panel was shown or hidden; a stale panel refreshes when shown.
     pub fn set_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
-        self.visible = visible;
-        if visible && self.stale {
+        if self.freshness.show(visible) {
             self.refresh(cx);
         }
     }
@@ -259,17 +261,8 @@ impl TodosPanel {
         cx.notify();
     }
 
-    fn cave_changed(&mut self, cx: &mut Context<Self>) {
-        if self.visible {
-            self.refresh(cx);
-        } else {
-            self.stale = true;
-        }
-    }
-
     /// Rerun the todo query on the background executor.
     fn refresh(&mut self, cx: &mut Context<Self>) {
-        self.stale = false;
         let core = Host::core(cx);
         let query = cx.background_spawn(async move { core.with_cave(|cave| cave.list_todos()) });
         self._refresh = Some(cx.spawn(async move |this, cx| {
@@ -293,9 +286,9 @@ impl TodosPanel {
     }
 
     fn rebuild_rows(&mut self, cx: &mut Context<Self>) {
-        let rows = todo_rows(&self.todos, self.show_completed);
+        let (todos, show_completed) = (&self.todos, self.show_completed);
         self.list.update(cx, |list, cx| {
-            list.delegate_mut().rows = rows;
+            list.delegate_mut().rebuild(todos, show_completed);
             cx.notify();
         });
         cx.notify();
@@ -400,8 +393,14 @@ mod tests {
             ],
             completed: vec![item("b", 2, "done")],
         };
-        let labels = |rows: Vec<TodoRow>| -> Vec<String> {
-            rows.into_iter()
+        let labels = |todos: &TodoList, show_completed: bool| -> Vec<String> {
+            let mut rows = TodoRows {
+                rows: Vec::new(),
+                panel: WeakEntity::new_invalid(),
+            };
+            rows.rebuild(todos, show_completed);
+            rows.rows
+                .into_iter()
                 .map(|row| match row {
                     TodoRow::Note(slug) => slug,
                     TodoRow::Todo { item, .. } => item.text,
@@ -410,11 +409,11 @@ mod tests {
                 .collect()
         };
         assert_eq!(
-            labels(todo_rows(&todos, false)),
+            labels(&todos, false),
             ["a", "one", "two", "b", "three", "completed 1 false"]
         );
         assert_eq!(
-            labels(todo_rows(&todos, true)),
+            labels(&todos, true),
             [
                 "a",
                 "one",
@@ -426,6 +425,6 @@ mod tests {
                 "done"
             ]
         );
-        assert!(todo_rows(&TodoList::default(), true).is_empty());
+        assert!(labels(&TodoList::default(), true).is_empty());
     }
 }

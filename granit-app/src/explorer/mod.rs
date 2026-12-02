@@ -27,7 +27,6 @@ use gpui::{
     Modifiers, ParentElement, Render, SharedString, Styled, Subscription, Task, Window,
 };
 use gpui_kit::component::{
-    input::{InputEvent, InputState},
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem},
     tree::{tree, TreeEntry, TreeEvent, TreeState},
     ActiveTheme, Icon,
@@ -39,6 +38,7 @@ use crate::assets::{note_icon_path, AppIcon};
 use crate::cave_ops;
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
+use crate::panels::{report, InlineRename};
 use crate::ui;
 use tree_model::{
     build_tree, item_kind, note_item_id, to_tree_items, visible_note_slugs, FolderRole, ItemKind,
@@ -105,13 +105,6 @@ impl Entry {
     }
 }
 
-/// The entry being renamed inline, with its text input.
-struct Rename {
-    entry: Entry,
-    input: Entity<InputState>,
-    _events: Subscription,
-}
-
 pub struct Explorer {
     tree: Entity<TreeState>,
     /// The cave's notes by slug, for the row icons and favorite stars.
@@ -131,7 +124,8 @@ pub struct Explorer {
     anchor: Option<String>,
     /// The note open in the main area.
     active: Option<String>,
-    rename: Option<Rename>,
+    /// The entry being renamed inline.
+    rename: Option<InlineRename<Entry>>,
     /// The last failed operation, shown under the tree.
     error: Option<SharedString>,
     /// Whether a cave is open.
@@ -241,10 +235,7 @@ impl Explorer {
         {
             self.anchor = None;
         }
-        self.pending = crate::review_ops::pending_summary(cx)
-            .into_iter()
-            .map(|entry| entry.slug)
-            .collect();
+        self.pending = crate::review_ops::pending_slugs(cx);
         self.nodes = build_tree(notes, folders);
         let items = to_tree_items(&self.nodes, &self.expanded);
         self.tree.update(cx, |tree, cx| tree.set_items(items, cx));
@@ -297,7 +288,7 @@ impl Explorer {
     #[cfg(test)]
     pub fn renaming(&self, cx: &App) -> Option<(Entry, SharedString)> {
         let rename = self.rename.as_ref()?;
-        Some((rename.entry.clone(), rename.input.read(cx).value()))
+        Some((rename.key().clone(), rename.input().read(cx).value()))
     }
 
     /// The last error, if the last operation failed.
@@ -496,22 +487,6 @@ impl Explorer {
         }
     }
 
-    /// Show the result of an operation: clear the error line on success,
-    /// show it on failure.
-    fn report<T>(&mut self, action: &str, result: Result<T, CaveError>) -> Option<T> {
-        match result {
-            Ok(value) => {
-                self.error = None;
-                Some(value)
-            }
-            Err(err) => {
-                warn!("{action} failed: {err}");
-                self.error = Some(format!("{action} failed: {err}").into());
-                None
-            }
-        }
-    }
-
     /// Create a note in `folder` (`None`: the cave root), open it and start
     /// renaming it.
     pub fn new_note(
@@ -533,7 +508,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let result = cave_ops::create_note(folder.as_deref(), template.as_deref(), cx);
-        if let Some(meta) = self.report("Creating the note", result) {
+        if let Some(meta) = report(&mut self.error, "Creating the note", result) {
             self.expanded.extend(ancestor_folders(&meta.relative_path));
             cx.emit(ExplorerEvent::OpenNote(meta.slug.clone()));
             self.start_rename(Entry::Note(meta.slug), window, cx);
@@ -550,7 +525,7 @@ impl Explorer {
         cx: &mut Context<Self>,
     ) {
         let result = cave_ops::create_folder(parent.as_deref(), cx);
-        if let Some(path) = self.report("Creating the folder", result) {
+        if let Some(path) = report(&mut self.error, "Creating the folder", result) {
             self.expanded.extend(parent);
             self.refresh(cx);
             self.start_rename(Entry::Folder(path), window, cx);
@@ -562,21 +537,13 @@ impl Explorer {
     /// leaving the input renames it, Escape cancels.
     pub fn start_rename(&mut self, entry: Entry, window: &mut Window, cx: &mut Context<Self>) {
         let name = entry.name().to_string();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(name));
-        let events = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, _, cx| {
-            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                this.commit_rename(cx);
-            }
-        });
-        input.update(cx, |input, cx| {
-            input.focus(window, cx);
-            input.select_all(window, cx);
-        });
-        self.rename = Some(Rename {
+        self.rename = Some(InlineRename::start(
             entry,
-            input,
-            _events: events,
-        });
+            name,
+            Self::commit_rename,
+            window,
+            cx,
+        ));
         cx.notify();
     }
 
@@ -592,20 +559,19 @@ impl Explorer {
         let Some(rename) = self.rename.take() else {
             return;
         };
-        let new_name = rename.input.read(cx).value().trim().to_string();
         cx.notify();
-        if new_name.is_empty() || new_name == rename.entry.name() {
+        let Some(new_name) = rename.take_new_name(cx) else {
             return;
-        }
-        match rename.entry {
+        };
+        match rename.key() {
             Entry::Note(slug) => {
-                let result = cave_ops::rename_note(&slug, &new_name, cx);
-                self.report("Renaming the note", result);
+                let result = cave_ops::rename_note(slug, &new_name, cx);
+                report(&mut self.error, "Renaming the note", result);
             }
             Entry::Folder(path) => {
-                let result = cave_ops::rename_folder(&path, &new_name, cx);
-                if let Some(new_path) = self.report("Renaming the folder", result) {
-                    self.follow_folder(&path, &new_path, cx);
+                let result = cave_ops::rename_folder(path, &new_name, cx);
+                if let Some(new_path) = report(&mut self.error, "Renaming the folder", result) {
+                    self.follow_folder(path, &new_path, cx);
                 }
             }
         }
@@ -616,11 +582,11 @@ impl Explorer {
         match entry {
             Entry::Note(slug) => {
                 let result = cave_ops::delete_note(&slug, cx);
-                self.report("Deleting the note", result);
+                report(&mut self.error, "Deleting the note", result);
             }
             Entry::Folder(path) => {
                 let result = cave_ops::delete_folder(&path, cx);
-                self.report("Deleting the folder", result);
+                report(&mut self.error, "Deleting the folder", result);
             }
         }
         cx.notify();
@@ -633,7 +599,7 @@ impl Explorer {
             return self.delete(Entry::Note(slug.clone()), cx);
         }
         let result = cave_ops::delete_notes(&slugs, cx);
-        self.report("Deleting the notes", result);
+        report(&mut self.error, "Deleting the notes", result);
         self.reset_selection();
         cx.notify();
     }
@@ -658,7 +624,7 @@ impl Explorer {
             })
             .collect();
         let result = cave_ops::move_notes(&slugs, folder.as_deref(), cx);
-        self.report("Moving the notes", result);
+        report(&mut self.error, "Moving the notes", result);
         self.reset_selection();
         self.expanded.extend(folder);
         self.refresh(cx);
@@ -669,14 +635,14 @@ impl Explorer {
         match entry {
             Entry::Note(slug) => {
                 let result = cave_ops::move_note(&slug, folder.as_deref(), cx);
-                if self.report("Moving the note", result).is_some() {
+                if report(&mut self.error, "Moving the note", result).is_some() {
                     self.expanded.extend(folder.clone());
                     self.refresh(cx);
                 }
             }
             Entry::Folder(path) => {
                 let result = cave_ops::move_folder(&path, folder.as_deref(), cx);
-                if let Some(new_path) = self.report("Moving the folder", result) {
+                if let Some(new_path) = report(&mut self.error, "Moving the folder", result) {
                     self.expanded.extend(folder.clone());
                     self.follow_folder(&path, &new_path, cx);
                 }

@@ -100,8 +100,8 @@ fn render_row(
             let input = explorer
                 .rename
                 .as_ref()
-                .filter(|rename| rename.entry == *target)
-                .map(|rename| rename.input.clone());
+                .filter(|rename| rename.key() == target)
+                .map(|rename| rename.input().clone());
             (
                 meta,
                 role,

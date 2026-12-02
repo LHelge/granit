@@ -5,11 +5,13 @@
 //! tasks) and change the cave through [`crate::cave_ops`], which also keeps
 //! the RAG index current and announces the change on
 //! [`crate::events::CaveEvents`].
+//!
+//! [`pick_folder`] is the one way the views ask the platform for a folder.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gpui::{App, Global};
+use gpui::{App, Global, PathPromptOptions, Task};
 use granit_core::open::EmbeddingModelDirs;
 use granit_core::CoreState;
 use granit_types::AppConfig;
@@ -178,6 +180,29 @@ impl Host {
     pub fn cave_path(cx: &App) -> Option<PathBuf> {
         Self::get(cx).core.active_cave_path()
     }
+}
+
+/// Ask for one folder with the system's folder picker, whose confirm
+/// button reads `prompt`. The task ends with the chosen folder, or `None`
+/// when the picker was cancelled or failed (logged).
+///
+/// A free function: the picker belongs to the platform, not to the host
+/// state. Each view keeps its own "one picker at a time" flag.
+pub fn pick_folder(prompt: &'static str, cx: &mut App) -> Task<Option<PathBuf>> {
+    let paths = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(prompt.into()),
+    });
+    cx.spawn(async move |_| match paths.await {
+        Ok(Ok(Some(paths))) => paths.into_iter().next(),
+        Ok(Ok(None)) | Err(_) => None,
+        Ok(Err(err)) => {
+            log::warn!("The folder picker failed: {err}");
+            None
+        }
+    })
 }
 
 #[cfg(test)]
