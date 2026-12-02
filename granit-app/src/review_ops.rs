@@ -58,7 +58,7 @@ pub fn preformatted_lines(slug: &str, cx: &App) -> (Vec<bool>, Vec<bool>) {
         (pending.base(slug), pending.staged_body(slug))
     };
     let lines = |body: Option<String>| {
-        body.map(|body| Markdown::preformatted_lines(&body))
+        body.map(|body| Markdown::body_only(&body).preformatted_lines())
             .unwrap_or_default()
     };
     (lines(base), lines(proposed))

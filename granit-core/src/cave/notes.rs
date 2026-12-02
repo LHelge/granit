@@ -81,8 +81,7 @@ impl Cave {
 
         let raw = std::fs::read_to_string(&abs_path)?;
         let rewrite = f(&raw)?;
-        let updated = crate::markdown::Markdown::rebuild(
-            &raw,
+        let updated = crate::markdown::Markdown::new(&raw).rebuild(
             &rewrite.body,
             rewrite.tags,
             rewrite.icon,
@@ -557,8 +556,10 @@ impl Cave {
                     continue;
                 }
             };
+            // The whole file read as a body, as before: frontmatter holds
+            // no wiki-links, and its bytes are kept either way.
             if let Some(updated) =
-                crate::markdown::Markdown::rename_wiki_links(&raw, old_slug, new_slug)
+                crate::markdown::Markdown::body_only(&raw).rename_wiki_links(old_slug, new_slug)
             {
                 if let Err(e) = write_atomic(abs_path, &updated) {
                     log::warn!(

@@ -27,7 +27,7 @@ impl SpanCache {
     /// The spans of `text`, parsed again only when it changed.
     pub fn get(&mut self, text: &str) -> Rc<LinkSpans> {
         if self.text != text {
-            self.spans = Rc::new(Markdown::link_spans(text));
+            self.spans = Rc::new(Markdown::body_only(text).link_spans());
             self.text.clear();
             self.text.push_str(text);
         }
@@ -313,7 +313,7 @@ mod tests {
     }
 
     fn query(text: &str, cursor: usize) -> Option<LinkQuery> {
-        link_query(text, &Markdown::link_spans(text), cursor)
+        link_query(text, &Markdown::body_only(text).link_spans(), cursor)
     }
 
     #[test]
@@ -462,7 +462,7 @@ mod tests {
     fn broken_ranges_skip_resolved_targets_and_code() {
         let index = LinkIndex::new(vec!["a".into(), "b".into()], Vec::new(), Vec::new());
         let text = "[[a]] [[Missing|label]] `[[nope]]` [[B]]";
-        let broken = index.broken_ranges(&Markdown::link_spans(text));
+        let broken = index.broken_ranges(&Markdown::body_only(text).link_spans());
         assert_eq!(
             broken.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>(),
             ["[[Missing|label]]"]

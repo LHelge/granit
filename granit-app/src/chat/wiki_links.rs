@@ -33,7 +33,7 @@ impl WikiLinkRewriter {
     /// Feed a chunk and get the text that is safe to append now.
     pub fn feed(&mut self, chunk: &str) -> String {
         self.text.push_str(chunk);
-        let stream = Markdown::stream_spans(&self.text);
+        let stream = Markdown::body_only(&self.text).stream_spans();
         self.emit(&stream.spans.links, stream.settled)
     }
 
@@ -41,9 +41,9 @@ impl WikiLinkRewriter {
     /// fence left open, so text appended after it is not code. The
     /// rewriter starts over afterwards.
     pub fn finish(&mut self) -> String {
-        let spans = Markdown::link_spans(&self.text);
+        let spans = Markdown::body_only(&self.text).link_spans();
         let mut out = self.emit(&spans.links, self.text.len());
-        if let Some(closing) = Markdown::closing_fence(&self.text) {
+        if let Some(closing) = Markdown::body_only(&self.text).closing_fence() {
             out.push_str(&closing);
         }
         let targets = std::mem::take(&mut self.targets);
@@ -227,7 +227,8 @@ mod tests {
     fn agrees_with_the_core_for_every_chunk_split() {
         let text = "Intro [[a]] `x\n- item\n\n      [[x]]\n\n```\n[[b]]\n```\n\
                     > [[c|label]] and `[[d]]`\n\n| [[e]] | f |\n|---|---|\n";
-        let links: Vec<String> = Markdown::link_spans(text)
+        let links: Vec<String> = Markdown::body_only(text)
+            .link_spans()
             .links
             .into_iter()
             .map(|link| link.target)

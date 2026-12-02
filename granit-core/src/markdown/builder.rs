@@ -23,12 +23,14 @@ impl Markdown<'_> {
     /// Generate the initial file content for a new note.
     ///
     /// Produces a YAML frontmatter block with `created_at` and `modified_at`
-    /// set to the current UTC time. The note body starts empty.
+    /// set to the current UTC time. The note body starts empty. Associated,
+    /// not a method: it makes a document rather than reading one.
     pub fn new_note() -> String {
         Self::new_note_with_body("", Vec::new(), None, None)
     }
 
-    /// Generate initial file content with fresh frontmatter and a provided body.
+    /// Generate initial file content with fresh frontmatter and a provided
+    /// body. Associated, like [`Self::new_note`]: there is no document yet.
     pub fn new_note_with_body(
         body: &str,
         tags: Vec<String>,
@@ -48,8 +50,9 @@ impl Markdown<'_> {
         format!("---\n{yaml}---\n{body}")
     }
 
-    /// Put `new_body` under the frontmatter of `existing_raw`, applying the
-    /// requested changes to the fields Granit owns.
+    /// Put `new_body` under the frontmatter of this document (a whole file,
+    /// read with [`Markdown::new`]), applying the requested changes to the
+    /// fields Granit owns.
     ///
     /// - `tags`: `None` = preserve existing tags; `Some(v)` = replace.
     /// - `icon`: `None` = preserve existing icon; `Some("")` = clear;
@@ -59,7 +62,7 @@ impl Markdown<'_> {
     ///
     /// The frontmatter is never re-serialized. A requested value equal to the
     /// current one is no change, and when neither the body nor any field
-    /// changes, `existing_raw` is returned unchanged, byte for byte, so the
+    /// changes, the document is returned unchanged, byte for byte, so the
     /// caller can skip the write. Otherwise only the lines of the changed keys
     /// are rewritten (plus `modified_at`, stamped with the current time), and
     /// everything else in the block — unknown keys, key order, comments,
@@ -75,15 +78,15 @@ impl Markdown<'_> {
     /// A note without frontmatter gains a fresh block (with `created_at` and
     /// `modified_at`) only when a field is set.
     pub fn rebuild(
-        existing_raw: &str,
+        &self,
         new_body: &str,
         tags: Option<Vec<String>>,
         icon: Option<String>,
         favorite: Option<bool>,
         presentation: Option<String>,
     ) -> String {
-        let existing = Markdown::new(existing_raw);
-        let parsed = existing.frontmatter().cloned();
+        let existing_raw = self.raw;
+        let parsed = self.frontmatter().cloned();
         let current = parsed.clone().unwrap_or_default();
         // An empty string means "no value" on both sides: a file with
         // `icon: ""` and a request to clear the icon agree.
@@ -108,7 +111,7 @@ impl Markdown<'_> {
             edits.push(FieldEdit::Scalar("presentation", presentation));
         }
 
-        if edits.is_empty() && existing.body() == new_body {
+        if edits.is_empty() && self.body() == new_body {
             return existing_raw.to_string();
         }
 
@@ -144,30 +147,32 @@ impl Markdown<'_> {
             &existing_raw[span.yaml_end..span.body_start]
         )
     }
-}
 
-/// Set the top-level string key `key` of the frontmatter of `raw` to
-/// `value`, rewriting only that key's lines (in the quoting style of the
-/// value it replaces; a new key goes at the end of the block). Every other
-/// byte of the file — other keys, comments, order, line endings, the body —
-/// is kept. A file without a frontmatter block gains one holding just the
-/// key, followed by a blank line. Nothing is compared: the caller decides
-/// whether the value changed.
-pub(crate) fn splice_frontmatter_scalar(raw: &str, key: &str, value: &str) -> String {
-    let Some(span) = locate_frontmatter(raw) else {
-        return format!(
-            "---\n{key}: {}\n---\n\n{raw}",
-            render_scalar(value, Quote::Plain)
-        );
-    };
-    let entry = find_entry(span.yaml, key);
-    let key_text = entry.as_ref().map_or(key, |e| e.key_text);
-    let style = entry
-        .as_ref()
-        .map_or(Quote::Plain, |e| quote_style(e.value));
-    let line = format!("{key_text}: {}{}", render_scalar(value, style), span.eol);
-    let yaml = replace_entry(span.yaml, entry.as_ref(), Some(&line), span.eol);
-    format!("{}{yaml}{}", &raw[..span.yaml_start], &raw[span.yaml_end..])
+    /// This document (a whole file, read with [`Markdown::new`]) with the
+    /// top-level string key `key` of its frontmatter set to `value`,
+    /// rewriting only that key's lines (in the quoting style of the value it
+    /// replaces; a new key goes at the end of the block). Every other byte
+    /// of the file — other keys, comments, order, line endings, the body —
+    /// is kept. A file without a frontmatter block gains one holding just
+    /// the key, followed by a blank line. Nothing is compared: the caller
+    /// decides whether the value changed.
+    pub(crate) fn splice_scalar(&self, key: &str, value: &str) -> String {
+        let raw = self.raw;
+        let Some(span) = locate_frontmatter(raw) else {
+            return format!(
+                "---\n{key}: {}\n---\n\n{raw}",
+                render_scalar(value, Quote::Plain)
+            );
+        };
+        let entry = find_entry(span.yaml, key);
+        let key_text = entry.as_ref().map_or(key, |e| e.key_text);
+        let style = entry
+            .as_ref()
+            .map_or(Quote::Plain, |e| quote_style(e.value));
+        let line = format!("{key_text}: {}{}", render_scalar(value, style), span.eol);
+        let yaml = replace_entry(span.yaml, entry.as_ref(), Some(&line), span.eol);
+        format!("{}{yaml}{}", &raw[..span.yaml_start], &raw[span.yaml_end..])
+    }
 }
 
 /// A change to one Granit-owned frontmatter field. `None` removes the key.
@@ -410,12 +415,23 @@ fn is_plain_safe(value: &str, in_flow: bool) -> bool {
 mod tests {
     use crate::markdown::Markdown;
 
+    fn rebuild(
+        existing: &str,
+        new_body: &str,
+        tags: Option<Vec<String>>,
+        icon: Option<String>,
+        favorite: Option<bool>,
+        presentation: Option<String>,
+    ) -> String {
+        Markdown::new(existing).rebuild(new_body, tags, icon, favorite, presentation)
+    }
+
     #[test]
     fn test_rebuild_keeps_a_leading_block_in_the_new_body() {
         let existing =
             "---\ntags:\n- original\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nOld body";
         let new_body = "---\nkey: value\n---\nNew body content";
-        let result = Markdown::rebuild(existing, new_body, None, None, None, None);
+        let result = rebuild(existing, new_body, None, None, None, None);
         assert!(result.starts_with("---\ntags:\n- original\n"), "{result}");
         assert!(result.ends_with("\n---\n---\nkey: value\n---\nNew body content"));
         // Read back, the body is exactly what was saved.
@@ -427,7 +443,7 @@ mod tests {
         let existing = "---\r\n# comment\r\ntags: [a, b]\r\ncustom: 1\r\ncreated_at: 2026-01-01T00:00:00Z\r\n---\r\nBody\r\n";
         let body = Markdown::new(existing).body().to_string();
         // The values the editor sends on every save equal the current ones.
-        let result = Markdown::rebuild(
+        let result = rebuild(
             existing,
             &body,
             Some(vec!["a".into(), "b".into()]),
@@ -441,7 +457,7 @@ mod tests {
     #[test]
     fn test_rebuild_body_change_only_stamps_modified_at() {
         let existing = "---\r\n# comment\r\ntitle: Custom\r\ntags: [a, b]\r\ncreated_at: 2026-01-01T00:00:00.000Z\r\nmodified_at: '2026-01-01T00:00:00Z'\r\nz: last\r\n---\r\nBody\r\n";
-        let result = Markdown::rebuild(existing, "New\r\n", None, None, None, None);
+        let result = rebuild(existing, "New\r\n", None, None, None, None);
         let (head, rest) = result.split_once("modified_at: '").unwrap();
         assert_eq!(
             head,
@@ -459,7 +475,7 @@ mod tests {
     #[test]
     fn test_rebuild_adds_modified_at_in_created_at_style() {
         let existing = "---\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result = Markdown::rebuild(existing, "New", None, None, None, None);
+        let result = rebuild(existing, "New", None, None, None, None);
         assert!(
             result.starts_with("---\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \""),
             "{result}"
@@ -475,7 +491,7 @@ mod tests {
     #[test]
     fn test_rebuild_tags_keep_their_style() {
         let flow = "---\nx: 1\ntags: [a, b] \nmodified_at: x\n---\nBody";
-        let result = Markdown::rebuild(
+        let result = rebuild(
             flow,
             "Body",
             Some(vec!["c".into(), "d e".into()]),
@@ -489,14 +505,14 @@ mod tests {
         );
 
         let block = "---\ntags:\n  - a\n  - b\n\nicon: Star\n---\nBody";
-        let result = Markdown::rebuild(block, "Body", Some(vec!["yes".into()]), None, None, None);
+        let result = rebuild(block, "Body", Some(vec!["yes".into()]), None, None, None);
         assert!(
             result.starts_with("---\ntags:\n  - \"yes\"\n\nicon: Star\nmodified_at: \""),
             "{result}"
         );
         assert_eq!(Markdown::new(&result).tags(), ["yes"]);
 
-        let cleared = Markdown::rebuild(block, "Body", Some(Vec::new()), None, None, None);
+        let cleared = rebuild(block, "Body", Some(Vec::new()), None, None, None);
         assert!(
             cleared.starts_with("---\n\nicon: Star\nmodified_at: "),
             "{cleared}"
@@ -508,7 +524,7 @@ mod tests {
         let existing =
             "---\nicon: \"\"\npresentation: ''\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
         // The editor sends `Some("")` for an absent icon or presentation.
-        let result = Markdown::rebuild(
+        let result = rebuild(
             existing,
             "Body",
             Some(Vec::new()),
@@ -524,7 +540,7 @@ mod tests {
         let existing = "---\ntags: [unclosed\ncreated_at: \"2026-11-26T14:00:00Z\"\n---\n# Title\n";
         assert!(Markdown::new(existing).frontmatter().is_none());
         assert_eq!(Markdown::new(existing).body(), "# Title\n");
-        let result = Markdown::rebuild(existing, "# Changed\n", Some(Vec::new()), None, None, None);
+        let result = rebuild(existing, "# Changed\n", Some(Vec::new()), None, None, None);
         assert_eq!(
             result,
             "---\ntags: [unclosed\ncreated_at: \"2026-11-26T14:00:00Z\"\n---\n# Changed\n"
@@ -535,8 +551,7 @@ mod tests {
     fn test_rebuild_with_tags_override() {
         let existing =
             "---\ntags:\n- old\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result =
-            Markdown::rebuild(existing, "Body", Some(vec!["new".into()]), None, None, None);
+        let result = rebuild(existing, "Body", Some(vec!["new".into()]), None, None, None);
         assert!(result.contains("new"), "new tag must be present");
         assert!(!result.contains("old"), "old tag must be removed");
     }
@@ -545,10 +560,10 @@ mod tests {
     fn test_rebuild_with_icon_set_and_clear() {
         let existing =
             "---\ntags: []\ncreated_at: \"2026-01-01T00:00:00Z\"\nmodified_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let with_icon = Markdown::rebuild(existing, "Body", None, Some("Star".into()), None, None);
+        let with_icon = rebuild(existing, "Body", None, Some("Star".into()), None, None);
         assert!(with_icon.contains("Star"), "icon must be set");
 
-        let cleared = Markdown::rebuild(&with_icon, "Body", None, Some(String::new()), None, None);
+        let cleared = rebuild(&with_icon, "Body", None, Some(String::new()), None, None);
         assert!(
             !cleared.contains("Star"),
             "icon must be cleared after empty string"
@@ -557,7 +572,7 @@ mod tests {
 
     #[test]
     fn test_rebuild_no_frontmatter_returns_body_unchanged() {
-        let result = Markdown::rebuild("No frontmatter here", "new body", None, None, None, None);
+        let result = rebuild("No frontmatter here", "new body", None, None, None, None);
         assert_eq!(result, "new body");
     }
 
@@ -575,7 +590,7 @@ mod tests {
     #[test]
     fn test_rebuild_preserves_icon() {
         let existing = "---\ntags:\n  - old\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nOld body";
-        let result = Markdown::rebuild(existing, "New body", None, None, None, None);
+        let result = rebuild(existing, "New body", None, None, None, None);
         assert!(
             result.contains("icon: LuStar"),
             "icon should be preserved: {result}"
@@ -586,7 +601,7 @@ mod tests {
     #[test]
     fn test_rebuild_overrides_icon() {
         let existing = "---\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result = Markdown::rebuild(
+        let result = rebuild(
             existing,
             "Body",
             None,
@@ -607,7 +622,7 @@ mod tests {
     #[test]
     fn test_rebuild_clears_icon() {
         let existing = "---\nicon: LuStar\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result = Markdown::rebuild(existing, "Body", None, Some(String::new()), None, None);
+        let result = rebuild(existing, "Body", None, Some(String::new()), None, None);
         assert!(
             !result.contains("icon:"),
             "icon should be cleared: {result}"
@@ -617,7 +632,7 @@ mod tests {
     #[test]
     fn test_rebuild_preserves_favorite() {
         let existing = "---\nfavorite: true\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result = Markdown::rebuild(existing, "New body", None, None, None, None);
+        let result = rebuild(existing, "New body", None, None, None, None);
         assert!(
             result.contains("favorite: true"),
             "favorite should be preserved: {result}"
@@ -628,7 +643,7 @@ mod tests {
     #[test]
     fn test_rebuild_overrides_favorite() {
         let existing = "---\nfavorite: true\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let result = Markdown::rebuild(existing, "Body", None, None, Some(false), None);
+        let result = rebuild(existing, "Body", None, None, Some(false), None);
         assert!(
             result.contains("favorite: false"),
             "favorite should be updated: {result}"
@@ -641,7 +656,7 @@ mod tests {
 
     #[test]
     fn test_rebuild_creates_frontmatter_when_missing() {
-        let result = Markdown::rebuild(
+        let result = rebuild(
             "Legacy body",
             "Updated body",
             Some(vec!["legacy".into(), "migrated".into()]),
@@ -684,13 +699,13 @@ mod tests {
     fn test_rebuild_preserves_sets_and_clears_presentation() {
         let existing =
             "---\npresentation: corporate\ncreated_at: \"2026-01-01T00:00:00Z\"\n---\nBody";
-        let preserved = Markdown::rebuild(existing, "New body", None, None, None, None);
+        let preserved = rebuild(existing, "New body", None, None, None, None);
         assert!(
             preserved.contains("presentation: corporate"),
             "presentation should be preserved: {preserved}"
         );
 
-        let replaced = Markdown::rebuild(
+        let replaced = rebuild(
             existing,
             "Body",
             None,
@@ -703,7 +718,7 @@ mod tests {
             "presentation should be replaced: {replaced}"
         );
 
-        let cleared = Markdown::rebuild(existing, "Body", None, None, None, Some(String::new()));
+        let cleared = rebuild(existing, "Body", None, None, None, Some(String::new()));
         assert!(
             !cleared.contains("presentation:"),
             "presentation should be cleared: {cleared}"
@@ -712,7 +727,7 @@ mod tests {
 
     #[test]
     fn test_rebuild_creates_frontmatter_for_presentation() {
-        let result = Markdown::rebuild(
+        let result = rebuild(
             "Legacy body",
             "Legacy body",
             None,

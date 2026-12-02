@@ -244,7 +244,9 @@ impl Tool for ReadNoteTool {
             let body = staged.unwrap_or(note.content);
 
             let starts = line_starts(&body);
-            let headings = Markdown::headings(&body)
+            let markdown = Markdown::body_only(&body);
+            let headings = markdown
+                .headings()
                 .into_iter()
                 .map(|heading| HeadingEntry {
                     level: heading.level,
@@ -264,7 +266,7 @@ impl Tool for ReadNoteTool {
             Ok(ReadNoteOutput {
                 slug: note.meta.slug,
                 relative_path: note.meta.relative_path,
-                tags: Markdown::merge_tags(&header.tags, &body),
+                tags: markdown.merge_tags(&header.tags),
                 favorite: header.favorite,
                 icon: header.icon,
                 created: header.stats.created_display,

@@ -43,21 +43,17 @@ impl<'a> Markdown<'a> {
     /// normalized by [`crate::cave::normalize_tag`] ([`normalize_tags`]),
     /// without duplicates, in first-seen order. What listing and filtering by tag go by.
     pub fn all_tags(&self) -> Vec<String> {
-        Markdown::merge_tags(&self.tags(), self.body())
+        self.merge_tags(&self.tags())
     }
 
     /// The tags of a note whose frontmatter lists `frontmatter` and whose
-    /// body is `body`, as [`Self::all_tags`] gives them.
-    pub fn merge_tags(frontmatter: &[String], body: &str) -> Vec<String> {
+    /// body is this body, as [`Self::all_tags`] gives them (for a body whose
+    /// frontmatter tags were read elsewhere, such as a staged body).
+    pub fn merge_tags(&self, frontmatter: &[String]) -> Vec<String> {
         let raw: Vec<String> = frontmatter
             .iter()
             .cloned()
-            .chain(
-                Markdown::link_spans(body)
-                    .tags
-                    .into_iter()
-                    .map(|tag| tag.name),
-            )
+            .chain(self.link_spans().tags.into_iter().map(|tag| tag.name))
             .collect();
         normalize_tags(&raw)
     }

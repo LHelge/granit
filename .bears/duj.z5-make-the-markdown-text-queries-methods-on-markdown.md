@@ -1,16 +1,17 @@
 ---
 id: duj.z5
 title: Make the markdown text queries methods on Markdown
-status: open
+status: done
 priority: P2
 created: "2026-12-02T20:17:51.910983128Z"
-updated: "2026-12-02T20:17:51.910983128Z"
+updated: "2026-12-02T22:00:23.503306881Z"
 tags:
   - backend
   - editor
 depends_on:
   - duj.q8
   - duj.z6
+attempts: 1
 ---
 
 ## Summary

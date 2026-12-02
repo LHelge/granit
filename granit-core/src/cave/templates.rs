@@ -95,7 +95,7 @@ impl Cave {
 
         let existing_raw = std::fs::read_to_string(abs_path)?;
         let updated =
-            crate::markdown::Markdown::rebuild(&existing_raw, content, None, None, None, None);
+            crate::markdown::Markdown::new(&existing_raw).rebuild(content, None, None, None, None);
         if updated != existing_raw {
             write_atomic(abs_path, updated.as_str())?;
         }
@@ -176,14 +176,7 @@ impl Cave {
             edit => edit.changes(&md),
         }
         .unwrap_or_default();
-        let updated = crate::markdown::Markdown::rebuild(
-            &raw,
-            md.body(),
-            changes.tags,
-            changes.icon,
-            None,
-            None,
-        );
+        let updated = md.rebuild(md.body(), changes.tags, changes.icon, None, None);
         if updated != raw {
             write_atomic(abs_path, updated.as_str())?;
         }

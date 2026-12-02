@@ -10,7 +10,6 @@ mod render;
 mod stream;
 mod tasks;
 
-pub(crate) use builder::splice_frontmatter_scalar;
 pub(crate) use frontmatter::locate_frontmatter;
 pub use frontmatter::split_frontmatter;
 pub use links::{AnchorHeading, Heading, LinkSpans, TagQuery, TagSpan, WikiLinkSpan};
@@ -35,12 +34,17 @@ use granit_types::Frontmatter;
 /// on first access. Multiple accessor calls (`.body()`, `.icon()`, `.tags()`)
 /// share the same cached parse result.
 ///
-/// Builder-style associated functions that produce *new* markdown content
-/// (rather than operating on an existing document) are also available:
+/// The queries read the body: wrap a whole file with [`Markdown::new`], or
+/// text that is only a body (the editor's, a staged body, a chat reply)
+/// with [`Markdown::body_only`]; offsets are into the body either way.
+/// Builder-style associated functions produce *new* markdown content, and
+/// [`Markdown::rebuild`] puts a new body under an existing file's
+/// frontmatter:
 ///
 /// ```ignore
 /// let content = Markdown::new_note();
-/// let content = Markdown::rebuild(existing, new_body, tags, icon, favorite);
+/// let links = Markdown::body_only(text).link_spans();
+/// let content = Markdown::new(existing).rebuild(new_body, tags, icon, favorite, presentation);
 /// ```
 pub struct Markdown<'a> {
     raw: &'a str,

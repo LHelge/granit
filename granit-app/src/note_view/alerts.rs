@@ -89,7 +89,7 @@ mod tests {
     use super::*;
 
     fn query(text: &str) -> Option<AlertQuery> {
-        alert_query(text, &Markdown::link_spans(text), text.len())
+        alert_query(text, &Markdown::body_only(text).link_spans(), text.len())
     }
 
     #[test]

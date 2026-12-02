@@ -11,7 +11,7 @@
 
 use super::helpers::{normalize_note_name, validate_name, write_atomic, write_new};
 use super::{Cave, CaveError};
-use crate::markdown::{locate_frontmatter, splice_frontmatter_scalar, split_frontmatter};
+use crate::markdown::{locate_frontmatter, split_frontmatter, Markdown};
 use chrono::Datelike;
 use granit_types::{AgentDocInfo, Document, DocumentMeta};
 use std::collections::HashMap;
@@ -109,7 +109,7 @@ fn splice_agent_doc_key(raw: &str, key: &str, value: &str) -> String {
     if current.as_deref() == Some(value) {
         return raw.to_string();
     }
-    splice_frontmatter_scalar(raw, key, value)
+    Markdown::new(raw).splice_scalar(key, value)
 }
 
 /// Apply `update` to the raw content of the agent document at `path` and

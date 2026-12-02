@@ -15,8 +15,7 @@ use super::render::{base_options, info_language};
 use super::Markdown;
 
 /// The wiki-links, code and heading anchors of one text, in document order.
-/// Every range is a byte range into the text passed to
-/// [`Markdown::link_spans`].
+/// Every range is a byte range into the body [`Markdown::link_spans`] read.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LinkSpans {
     /// `[[target]]` and `[[target|label]]` outside code and raw HTML.
@@ -45,7 +44,7 @@ pub struct TagSpan {
     pub name: String,
 }
 
-/// An inline `#tag` being typed at a caret ([`Markdown::tag_query`]).
+/// An inline `#tag` being typed at a caret ([`LinkSpans::tag_query`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TagQuery {
     /// Byte offset of the `#`.
@@ -185,6 +184,61 @@ impl LinkSpans {
             .find(|anchor| anchor.id.to_lowercase() == want)
             .map(|anchor| anchor.range.start)
     }
+
+    /// The inline `#tag` being typed at `cursor` in `text`, the text these
+    /// spans were found in (it is passed again because the spans do not
+    /// keep it): the caret stands right after a `#` and tag characters, and
+    /// that `#` starts a tag by [`TagSpan`]'s rule, so never in code, raw
+    /// HTML, a link or a URL, nor glued to a word. A bare `#` (nothing typed
+    /// yet, nothing after it) counts when a name typed there would make it a
+    /// tag; a heading's `# ` does not, since the space ends the query.
+    /// `None` when no tag is being typed.
+    pub fn tag_query(&self, text: &str, cursor: usize) -> Option<TagQuery> {
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        let bytes = text.as_bytes();
+        let mut name_start = cursor;
+        while name_start > 0 && is_tag_byte(bytes[name_start - 1]) {
+            name_start -= 1;
+        }
+        if name_start == 0 || bytes[name_start - 1] != b'#' {
+            return None;
+        }
+        let start = name_start - 1;
+        let typed = text[name_start..cursor].to_string();
+        if let Some(tag) = self
+            .tags
+            .iter()
+            .find(|tag| tag.range.start == start && tag.range.end >= cursor)
+        {
+            return Some(TagQuery {
+                start,
+                name_end: tag.range.end,
+                typed,
+            });
+        }
+        // A written name that is no tag, or a `#` followed by one, is not
+        // being typed as a tag.
+        if !typed.is_empty() || bytes.get(cursor).copied().is_some_and(is_tag_byte) {
+            return None;
+        }
+        // A bare `#`: would it be a tag with a name? (A lone `#` line is an
+        // empty heading to the parser, but `#a` is a paragraph.)
+        let mut probe = String::with_capacity(text.len() + 1);
+        probe.push_str(&text[..cursor]);
+        probe.push('a');
+        probe.push_str(&text[cursor..]);
+        Markdown::body_only(&probe)
+            .link_spans()
+            .tag_at(start)
+            .filter(|tag| tag.range.start == start)
+            .map(|_| TagQuery {
+                start,
+                name_end: cursor,
+                typed,
+            })
+    }
 }
 
 /// The options every wiki-link aware pass parses with: the renderer's.
@@ -195,11 +249,10 @@ pub(super) fn link_options() -> Options {
 }
 
 impl Markdown<'_> {
-    /// Find the wiki-links, code, heading anchors and inline `#tags` of
-    /// `text`, a note body (a whole file also works for links and anchors,
-    /// which frontmatter holds none of, but its YAML may read as tags).
-    /// Offsets are into `text`.
-    pub fn link_spans(text: &str) -> LinkSpans {
+    /// Find the wiki-links, code, heading anchors and inline `#tags` of the
+    /// body. Offsets are into [`Self::body`].
+    pub fn link_spans(&self) -> LinkSpans {
+        let text = self.body();
         let mut spans = LinkSpans::default();
         // A code block or HTML block covers everything up to its end, so
         // events inside it are skipped.
@@ -265,68 +318,17 @@ impl Markdown<'_> {
 
     /// Whether `name` can be written as an inline `#tag` whole: one or more
     /// tag characters (see [`TagSpan`]). A frontmatter tag such as `möte`
-    /// or `work log` cannot (`#möte` reads as the tag `m`).
+    /// or `work log` cannot (`#möte` reads as the tag `m`). Associated, not
+    /// a method: it judges a tag name, not a document.
     pub fn is_tag_name(name: &str) -> bool {
         !name.is_empty() && name.bytes().all(is_tag_byte)
     }
 
-    /// The inline `#tag` being typed at `cursor` in `text` (`spans` are
-    /// [`Markdown::link_spans`] of `text`): the caret stands right after a
-    /// `#` and tag characters, and that `#` starts a tag by [`TagSpan`]'s
-    /// rule, so never in code, raw HTML, a link or a URL, nor glued to a
-    /// word. A bare `#` (nothing typed yet, nothing after it) counts when a
-    /// name typed there would make it a tag; a heading's `# ` does not,
-    /// since the space ends the query. `None` when no tag is being typed.
-    pub fn tag_query(text: &str, spans: &LinkSpans, cursor: usize) -> Option<TagQuery> {
-        if cursor > text.len() || !text.is_char_boundary(cursor) {
-            return None;
-        }
-        let bytes = text.as_bytes();
-        let mut name_start = cursor;
-        while name_start > 0 && is_tag_byte(bytes[name_start - 1]) {
-            name_start -= 1;
-        }
-        if name_start == 0 || bytes[name_start - 1] != b'#' {
-            return None;
-        }
-        let start = name_start - 1;
-        let typed = text[name_start..cursor].to_string();
-        if let Some(tag) = spans
-            .tags
-            .iter()
-            .find(|tag| tag.range.start == start && tag.range.end >= cursor)
-        {
-            return Some(TagQuery {
-                start,
-                name_end: tag.range.end,
-                typed,
-            });
-        }
-        // A written name that is no tag, or a `#` followed by one, is not
-        // being typed as a tag.
-        if !typed.is_empty() || bytes.get(cursor).copied().is_some_and(is_tag_byte) {
-            return None;
-        }
-        // A bare `#`: would it be a tag with a name? (A lone `#` line is an
-        // empty heading to the parser, but `#a` is a paragraph.)
-        let mut probe = String::with_capacity(text.len() + 1);
-        probe.push_str(&text[..cursor]);
-        probe.push('a');
-        probe.push_str(&text[cursor..]);
-        Markdown::link_spans(&probe)
-            .tag_at(start)
-            .filter(|tag| tag.range.start == start)
-            .map(|_| TagQuery {
-                start,
-                name_end: cursor,
-                typed,
-            })
-    }
-
-    /// The headings of `text` in document order, from the same parse as
+    /// The headings of the body in document order, from the same parse as
     /// [`Markdown::link_spans`]: a `#` line inside a code block or raw HTML
-    /// is no heading. Offsets are into `text`.
-    pub fn headings(text: &str) -> Vec<Heading> {
+    /// is no heading. Offsets are into [`Self::body`].
+    pub fn headings(&self) -> Vec<Heading> {
+        let text = self.body();
         let mut headings = Vec::new();
         let mut open: Option<Heading> = None;
         for (event, range) in Parser::new_ext(text, link_options()).into_offset_iter() {
@@ -360,11 +362,12 @@ impl Markdown<'_> {
         headings
     }
 
-    /// Which lines of `text` (0-based, split on `\n`) belong to a code block
-    /// (fenced, with its fences, or indented) or to a table: the lines a
-    /// plain-text view of the source draws in the monospace font, so their
+    /// Which lines of the body (0-based, split on `\n`) belong to a code
+    /// block (fenced, with its fences, or indented) or to a table: the lines
+    /// a plain-text view of the source draws in the monospace font, so their
     /// columns line up.
-    pub fn preformatted_lines(text: &str) -> Vec<bool> {
+    pub fn preformatted_lines(&self) -> Vec<bool> {
+        let text = self.body();
         let starts: Vec<usize> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();
@@ -384,11 +387,11 @@ impl Markdown<'_> {
         lines
     }
 
-    /// The start of every fenced code block of `text` whose info string's
+    /// The start of every fenced code block of the body whose info string's
     /// first word is `lang`, in document order. A block inside a blockquote
     /// or list starts at its fence.
-    pub fn fenced_block_starts(text: &str, lang: &str) -> Vec<usize> {
-        Parser::new_ext(text, link_options())
+    pub fn fenced_block_starts(&self, lang: &str) -> Vec<usize> {
+        Parser::new_ext(self.body(), link_options())
             .into_offset_iter()
             .filter_map(|(event, range)| match event {
                 Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info)))
@@ -401,10 +404,10 @@ impl Markdown<'_> {
             .collect()
     }
 
-    /// The destinations of the links of `text` that start with `scheme`,
+    /// The destinations of the links of the body that start with `scheme`,
     /// without it, in document order: a link in code is no link.
-    pub fn link_destinations(text: &str, scheme: &str) -> Vec<String> {
-        Parser::new_ext(text, link_options())
+    pub fn link_destinations(&self, scheme: &str) -> Vec<String> {
+        Parser::new_ext(self.body(), link_options())
             .filter_map(|event| match event {
                 Event::Start(Tag::Link { dest_url, .. }) => {
                     dest_url.strip_prefix(scheme).map(str::to_string)
@@ -422,18 +425,20 @@ mod tests {
     #[test]
     fn fenced_blocks_are_found_by_their_language() {
         let text = "> [!user]\n> Hi\n\n```granit-thought 4\nHm.\n```\n\nSo\n\n````granit-thought 2\n```\n````\n\n```rust\nx\n```\n";
-        let starts = Markdown::fenced_block_starts(text, "granit-thought");
+        let starts = Markdown::body_only(text).fenced_block_starts("granit-thought");
         let found: Vec<&str> = starts.iter().map(|&at| &text[at..at + 5]).collect();
         assert_eq!(found, ["```gr", "````g"]);
         assert_eq!(starts[0], text.find("```granit-thought 4").unwrap());
-        assert!(Markdown::fenced_block_starts(text, "granit").is_empty());
+        assert!(Markdown::body_only(text)
+            .fenced_block_starts("granit")
+            .is_empty());
     }
 
     #[test]
     fn a_fence_language_ends_at_any_whitespace() {
         let text =
             "```mermaid\ttitle\na\n```\n\n```mermaid title more\nb\n```\n\n```mermaidish\nc\n```\n";
-        let starts = Markdown::fenced_block_starts(text, "mermaid");
+        let starts = Markdown::body_only(text).fenced_block_starts("mermaid");
         assert_eq!(
             starts,
             [
@@ -447,7 +452,7 @@ mod tests {
     fn link_destinations_of_a_scheme_leave_out_code_and_others() {
         let text = "[a](<wiki:a>) and [the car](<wiki:Volvo>) `[x](<wiki:x>)` [w](https://x.y)\n\n> [!user]\n> [b](<wiki:b c>)\n";
         assert_eq!(
-            Markdown::link_destinations(text, "wiki:"),
+            Markdown::body_only(text).link_destinations("wiki:"),
             ["a", "Volvo", "b c"]
         );
     }
@@ -455,15 +460,29 @@ mod tests {
     #[test]
     fn preformatted_lines_are_code_blocks_and_tables() {
         let text = "Intro\n\n```rust\nlet a = 1;\n```\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\nOutro `code`\n";
-        let lines = Markdown::preformatted_lines(text);
+        let lines = Markdown::body_only(text).preformatted_lines();
         let marked: Vec<usize> = (0..lines.len()).filter(|line| lines[*line]).collect();
         assert_eq!(marked, vec![2, 3, 4, 6, 7, 8]);
         assert_eq!(lines.len(), text.split('\n').count());
-        assert_eq!(Markdown::preformatted_lines(""), vec![false]);
+        assert_eq!(Markdown::body_only("").preformatted_lines(), vec![false]);
+    }
+
+    fn link_spans(text: &str) -> LinkSpans {
+        Markdown::body_only(text).link_spans()
+    }
+
+    #[test]
+    fn spans_of_a_whole_file_are_offsets_into_its_body() {
+        let raw = "---\ntags: [x]\n---\nSee [[a]] #b\n";
+        let md = Markdown::new(raw);
+        let spans = md.link_spans();
+        assert_eq!(&md.body()[spans.links[0].range.clone()], "[[a]]");
+        let names: Vec<&str> = spans.tags.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["b"], "the frontmatter's YAML holds no tags");
     }
 
     fn targets(text: &str) -> Vec<String> {
-        Markdown::link_spans(text)
+        link_spans(text)
             .links
             .into_iter()
             .map(|link| link.target)
@@ -471,7 +490,7 @@ mod tests {
     }
 
     fn code(text: &str) -> Vec<&str> {
-        Markdown::link_spans(text)
+        link_spans(text)
             .code
             .into_iter()
             .map(|range| &text[range])
@@ -481,7 +500,7 @@ mod tests {
     #[test]
     fn links_carry_target_label_and_byte_range() {
         let text = "Åäö [[Räksmörgås och kaffe|fika]] and [[Test note]].";
-        let spans = Markdown::link_spans(text);
+        let spans = link_spans(text);
         assert_eq!(spans.links.len(), 2);
         let fika = &spans.links[0];
         assert_eq!(&text[fika.range.clone()], "[[Räksmörgås och kaffe|fika]]");
@@ -537,7 +556,7 @@ mod tests {
     fn html_blocks_hold_no_links() {
         let text = "<div>\n[[x]]\n</div>\n\n[[y]]";
         assert_eq!(targets(text), ["y"]);
-        let spans = Markdown::link_spans(text);
+        let spans = link_spans(text);
         assert!(spans.in_code(text.find("[[x").unwrap()));
         assert!(!spans.in_code(text.find("[[y").unwrap()));
     }
@@ -546,7 +565,7 @@ mod tests {
     fn blockquotes_hold_links_and_indented_code() {
         let text = "> See [[a]]\n>\n>     [[b]]\n";
         assert_eq!(targets(text), ["a"]);
-        let spans = Markdown::link_spans(text);
+        let spans = link_spans(text);
         assert!(spans.in_code(text.find("[[b").unwrap()));
         assert!(!spans.in_code(text.find("[[a").unwrap()));
     }
@@ -555,7 +574,7 @@ mod tests {
     fn anchors_are_atx_and_setext_headings_with_an_id() {
         let text = "Intro\n\n## Volvo {#volvo}\n\nSaab {#Saab-anchor .cls}\n----\n\n\
                     # Plain\n\n```\n# Code {#code}\n```\n\n> # Quoted {#quoted}\n";
-        let spans = Markdown::link_spans(text);
+        let spans = link_spans(text);
         let ids: Vec<&str> = spans.anchors.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, ["volvo", "Saab-anchor", "quoted"]);
         assert_eq!(ids, Markdown::new(text).anchor_ids());
@@ -570,18 +589,15 @@ mod tests {
         assert!(text[at..].starts_with("# Quoted"));
         assert_eq!(spans.anchor_offset("code"), None);
         assert_eq!(spans.anchor_offset("plain"), None);
-        assert_eq!(Markdown::link_spans("#A {#a}\n").anchor_offset("a"), None);
-        assert_eq!(
-            Markdown::link_spans("x\n\n# Ö {#ö}\n").anchor_offset("Ö"),
-            Some(3)
-        );
+        assert_eq!(link_spans("#A {#a}\n").anchor_offset("a"), None);
+        assert_eq!(link_spans("x\n\n# Ö {#ö}\n").anchor_offset("Ö"), Some(3));
     }
 
     #[test]
     fn headings_are_atx_and_setext_outside_code() {
         let text = "Intro\n\n## Volvo {#volvo}\n\nSaab `V8` [[cars|bilar]]\n----\n\n\
                     ```\n# Code\n```\n\n<div>\n# Html\n</div>\n\n> # Quoted\n\n    # indented\n";
-        let headings = Markdown::headings(text);
+        let headings = Markdown::body_only(text).headings();
         let found: Vec<(u8, &str, &str)> = headings
             .iter()
             .map(|h| {
@@ -597,11 +613,11 @@ mod tests {
                 (1, "Quoted", "# Quoted"),
             ]
         );
-        assert!(Markdown::headings("").is_empty());
+        assert!(Markdown::body_only("").headings().is_empty());
     }
 
     fn tag_names(text: &str) -> Vec<String> {
-        Markdown::link_spans(text)
+        link_spans(text)
             .tags
             .into_iter()
             .map(|tag| tag.name)
@@ -611,7 +627,7 @@ mod tests {
     #[test]
     fn tags_carry_their_name_and_range() {
         let text = "Ett #Arbete och #a/b-c_d.\n#start of a line\n";
-        let spans = Markdown::link_spans(text);
+        let spans = link_spans(text);
         let found: Vec<(&str, &str)> = spans
             .tags
             .iter()
@@ -670,13 +686,13 @@ mod tests {
             Vec::<String>::new()
         );
         assert_eq!(
-            Markdown::merge_tags(&["B".to_string()], "#a #b"),
+            Markdown::body_only("#a #b").merge_tags(&["B".to_string()]),
             ["b", "a"]
         );
     }
 
     fn tag_query(text: &str, cursor: usize) -> Option<TagQuery> {
-        Markdown::tag_query(text, &Markdown::link_spans(text), cursor)
+        link_spans(text).tag_query(text, cursor)
     }
 
     #[test]
@@ -730,9 +746,9 @@ mod tests {
     fn in_code_handles_unclosed_constructs() {
         // An unclosed fence runs to the end; an unmatched backtick is text.
         let text = "```\n[[a";
-        assert!(Markdown::link_spans(text).in_code(4));
-        assert!(!Markdown::link_spans("`[[a").in_code(1));
-        assert!(Markdown::link_spans("`[[a` b`").in_code(1));
+        assert!(link_spans(text).in_code(4));
+        assert!(!link_spans("`[[a").in_code(1));
+        assert!(link_spans("`[[a` b`").in_code(1));
     }
 
     /// A body the size of the largest note in daily use (6,907 lines,
@@ -762,7 +778,7 @@ mod tests {
     #[test]
     fn a_large_body_finds_every_link_code_span_and_anchor() {
         let body = large_body();
-        let spans = Markdown::link_spans(&body);
+        let spans = link_spans(&body);
         let sections = spans.anchors.len();
         assert_eq!(spans.links.len(), sections * 4);
         assert_eq!(spans.code.len(), sections * 2);

@@ -628,7 +628,9 @@ fn an_anchor_link_opens_the_note_and_scrolls_to_the_heading(cx: &mut TestAppCont
     let (_dir, app) = open_links(cx);
     click_offset(&app, offset_in(LINKS, "[[volvo]]") + 3, cx);
     assert_eq!(app.active_note(cx).as_deref(), Some("long"));
-    let heading = Markdown::link_spans(&text(&app, cx))
+    let body = text(&app, cx);
+    let heading = Markdown::body_only(&body)
+        .link_spans()
         .anchor_offset("volvo")
         .unwrap();
     assert_eq!(cursor(&app, cx), heading, "the caret is on the heading");
