@@ -4,21 +4,23 @@
 //! `.link()` hook runs on every draw and must not lock anything, so the
 //! panel resolves targets ahead of time into a [`LinkTargets`] snapshot
 //! (when they arrive, and again after every cave change) and the hook only
-//! looks them up: a resolved target is re-pointed at `wiki:<slug>` or
-//! `wiki:<slug>#<anchor>`, a broken one is drawn as plain text.
+//! looks them up: a resolved target stays a link, a broken one is drawn as
+//! plain text. A click looks the target up in the same snapshot, so the note
+//! and anchor come from the cave's [`ResolvedLink`], never from re-reading an
+//! href (a note name may hold `#`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use gpui_kit::base::text::Link;
-use granit_core::cave::Cave;
+use granit_core::cave::{Cave, ResolvedLink};
 
 use super::wiki_links::WIKI_SCHEME;
 
 /// Wiki-link targets by lowercase name, with what they resolve to (`None`:
-/// broken). Shared with the view's link hook as an immutable snapshot.
+/// broken). Shared with the view's link hooks as an immutable snapshot.
 #[derive(Clone, Debug, Default)]
-pub struct LinkTargets(Arc<HashMap<String, Option<String>>>);
+pub struct LinkTargets(Arc<HashMap<String, Option<ResolvedLink>>>);
 
 impl LinkTargets {
     /// Resolve `targets` not seen yet (all of them when `refresh`) with
@@ -27,7 +29,7 @@ impl LinkTargets {
         &mut self,
         targets: impl IntoIterator<Item = String>,
         refresh: bool,
-        resolve: impl Fn(&str) -> Option<String>,
+        resolve: impl Fn(&str) -> Option<ResolvedLink>,
     ) {
         let mut map = (*self.0).clone();
         let mut names: Vec<String> = targets.into_iter().map(|t| t.to_lowercase()).collect();
@@ -39,8 +41,8 @@ impl LinkTargets {
             return;
         }
         for name in names {
-            let href = resolve(&name);
-            map.insert(name, href);
+            let resolved = resolve(&name);
+            map.insert(name, resolved);
         }
         self.0 = Arc::new(map);
     }
@@ -55,20 +57,28 @@ impl LinkTargets {
         self.0 = Arc::default();
     }
 
-    /// What `target` resolves to, when it has been resolved and exists.
-    pub fn href(&self, target: &str) -> Option<&str> {
-        self.0.get(&target.to_lowercase())?.as_deref()
+    /// The note `target` opens, when it has been resolved and exists.
+    pub fn get(&self, target: &str) -> Option<&ResolvedLink> {
+        self.0.get(&target.to_lowercase())?.as_ref()
     }
 
-    /// The view's link hook: re-point a `wiki:` link at its resolved note,
-    /// or draw it as text when it is broken (or not resolved yet). Other
-    /// links are left alone.
+    /// The view's link hook: keep a `wiki:` link whose target resolves, or
+    /// draw it as text when it is broken (or not resolved yet). Other links
+    /// are left alone.
     pub fn retarget(&self, link: &Link) -> Option<Link> {
-        let Some(target) = link.url.strip_prefix(WIKI_SCHEME) else {
-            return Some(link.clone());
-        };
-        let href = self.href(target)?;
-        Some(link.clone().url(format!("{WIKI_SCHEME}{href}")))
+        match link.url.strip_prefix(WIKI_SCHEME) {
+            Some(target) => self.get(target).map(|_| link.clone()),
+            None => Some(link.clone()),
+        }
+    }
+
+    /// Where a clicked link goes: a `wiki:` link to the note its target
+    /// resolved to (`None` when it is broken), anything else outside.
+    pub fn classify(&self, url: &str) -> Option<LinkTarget> {
+        match url.strip_prefix(WIKI_SCHEME) {
+            Some(target) => self.get(target).cloned().map(LinkTarget::Note),
+            None => Some(LinkTarget::External(url.to_string())),
+        }
     }
 }
 
@@ -76,30 +86,10 @@ impl LinkTargets {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkTarget {
     /// A note of the cave, optionally at a heading anchor.
-    Note {
-        slug: String,
-        anchor: Option<String>,
-    },
+    Note(ResolvedLink),
     /// Anything else, for the system's opener if
     /// [`crate::external_links::is_external_url`] allows it.
     External(String),
-}
-
-/// Classify the URL of a clicked link (after [`LinkTargets::retarget`]).
-pub fn classify(url: &str) -> LinkTarget {
-    match url.strip_prefix(WIKI_SCHEME) {
-        Some(href) => {
-            let (slug, anchor) = match href.split_once('#') {
-                Some((slug, anchor)) => (slug, Some(anchor.to_string())),
-                None => (href, None),
-            };
-            LinkTarget::Note {
-                slug: slug.to_string(),
-                anchor,
-            }
-        }
-        None => LinkTarget::External(url.to_string()),
-    }
 }
 
 #[cfg(test)]
@@ -109,11 +99,19 @@ mod tests {
     fn targets() -> LinkTargets {
         let mut targets = LinkTargets::default();
         targets.resolve(
-            ["Note".to_string(), "Volvo".to_string(), "ghost".to_string()],
+            [
+                "Note".to_string(),
+                "Volvo".to_string(),
+                "ghost".to_string(),
+                "C# notes".to_string(),
+                "Heading".to_string(),
+            ],
             false,
             |name| match name {
-                "note" => Some("Note".to_string()),
-                "volvo" => Some("cars#volvo".to_string()),
+                "note" => Some(ResolvedLink::note("Note")),
+                "volvo" => Some(ResolvedLink::anchor("cars", "volvo")),
+                "c# notes" => Some(ResolvedLink::note("C# notes")),
+                "heading" => Some(ResolvedLink::anchor("C# notes", "Heading")),
                 _ => None,
             },
         );
@@ -121,11 +119,11 @@ mod tests {
     }
 
     #[test]
-    fn resolved_links_point_at_their_note_and_broken_ones_are_text() {
+    fn resolved_links_stay_links_and_broken_ones_are_text() {
         let targets = targets();
         let link = |url: &str| targets.retarget(&Link::new(url.to_string())).map(|l| l.url);
-        assert_eq!(link("wiki:note").as_deref(), Some("wiki:Note"));
-        assert_eq!(link("wiki:Volvo").as_deref(), Some("wiki:cars#volvo"));
+        assert_eq!(link("wiki:note").as_deref(), Some("wiki:note"));
+        assert_eq!(link("wiki:Volvo").as_deref(), Some("wiki:Volvo"));
         assert_eq!(link("wiki:ghost"), None);
         assert_eq!(link("wiki:never-seen"), None);
         assert_eq!(
@@ -137,29 +135,45 @@ mod tests {
     #[test]
     fn refreshing_re_resolves_known_targets() {
         let mut targets = targets();
-        targets.resolve(Vec::new(), true, |name| Some(format!("new-{name}")));
-        assert_eq!(targets.href("ghost"), Some("new-ghost"));
+        targets.resolve(Vec::new(), true, |name| {
+            Some(ResolvedLink::note(format!("new-{name}")))
+        });
+        assert_eq!(targets.get("ghost"), Some(&ResolvedLink::note("new-ghost")));
     }
 
     #[test]
-    fn clicked_urls_are_classified() {
+    fn a_clicked_anchor_link_opens_its_note_at_the_anchor() {
         assert_eq!(
-            classify("wiki:cars#volvo"),
-            LinkTarget::Note {
-                slug: "cars".into(),
-                anchor: Some("volvo".into())
-            }
+            targets().classify("wiki:Volvo"),
+            Some(LinkTarget::Note(ResolvedLink::anchor("cars", "volvo")))
+        );
+    }
+
+    #[test]
+    fn a_clicked_link_to_a_note_named_with_a_hash_opens_that_note() {
+        assert_eq!(
+            targets().classify("wiki:C# notes"),
+            Some(LinkTarget::Note(ResolvedLink::note("C# notes")))
         );
         assert_eq!(
-            classify("wiki:a"),
-            LinkTarget::Note {
-                slug: "a".into(),
-                anchor: None
-            }
+            targets().classify("wiki:Heading"),
+            Some(LinkTarget::Note(ResolvedLink::anchor(
+                "C# notes", "Heading"
+            )))
         );
+    }
+
+    #[test]
+    fn a_clicked_broken_link_goes_nowhere() {
+        assert_eq!(targets().classify("wiki:ghost"), None);
+        assert_eq!(targets().classify("wiki:never-seen"), None);
+    }
+
+    #[test]
+    fn a_clicked_other_link_is_external() {
         assert_eq!(
-            classify("https://x.y"),
-            LinkTarget::External("https://x.y".into())
+            targets().classify("https://x.y"),
+            Some(LinkTarget::External("https://x.y".into()))
         );
     }
 }

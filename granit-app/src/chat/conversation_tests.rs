@@ -180,10 +180,12 @@ async fn a_conversation_is_back_when_the_cave_opens_again(cx: &mut TestAppContex
     assert!(cx.read_entity(&chat, |chat, _| chat.is_thought_open(thoughts[0])));
     let rendered = cx.read_entity(&chat, |chat, cx| chat.rendered_text(cx));
     assert!(rendered.contains("Hello there, see a."), "{rendered:?}");
-    let href = cx.read_entity(&chat, |chat, _| {
-        chat.link_targets().href("a").map(str::to_string)
-    });
-    assert_eq!(href.as_deref(), Some("a"), "its links resolve in the cave");
+    let resolved = cx.read_entity(&chat, |chat, _| chat.link_targets().get("a").cloned());
+    assert_eq!(
+        resolved,
+        Some(granit_core::cave::ResolvedLink::note("a")),
+        "its links resolve in the cave"
+    );
     let (usage, generation) = cx.read_entity(&chat, |chat, cx| {
         (*chat.usage(), Host::core(cx).agent_generation())
     });

@@ -595,11 +595,9 @@ impl Cave {
 
             for target in crate::markdown::Markdown::new(&raw).wiki_link_targets() {
                 match Self::resolve_link_in(notes, anchors, &target) {
-                    Some(href) => {
-                        // Strip any `#anchor` fragment: backlinks are note-level.
-                        let target_slug = href
-                            .split_once('#')
-                            .map_or(href.clone(), |(note, _)| note.to_string());
+                    Some(link) => {
+                        // Backlinks are note-level: an anchor counts for its note.
+                        let target_slug = link.slug;
                         if target_slug == *source_slug {
                             continue;
                         }
@@ -1907,6 +1905,20 @@ mod tests {
         // The anchor fragment is stripped: the backlink lands on the note.
         assert_eq!(
             cave.backlink_slugs("target").unwrap(),
+            vec!["source".to_string()]
+        );
+    }
+
+    #[test]
+    fn a_link_to_an_anchor_in_a_note_named_with_a_hash_backlinks_that_note() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("C# notes.md"), "# Heading {#heading}\n").unwrap();
+        std::fs::write(dir.path().join("source.md"), "See [[heading]].\n").unwrap();
+
+        let cave = Cave::open(dir.path().to_path_buf()).unwrap();
+
+        assert_eq!(
+            cave.backlink_slugs("C# notes").unwrap(),
             vec!["source".to_string()]
         );
     }
