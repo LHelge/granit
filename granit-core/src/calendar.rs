@@ -16,9 +16,18 @@ pub fn today_slug() -> String {
     day_slug(Local::now().date_naive())
 }
 
+/// The format of a daily-note slug; [`day_slug`] and [`slug_date`] are the
+/// only places that read it.
+const SLUG_FORMAT: &str = "%Y-%m-%d";
+
 /// The daily-note slug of `date`.
-fn day_slug(date: NaiveDate) -> String {
-    date.format("%Y-%m-%d").to_string()
+pub(crate) fn day_slug(date: NaiveDate) -> String {
+    date.format(SLUG_FORMAT).to_string()
+}
+
+/// The date a daily-note slug names; `None` for any other name.
+pub(crate) fn slug_date(slug: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(slug, SLUG_FORMAT).ok()
 }
 
 /// A calendar month.
@@ -63,9 +72,7 @@ impl Month {
     /// The month of a daily-note slug (`YYYY-MM-DD`); `None` for any other
     /// name.
     pub fn of_slug(slug: &str) -> Option<Self> {
-        NaiveDate::parse_from_str(slug, "%Y-%m-%d")
-            .ok()
-            .map(Self::containing)
+        slug_date(slug).map(Self::containing)
     }
 
     fn containing(date: NaiveDate) -> Self {

@@ -120,9 +120,9 @@ impl Cave {
         let name = normalize_note_name(name);
         validate_name(name)?;
 
-        let (filename, slug) = self.resolve_new_slug(name)?;
+        let slug = self.resolve_new_slug(name)?;
 
-        let daily_config = Self::parse_daily_note_slug(&slug)
+        let daily_config = crate::calendar::slug_date(&slug)
             .map(|_| self.load_config())
             .transpose()?;
 
@@ -134,20 +134,58 @@ impl Cave {
                 .and_then(|config| config.daily_note_template_slug.clone())
         });
 
-        let final_path = target_dir.join(&filename);
-        let body = self.initial_body_for_new_note(&slug, effective_template_slug.as_deref())?;
-        let tags = self.initial_tags_for_new_note(effective_template_slug.as_deref())?;
-        let icon = self.initial_icon_for_new_note(effective_template_slug.as_deref())?;
-        let presentation =
-            self.initial_presentation_for_new_note(effective_template_slug.as_deref())?;
-        let initial_content =
-            crate::markdown::Markdown::new_note_with_body(&body, tags, icon, presentation);
-        write_new(&final_path, &initial_content)?;
-        self.notes.insert(slug, final_path.clone());
-        self.rebuild_link_indexes();
-
+        // A note created as a daily note gets the daily note's icon.
+        let fallback_icon = daily_config
+            .is_some()
+            .then_some(super::templates::DAILY_NOTE_ICON);
+        let final_path = self.create_note_in(
+            &target_dir,
+            &slug,
+            effective_template_slug.as_deref(),
+            fallback_icon,
+        )?;
         let rel = self.relative_path(&final_path);
         Ok(note_meta_from_relative_path(&rel))
+    }
+
+    /// Create the note `slug` (free, and checked by the caller) in the
+    /// existing folder `dir`, checked by the caller to lie inside the cave,
+    /// seeded from the template `template_slug`: its rendered body, tags,
+    /// icon (`fallback_icon` when it has none) and presentation, under
+    /// fresh frontmatter. A missing template or one that fails to render
+    /// is an error, and nothing is written. Returns the note's path.
+    ///
+    /// [`Cave::create_note`] and the daily note
+    /// ([`Cave::open_daily_note_for_date`]) both create notes through it.
+    pub(super) fn create_note_in(
+        &mut self,
+        dir: &Path,
+        slug: &str,
+        template_slug: Option<&str>,
+        fallback_icon: Option<&str>,
+    ) -> Result<PathBuf, CaveError> {
+        let fallback_icon = fallback_icon.map(str::to_string);
+        let initial_content = match template_slug {
+            Some(template_slug) => {
+                let raw = self.read_template_raw(template_slug)?;
+                let template = crate::markdown::Markdown::new(&raw);
+                let body = super::templates::render_template_body(template.body(), slug)?;
+                crate::markdown::Markdown::new_note_with_body(
+                    &body,
+                    template.tags(),
+                    template.icon().or(fallback_icon),
+                    template.presentation(),
+                )
+            }
+            None => {
+                crate::markdown::Markdown::new_note_with_body("", Vec::new(), fallback_icon, None)
+            }
+        };
+        let final_path = dir.join(ensure_md_extension(slug));
+        write_new(&final_path, &initial_content)?;
+        self.notes.insert(slug.to_string(), final_path.clone());
+        self.rebuild_link_indexes();
+        Ok(final_path)
     }
 
     /// List all `.md` notes in this cave (recursively), sorted by slug.

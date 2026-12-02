@@ -515,24 +515,23 @@ impl Cave {
         self.active_slug.as_deref()
     }
 
-    /// Resolve the filename and slug for a new note, handling `"untitled"` auto-numbering.
-    fn resolve_new_slug(&self, name: &str) -> Result<(String, String), CaveError> {
-        let base_filename = ensure_md_extension(name);
+    /// Resolve the slug for a new note, handling `"untitled"` auto-numbering.
+    fn resolve_new_slug(&self, name: &str) -> Result<String, CaveError> {
         if name == "untitled" && self.slug_taken("untitled") {
             let mut n = 2u32;
             loop {
                 let candidate_slug = format!("untitled-{n}");
                 if !self.slug_taken(&candidate_slug) {
-                    return Ok((format!("{candidate_slug}.md"), candidate_slug));
+                    return Ok(candidate_slug);
                 }
                 n = n
                     .checked_add(1)
                     .ok_or_else(|| CaveError::SlugExhausted("untitled".into()))?;
             }
         } else if self.slug_taken(name) {
-            Err(CaveError::AlreadyExists(base_filename))
+            Err(CaveError::AlreadyExists(ensure_md_extension(name)))
         } else {
-            Ok((base_filename, name.to_string()))
+            Ok(name.to_string())
         }
     }
 
@@ -553,12 +552,7 @@ impl Cave {
             self.check_containment(&d)?;
             Ok(d)
         } else if let Some(config) = daily_config {
-            let daily_folder = Path::new(&config.daily_note_folder);
-            validate_folder_path(daily_folder)?;
-            let d = self.path.join(daily_folder);
-            std::fs::create_dir_all(&d)?;
-            self.check_containment(&d)?;
-            Ok(d)
+            self.daily_folder(&config.daily_note_folder)
         } else {
             Ok(self.path.clone())
         }
