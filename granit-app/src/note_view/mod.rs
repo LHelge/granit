@@ -65,7 +65,7 @@ use log::warn;
 use zorite_editor::{EditorEvent, EditorState};
 
 use crate::assets::AppIcon;
-use crate::cave_ops;
+use crate::cave_ops::{self, LeaveError};
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
 use crate::external_links;
@@ -79,7 +79,7 @@ use images::{ImageBase, ImageCache};
 use links::LinkCompletion;
 #[cfg(test)]
 use save::SaveStatus;
-pub use save::{DocKind, FlushOutcome, AUTOSAVE_DELAY};
+pub use save::{DocKind, FlushOutcome, SaveError, AUTOSAVE_DELAY};
 use save::{NoteSession, SaveSnapshot};
 use style::CodeHighlighter;
 use wiki_links::{LinkIndex, SpanCache};
@@ -802,14 +802,15 @@ impl NoteView {
         self.request_images(cx);
     }
 
-    /// Write pending edits before the cave is switched; the error, naming the
-    /// note, when they could not be written.
-    pub fn save_before_leaving(&mut self, cx: &mut Context<Self>) -> Result<(), String> {
+    /// Write pending edits before the cave is switched (or a message goes to
+    /// the agent); the error, naming the note, when they could not be
+    /// written.
+    pub fn save_before_leaving(&mut self, cx: &mut Context<Self>) -> Result<(), LeaveError> {
         match self.flush(cx) {
-            FlushOutcome::Failed(err) => Err(format!(
-                "the edits to {} could not be saved: {err}",
-                self.doc().map(|doc| doc.slug).unwrap_or_default()
-            )),
+            FlushOutcome::Failed(source) => Err(LeaveError::Note {
+                slug: self.doc().map(|doc| doc.slug).unwrap_or_default(),
+                source,
+            }),
             FlushOutcome::Saved | FlushOutcome::Unchanged => Ok(()),
         }
     }
@@ -1393,11 +1394,11 @@ fn read_body(doc: &DocRef, cx: &App) -> Result<String, granit_core::cave::CaveEr
 }
 
 /// Write `snapshot` to the cave it was taken in.
-fn write_snapshot(cave: &PathBuf, snapshot: &SaveSnapshot, cx: &mut App) -> Result<(), String> {
+fn write_snapshot(cave: &PathBuf, snapshot: &SaveSnapshot, cx: &mut App) -> Result<(), SaveError> {
     if Host::cave_path(cx).as_ref() != Some(cave) {
-        return Err("the note's cave is no longer open".into());
+        return Err(SaveError::CaveClosed { noun: "note" });
     }
-    match snapshot.kind {
+    let saved = match snapshot.kind {
         DocKind::Note => cave_ops::save_note(&snapshot.slug, &snapshot.text, cx).map(|_| ()),
         DocKind::Template => {
             cave_ops::save_template(&snapshot.slug, &snapshot.text, cx).map(|_| ())
@@ -1408,8 +1409,8 @@ fn write_snapshot(cave: &PathBuf, snapshot: &SaveSnapshot, cx: &mut App) -> Resu
         DocKind::Task => {
             cave_ops::save_agent_doc(AgentDocKind::Task, &snapshot.slug, &snapshot.text, cx)
         }
-    }
-    .map_err(|err| err.to_string())
+    };
+    Ok(saved?)
 }
 
 /// Load `body` into a fresh `editor` so that `text()` reads it back byte for

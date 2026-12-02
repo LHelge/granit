@@ -92,19 +92,42 @@ pub fn is_image_file(path: &Path) -> bool {
     image_format(path).is_some()
 }
 
+/// Why an image of a note could not be shown. Only logged: the editor draws
+/// the image's source instead.
+#[derive(Debug, thiserror::Error)]
+pub enum ImageError {
+    #[error("not an image file")]
+    NotAnImage,
+
+    /// The file resolves outside the cave (a symlink pointing out of it).
+    #[error("outside the cave")]
+    OutsideCave,
+
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+
+    /// GPUI could not decode the file's bytes.
+    #[error(transparent)]
+    Decode(Box<dyn std::error::Error + Send + Sync>),
+}
+
 /// Read and decode the image at `path`, refusing files outside `cave` (a
 /// symlink pointing out of it). Blocking; runs on the background executor.
-pub fn load_image(cave: &Path, path: &Path, svg: SvgRenderer) -> Result<Arc<RenderImage>, String> {
-    let format = image_format(path).ok_or("not an image file")?;
-    let real = path.canonicalize().map_err(|err| err.to_string())?;
-    let root = cave.canonicalize().map_err(|err| err.to_string())?;
+pub fn load_image(
+    cave: &Path,
+    path: &Path,
+    svg: SvgRenderer,
+) -> Result<Arc<RenderImage>, ImageError> {
+    let format = image_format(path).ok_or(ImageError::NotAnImage)?;
+    let real = path.canonicalize()?;
+    let root = cave.canonicalize()?;
     if !real.starts_with(&root) {
-        return Err("outside the cave".into());
+        return Err(ImageError::OutsideCave);
     }
-    let bytes = std::fs::read(&real).map_err(|err| err.to_string())?;
+    let bytes = std::fs::read(&real)?;
     Image::from_bytes(format, bytes)
         .to_image_data(svg)
-        .map_err(|err| err.to_string())
+        .map_err(|err| ImageError::Decode(err.into()))
 }
 
 enum Entry {
@@ -147,7 +170,7 @@ impl ImageCache {
     }
 
     /// Record the result of decoding `path`.
-    pub fn finish(&self, path: PathBuf, result: Result<Arc<RenderImage>, String>) {
+    pub fn finish(&self, path: PathBuf, result: Result<Arc<RenderImage>, ImageError>) {
         let entry = match result {
             Ok(image) => Entry::Ready(image),
             Err(err) => {
@@ -250,7 +273,10 @@ mod tests {
             ]
         );
         assert!(cache.request(&note, &["a.png"]).is_empty());
-        cache.finish(PathBuf::from("/cave/sub/a.png"), Err("broken".into()));
+        cache.finish(
+            PathBuf::from("/cave/sub/a.png"),
+            Err(ImageError::NotAnImage),
+        );
         assert!(cache.get(Path::new("/cave/sub/a.png")).is_none());
         cache.forget(Path::new("/cave/sub/a.png"));
         assert_eq!(cache.request(&note, &["a.png", "b.png"]).len(), 1);

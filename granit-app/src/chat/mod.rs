@@ -78,9 +78,9 @@ use granit_core::cave::ResolvedLink;
 use granit_types::{AgentDocInfo, AgentMode, AttachedNote, ProviderConfig, ReasoningEffort};
 use log::warn;
 
-use crate::agent_ops;
+use crate::agent_ops::{self, AgentOpsError};
 use crate::assets::{note_icon_path, AppIcon};
-use crate::cave_ops;
+use crate::cave_ops::{self, LeaveError};
 use crate::chat_ops;
 use crate::config_ops::{self, ConfigEvent, ConfigEvents};
 use crate::events::{CaveEvent, CaveEvents};
@@ -149,7 +149,7 @@ struct Exchange {
 }
 
 /// What runs before a message is sent, and may refuse it.
-type BeforeSend = Box<dyn Fn(&mut gpui::App) -> Result<(), String>>;
+type BeforeSend = Box<dyn Fn(&mut gpui::App) -> Result<(), LeaveError>>;
 
 pub struct ChatPanel {
     /// The rendered conversation.
@@ -335,7 +335,7 @@ impl ChatPanel {
     /// cannot be written, the message is not sent and the error is shown.
     pub fn set_before_send(
         &mut self,
-        hook: impl Fn(&mut gpui::App) -> Result<(), String> + 'static,
+        hook: impl Fn(&mut gpui::App) -> Result<(), LeaveError> + 'static,
     ) {
         self.before_send = Some(Box::new(hook));
     }
@@ -1220,7 +1220,11 @@ impl ChatPanel {
     /// over, as the history went with the old agent.
     /// Re-picking the current value (`Ok(false)`) changes nothing. Returns
     /// whether the agent was reset.
-    fn agent_changed(&mut self, result: Result<bool, String>, cx: &mut Context<Self>) -> bool {
+    fn agent_changed(
+        &mut self,
+        result: Result<bool, AgentOpsError>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         match result {
             Ok(true) => {
                 self.drop_stream();
@@ -1229,28 +1233,28 @@ impl ChatPanel {
             }
             Ok(false) => false,
             Err(err) => {
-                self.show_error(&err, cx);
+                self.show_error(&err.to_string(), cx);
                 false
             }
         }
     }
 
     fn select_provider(&mut self, index: usize, cx: &mut Context<Self>) {
-        let result = agent_ops::select_provider(index, cx).map_err(|err| err.to_string());
+        let result = agent_ops::select_provider(index, cx);
         if self.agent_changed(result, cx) {
             self.load_models(cx);
         }
     }
 
     fn select_model(&mut self, id: String, cx: &mut Context<Self>) {
-        let result = agent_ops::select_model(id, cx).map_err(|err| err.to_string());
+        let result = agent_ops::select_model(id, cx);
         if self.agent_changed(result, cx) {
             self.refresh_reasoning(cx);
         }
     }
 
     fn select_mode(&mut self, mode: AgentMode, cx: &mut Context<Self>) {
-        let result = agent_ops::select_mode(mode, cx).map_err(|err| err.to_string());
+        let result = agent_ops::select_mode(mode, cx);
         self.agent_changed(result, cx);
     }
 
