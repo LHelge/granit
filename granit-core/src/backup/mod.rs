@@ -18,6 +18,8 @@ mod crypto;
 mod restore;
 pub mod run;
 
+use std::path::PathBuf;
+
 pub use archive::pack_cave;
 pub use client::{BackupApi, BackupApiClient};
 pub use crypto::{encrypt, has_key_file, load_key, set_passphrase};
@@ -58,29 +60,32 @@ pub enum BackupError {
     InvalidKeyFile(String),
     #[error("Unsupported backup key derivation parameters")]
     UnsupportedKdfParams,
+    #[error("Cannot restore {} in place: it has no parent folder to stage the restore in", .0.display())]
+    NoStagingDir(PathBuf),
+    #[error("Cannot restore: a folder from an earlier restore is in the way at {}", .0.display())]
+    StagingExists(PathBuf),
     #[error("I/O error: {0}")]
-    Io(String),
+    Io(#[from] std::io::Error),
+    #[error("The backup task failed: {0}")]
+    Task(#[from] tokio::task::JoinError),
     #[error("Encryption failed")]
     Encrypt,
     #[error("Decryption failed — wrong passphrase or corrupted archive")]
     Decrypt,
+    /// Holds the error with its URL already stripped; see the `From` impl.
     #[error("Backend request failed: {0}")]
-    Http(String),
+    Http(reqwest::Error),
     #[error("Backend error ({status}): {message}")]
     Api { status: u16, message: String },
 }
 
-impl From<std::io::Error> for BackupError {
-    fn from(err: std::io::Error) -> Self {
-        BackupError::Io(err.to_string())
-    }
-}
-
-/// Drops the request URL first: reqwest's text quotes it, and a presigned
-/// upload or download URL carries its signature as a credential.
+/// Hand-written rather than `#[from]`: it drops the request URL first,
+/// because reqwest's `Display` and `Debug` quote it and a presigned upload or
+/// download URL carries its signature as a credential. Build
+/// [`BackupError::Http`] only through this conversion.
 impl From<reqwest::Error> for BackupError {
     fn from(err: reqwest::Error) -> Self {
-        BackupError::Http(err.without_url().to_string())
+        BackupError::Http(err.without_url())
     }
 }
 

@@ -90,9 +90,7 @@ pub fn connect(config: &BackupConfig) -> Result<BackupApiClient, BackupError> {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, BackupError> + Send + 'static,
 ) -> Result<T, BackupError> {
-    tokio::task::spawn_blocking(work)
-        .await
-        .map_err(|err| BackupError::Io(err.to_string()))?
+    tokio::task::spawn_blocking(work).await?
 }
 
 fn granit_dir(cave_path: &Path) -> PathBuf {
@@ -515,6 +513,12 @@ mod tests {
         drop(ticket);
         assert!(!state.backup_guard().is_running());
         let _again = state.backup_guard().start().unwrap();
+    }
+
+    #[tokio::test]
+    async fn blocking_work_that_panics_fails_as_a_task_error() {
+        let result = blocking(|| -> Result<(), BackupError> { panic!("boom") }).await;
+        assert!(matches!(result, Err(BackupError::Task(_))), "{result:?}");
     }
 
     #[tokio::test]

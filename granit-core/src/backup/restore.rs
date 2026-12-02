@@ -61,12 +61,11 @@ pub fn restore_to_new_dir(plaintext: &[u8], target: &Path) -> Result<(), BackupE
 /// into place. Returns the pre-restore path — the old contents are left
 /// there as the user's escape hatch.
 pub fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, BackupError> {
-    let parent = cave_root
-        .parent()
-        .ok_or_else(|| BackupError::Io("cave has no parent directory".to_string()))?;
+    let no_staging_dir = || BackupError::NoStagingDir(cave_root.to_path_buf());
+    let parent = cave_root.parent().ok_or_else(no_staging_dir)?;
     let name = cave_root
         .file_name()
-        .ok_or_else(|| BackupError::Io("cave has no directory name".to_string()))?
+        .ok_or_else(no_staging_dir)?
         .to_string_lossy()
         .into_owned();
 
@@ -74,10 +73,8 @@ pub fn restore_in_place(plaintext: &[u8], cave_root: &Path) -> Result<PathBuf, B
     let temp = parent.join(format!(".{name}.restore-tmp-{stamp}"));
     let pre_restore = parent.join(format!("{name}.pre-restore-{stamp}"));
     if temp.exists() || pre_restore.exists() {
-        return Err(BackupError::Io(format!(
-            "restore staging path already exists: {}",
-            pre_restore.display()
-        )));
+        let in_the_way = if temp.exists() { temp } else { pre_restore };
+        return Err(BackupError::StagingExists(in_the_way));
     }
 
     let staged = (|| -> Result<(), BackupError> {
@@ -239,6 +236,17 @@ mod tests {
         assert_eq!(
             std::fs::read_to_string(pre_restore.join(".granit/backup.key")).unwrap(),
             "KEYFILE"
+        );
+    }
+
+    #[test]
+    fn in_place_restore_of_a_cave_without_a_parent_folder_is_refused() {
+        let (_src, archive) = packed_fixture();
+        let root = Path::new("/");
+        let err = restore_in_place(&archive, root).unwrap_err();
+        assert!(
+            matches!(&err, BackupError::NoStagingDir(path) if path == root),
+            "{err:?}"
         );
     }
 
