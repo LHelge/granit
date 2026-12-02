@@ -1,3 +1,8 @@
+//! A note as the core hands it out: its parsed frontmatter, the listing
+//! entries of the explorer and search, and the tags and todos gathered
+//! across the cave. The core's `markdown` module parses them; these are
+//! the values only.
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

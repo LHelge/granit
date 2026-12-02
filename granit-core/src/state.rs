@@ -17,7 +17,10 @@ pub type SharedCave = Arc<Mutex<Option<Cave>>>;
 /// Lock a `SharedCave`, ensure it is scanned, and run a closure on it.
 ///
 /// This is the single implementation used by both `CoreState::with_cave`
-/// and the agent tool helpers.
+/// and the agent tool helpers. It is free rather than a method because
+/// [`SharedCave`] is a type alias of a foreign type, which can have no
+/// inherent methods, and the agent's tools hold the handle without a
+/// `CoreState`.
 pub fn with_shared_cave<F, T>(cave: &SharedCave, f: F) -> Result<T, CaveError>
 where
     F: FnOnce(&mut Cave) -> Result<T, CaveError>,
@@ -72,13 +75,8 @@ impl CoreState {
     /// the provider's default), if there is a selected provider.
     pub fn selected_model(&self) -> Option<(ProviderConfig, String)> {
         let config = self.lock_config();
-        let entry = config.agent.providers.get(config.agent.selected_provider)?;
-        let model = config
-            .agent
-            .selected_model
-            .clone()
-            .unwrap_or_else(|| entry.provider.default_model().to_string());
-        Some((entry.provider.clone(), model))
+        let (provider, model) = config.agent.selected_model()?;
+        Some((provider.clone(), model.to_string()))
     }
 
     /// What is known of the reasoning of the model in use: the efforts the
@@ -138,10 +136,17 @@ impl CoreState {
         self.pending_edits.lock()
     }
 
+    /// The config. Lock order: the config, the cave and the agent are
+    /// never held together; take one, read or change what you need and
+    /// drop the guard before taking another (or calling a method that
+    /// takes one). Never hold it across an await.
     pub fn lock_config(&self) -> MutexGuard<'_, AppConfig> {
         self.config.lock()
     }
 
+    /// The open cave, unscanned perhaps: prefer [`Self::with_cave`]. Same
+    /// lock order as [`Self::lock_config`]; under it, only the pending
+    /// edits may be taken (cave, then pending edits, never the reverse).
     pub fn lock_cave(&self) -> MutexGuard<'_, Option<Cave>> {
         self.cave.lock()
     }
@@ -150,6 +155,9 @@ impl CoreState {
         self.cave.clone()
     }
 
+    /// The built agent, if any. Same lock order as [`Self::lock_config`];
+    /// under it, only the restored history waiting for the agent is taken
+    /// (agent, then restored history).
     pub fn lock_agent(&self) -> MutexGuard<'_, Option<Agent>> {
         self.agent.lock()
     }
@@ -170,6 +178,9 @@ impl CoreState {
         self.pending_edits.lock().clear();
     }
 
+    /// Replace the RAG index (`None` drops it). The index it replaces has
+    /// its rebuild cancelled, so it stops embedding and never writes over
+    /// the new index's cache file.
     pub fn set_vector_index(&self, index: Option<CaveVectorIndex>) {
         let old = {
             let mut guard = self.vector_index.lock();
@@ -230,6 +241,11 @@ impl CoreState {
         self.agent_generation.load(Ordering::Relaxed)
     }
 
+    /// Build the agent from the current config, the vector index as it is
+    /// now and the recorded reasoning probe, unless one is built; a restored
+    /// history waiting for it goes into it. Fails when the agent config
+    /// does not validate or the model's client cannot be built, leaving no
+    /// agent.
     pub fn ensure_agent(&self) -> Result<(), AgentError> {
         if self.lock_agent().is_some() {
             return Ok(());

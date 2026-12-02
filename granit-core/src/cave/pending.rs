@@ -122,12 +122,6 @@ impl ReviewPolicy {
         }
     }
 
-    /// The policy of `config`: `review_edits` and the normalized
-    /// [`AgentConfig::brain_folder`](granit_types::AgentConfig::brain_folder).
-    pub fn from_config(config: &granit_types::AgentConfig) -> Self {
-        Self::new(config.review_edits, config.brain_folder().as_deref())
-    }
-
     /// Whether edits are reviewed at all (`agent.review_edits`).
     pub fn reviews(&self) -> bool {
         self.review_edits
@@ -137,6 +131,14 @@ impl ReviewPolicy {
     /// are reviewed; `None` with the review off, since then every edit is.
     pub fn brain_folder(&self) -> Option<&str> {
         self.brain_folder.as_deref().filter(|_| self.review_edits)
+    }
+}
+
+impl From<&granit_types::AgentConfig> for ReviewPolicy {
+    /// The policy of `config`: `review_edits` and the normalized
+    /// [`AgentConfig::brain_folder`](granit_types::AgentConfig::brain_folder).
+    fn from(config: &granit_types::AgentConfig) -> Self {
+        Self::new(config.review_edits, config.brain_folder().as_deref())
     }
 }
 

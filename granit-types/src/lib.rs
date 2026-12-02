@@ -1,3 +1,9 @@
+//! Types shared by the core and the app: the cave config (`config`,
+//! `agent`, `backup`), notes and their frontmatter (`document`), the note
+//! icon catalog (`icons`), the app's build metadata (`metadata`) and the
+//! [`Secret`] that holds keys. Data and the rules about its values only;
+//! file I/O and behaviour that needs a cave live in `granit-core`.
+
 mod agent;
 mod backup;
 mod config;

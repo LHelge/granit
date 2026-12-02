@@ -268,13 +268,7 @@ pub enum WebSearchSource {
 /// is opt-in, since the provider bills every search and some models or
 /// organisations refuse it.
 pub fn web_search_backend(config: &AgentConfig) -> Option<WebSearchSource> {
-    let has_brave_key = config
-        .tool_config
-        .web_search
-        .api_key
-        .as_ref()
-        .is_some_and(|key| !key.is_empty());
-    if has_brave_key {
+    if config.tool_config.web_search.has_api_key() {
         return Some(WebSearchSource::Brave);
     }
     if !config.tool_config.web_search.provider_search {
@@ -371,7 +365,7 @@ pub(crate) fn build_toolset(
     vector_index: Option<&CaveVectorIndex>,
 ) -> ToolServer {
     let index = IndexUpdates::new(vector_index.cloned());
-    let review = ReviewPolicy::from_config(config);
+    let review = ReviewPolicy::from(config);
     let mut server = ToolServer::new();
     for name in enabled_tool_names(config, vector_index.is_some()) {
         let cave = cave.clone();

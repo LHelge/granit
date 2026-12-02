@@ -1,3 +1,6 @@
+//! The curated catalog of icons a note can carry (its frontmatter `icon`),
+//! with lookup by id and fuzzy search for the picker.
+
 use icondata_core::IconData;
 
 /// A single entry in the curated note icon catalog.

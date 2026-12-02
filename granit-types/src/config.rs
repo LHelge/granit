@@ -1,3 +1,12 @@
+//! The cave's configuration ([`AppConfig`], stored in `.granit/config.yml`)
+//! and the look settings in it: the theme mode, the dark flavour, the
+//! accent, the font and size settings, the sidebar and panel state.
+//!
+//! The file format is a contract with existing caves: every field has a
+//! serde default so an older file loads, fields only the Tauri app used are
+//! kept, and the enum settings read an unknown stored value as their default
+//! (through their `From<&str>`) rather than failing the load.
+
 use crate::AgentConfig;
 use serde::{Deserialize, Serialize};
 
@@ -88,23 +97,6 @@ impl ThemeChoice {
     /// Every choice, in the order the settings offer them.
     pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
-    /// Read a stored theme name. Never fails: an unknown name follows the
-    /// system unless it says "dark" or "light".
-    pub fn from_config(theme: &str) -> Self {
-        let theme = theme.trim().to_ascii_lowercase();
-        if DARK_THEMES.contains(&theme.as_str()) {
-            Self::Dark
-        } else if LIGHT_THEMES.contains(&theme.as_str()) {
-            Self::Light
-        } else if theme.contains("dark") {
-            Self::Dark
-        } else if theme.contains("light") {
-            Self::Light
-        } else {
-            Self::System
-        }
-    }
-
     /// The name stored for this choice, one the Tauri app also accepts.
     pub fn config_value(self) -> &'static str {
         match self {
@@ -120,6 +112,25 @@ impl ThemeChoice {
             Self::System => "System",
             Self::Light => "Light",
             Self::Dark => "Dark",
+        }
+    }
+}
+
+impl From<&str> for ThemeChoice {
+    /// Read a stored theme name. Never fails: an unknown name follows the
+    /// system unless it says "dark" or "light".
+    fn from(theme: &str) -> Self {
+        let theme = theme.trim().to_ascii_lowercase();
+        if DARK_THEMES.contains(&theme.as_str()) {
+            Self::Dark
+        } else if LIGHT_THEMES.contains(&theme.as_str()) {
+            Self::Light
+        } else if theme.contains("dark") {
+            Self::Dark
+        } else if theme.contains("light") {
+            Self::Light
+        } else {
+            Self::System
         }
     }
 }
@@ -161,10 +172,12 @@ impl DarkFlavour {
             Self::Mocha => "Mocha",
         }
     }
+}
 
+impl From<&str> for DarkFlavour {
     /// Read a stored value: one of the [`DarkFlavour::config_value`]s
     /// (ignoring case and surrounding space), else the default.
-    pub fn from_config(value: &str) -> Self {
+    fn from(value: &str) -> Self {
         let value = value.trim();
         Self::ALL
             .into_iter()
@@ -189,7 +202,7 @@ impl<'de> Deserialize<'de> for DarkFlavour {
             Other(serde::de::IgnoredAny),
         }
         Ok(match Stored::deserialize(deserializer)? {
-            Stored::Name(name) => Self::from_config(&name),
+            Stored::Name(name) => Self::from(name.as_str()),
             Stored::Other(_) => Self::default(),
         })
     }
@@ -280,10 +293,12 @@ impl Accent {
             Self::Lavender => "Lavender",
         }
     }
+}
 
+impl From<&str> for Accent {
     /// Read a stored value: one of the [`Accent::config_value`]s (ignoring
     /// case and surrounding space), else the default.
-    pub fn from_config(value: &str) -> Self {
+    fn from(value: &str) -> Self {
         let value = value.trim();
         Self::ALL
             .into_iter()
@@ -308,7 +323,7 @@ impl<'de> Deserialize<'de> for Accent {
             Other(serde::de::IgnoredAny),
         }
         Ok(match Stored::deserialize(deserializer)? {
-            Stored::Name(name) => Self::from_config(&name),
+            Stored::Name(name) => Self::from(name.as_str()),
             Stored::Other(_) => Self::default(),
         })
     }
@@ -330,8 +345,9 @@ pub struct SidebarConfig {
     pub calendar_visible: bool,
 }
 
-impl SidebarConfig {
-    pub fn sidebar_default() -> Self {
+/// Shown, 320 px wide, with the calendar unfolded.
+impl Default for SidebarConfig {
+    fn default() -> Self {
         Self {
             visible: true,
             width: 320,
@@ -351,8 +367,9 @@ pub struct PanelConfig {
     pub width: u16,
 }
 
-impl PanelConfig {
-    pub fn agent_default() -> Self {
+/// The chat panel's default: hidden, 320 px wide.
+impl Default for PanelConfig {
+    fn default() -> Self {
         Self {
             visible: false,
             width: 320,
@@ -403,9 +420,9 @@ pub struct AppConfig {
     pub reading_font: FontConfig,
     #[serde(default = "FontConfig::agent_default")]
     pub agent_font: FontConfig,
-    #[serde(default = "SidebarConfig::sidebar_default")]
+    #[serde(default)]
     pub sidebar: SidebarConfig,
-    #[serde(default = "PanelConfig::agent_default")]
+    #[serde(default)]
     pub agent_panel: PanelConfig,
     /// Active theme id: a DaisyUI or community theme id from the Tauri app
     /// (e.g. "dracula", "catppuccin-mocha"), or "system". The GPUI app reads
@@ -551,8 +568,8 @@ impl Default for AppConfig {
             markdown_font: FontConfig::markdown_default(),
             reading_font: FontConfig::reading_default(),
             agent_font: FontConfig::agent_default(),
-            sidebar: SidebarConfig::sidebar_default(),
-            agent_panel: PanelConfig::agent_default(),
+            sidebar: SidebarConfig::default(),
+            agent_panel: PanelConfig::default(),
             theme: default_theme(),
             dark_flavour: DarkFlavour::default(),
             accent: Accent::default(),
@@ -572,7 +589,7 @@ impl Default for AppConfig {
 impl AppConfig {
     /// The theme to show, read from [`AppConfig::theme`].
     pub fn theme_choice(&self) -> ThemeChoice {
-        ThemeChoice::from_config(&self.theme)
+        ThemeChoice::from(self.theme.as_str())
     }
 
     /// Choose `choice`. A choice equal to what the stored name reads as
@@ -711,21 +728,13 @@ mod tests {
             "tokyo-night",
             "my-dark-theme",
         ] {
-            assert_eq!(ThemeChoice::from_config(dark), ThemeChoice::Dark, "{dark}");
+            assert_eq!(ThemeChoice::from(dark), ThemeChoice::Dark, "{dark}");
         }
         for light in ["light", "cupcake", "catppuccin-latte", "latte", "Nord"] {
-            assert_eq!(
-                ThemeChoice::from_config(light),
-                ThemeChoice::Light,
-                "{light}"
-            );
+            assert_eq!(ThemeChoice::from(light), ThemeChoice::Light, "{light}");
         }
         for system in ["system", "default", "", "no-such-theme"] {
-            assert_eq!(
-                ThemeChoice::from_config(system),
-                ThemeChoice::System,
-                "{system}"
-            );
+            assert_eq!(ThemeChoice::from(system), ThemeChoice::System, "{system}");
         }
     }
 
@@ -850,6 +859,44 @@ backup:
     }
 
     #[test]
+    fn missing_sidebar_and_chat_panel_keys_read_as_their_defaults_and_save_unchanged() {
+        let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
+        assert_eq!(
+            config.sidebar,
+            SidebarConfig {
+                visible: true,
+                width: 320,
+                calendar_visible: true,
+            }
+        );
+        assert_eq!(
+            config.agent_panel,
+            PanelConfig {
+                visible: false,
+                width: 320,
+            }
+        );
+        let yaml = serde_yml::to_string(&config).unwrap();
+        for fragment in [
+            "sidebar:\n  visible: true\n  width: 320\n  calendar_visible: true\n",
+            "agent_panel:\n  visible: false\n  width: 320\n",
+        ] {
+            assert!(yaml.contains(fragment), "{fragment:?} not in {yaml}");
+        }
+        assert_eq!(serde_yml::from_str::<AppConfig>(&yaml).unwrap(), config);
+
+        let stored: AppConfig =
+            serde_yml::from_str("agent_panel:\n  visible: true\n  width: 480\n").unwrap();
+        assert_eq!(
+            stored.agent_panel,
+            PanelConfig {
+                visible: true,
+                width: 480,
+            }
+        );
+    }
+
+    #[test]
     fn test_a_config_without_dark_flavour_reads_as_frappe() {
         let config: AppConfig = serde_yml::from_str("theme: dark\n").unwrap();
         assert_eq!(config.dark_flavour, DarkFlavour::Frappe);
@@ -934,7 +981,7 @@ backup:
         values.dedup();
         assert_eq!(values.len(), 14);
         for accent in Accent::ALL {
-            assert_eq!(Accent::from_config(accent.config_value()), accent);
+            assert_eq!(Accent::from(accent.config_value()), accent);
             assert!(accent.label().eq_ignore_ascii_case(accent.config_value()));
         }
     }

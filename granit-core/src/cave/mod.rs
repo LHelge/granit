@@ -223,9 +223,10 @@ impl Cave {
         Ok(())
     }
 
-    /// The cave's config, with the one-time migrations of
-    /// [`migrate_config`] applied (in memory; [`Self::load_and_migrate_config`]
-    /// also writes them).
+    /// The cave's config, with its one-time migrations
+    /// ([`AgentConfig::migrate_reasoning`](granit_types::AgentConfig::migrate_reasoning))
+    /// applied (in memory; [`Self::load_and_migrate_config`] also writes
+    /// them).
     pub fn load_config(&self) -> Result<AppConfig, CaveError> {
         self.read_config().map(|(config, _)| config)
     }
@@ -244,7 +245,7 @@ impl Cave {
         Ok(config)
     }
 
-    /// The config and whether [`migrate_config`] changed it.
+    /// The config and whether a migration changed it.
     fn read_config(&self) -> Result<(AppConfig, bool), CaveError> {
         let path = self.config_path();
         match std::fs::read_to_string(&path) {
@@ -256,7 +257,7 @@ impl Cave {
                 }
                 let mut config: AppConfig = serde_yml::from_str(&contents)?;
                 config.active_cave = None;
-                let migrated = migrate_config(&mut config);
+                let migrated = config.agent.migrate_reasoning();
                 Ok((config, migrated))
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((AppConfig::default(), false)),
@@ -632,25 +633,6 @@ impl Cave {
         }
         Ok(())
     }
-}
-
-/// Apply the config's one-time migrations; returns whether one changed it.
-///
-/// - Reasoning: Granit 0.12 and 0.13 wrote `reasoning: auto` into every
-///   config they saved, so a stored `auto` without the
-///   `reasoning_migrated` marker was not chosen: it becomes the default,
-///   `medium`, and the marker is set (and saved by the next write), so an
-///   `auto` the user picks afterwards is kept.
-pub fn migrate_config(config: &mut AppConfig) -> bool {
-    let agent = &mut config.agent;
-    if agent.reasoning_migrated {
-        return false;
-    }
-    if agent.reasoning == granit_types::ReasoningEffort::Auto {
-        agent.reasoning = granit_types::ReasoningEffort::Medium;
-    }
-    agent.reasoning_migrated = true;
-    true
 }
 
 #[cfg(test)]
