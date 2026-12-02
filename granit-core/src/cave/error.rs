@@ -23,7 +23,10 @@ pub enum CaveError {
     #[error("Template already exists: {0}")]
     TemplateAlreadyExists(String),
 
-    #[error("Duplicate slug \"{slug}\" found at {paths:?}")]
+    #[error(
+        "Two notes share the name \"{slug}\" (note names ignore case); rename one of: {}",
+        .paths.join(", ")
+    )]
     DuplicateSlug { slug: String, paths: Vec<String> },
 
     #[error("Duplicate template slug \"{slug}\" found at {paths:?}")]
