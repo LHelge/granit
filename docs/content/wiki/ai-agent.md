@@ -154,7 +154,7 @@ The agent streams its output, and the chat formats it as it arrives: headings, l
 
 While the agent works and no text is arriving, a line with a spinner right below the last entry of the chat says what it is doing (in a long conversation that is just above the message box, and it stays there while you scroll back): **Thinking…** while the model works, or what a running tool does, such as "Reading Volvo…", "Searching notes for “brakes”…" or "Fetching example.com…" ("Running 3 tools…" when several run at once). It goes away while reply text arrives, comes back when the agent moves on to a tool, and goes when the reply ends. A tool call's line appears in the chat once the call has finished; a call that failed ends in "— failed", and the agent is told it failed, so it can try something else. A call that was still running when you stopped the reply, or when the reply failed, ends in "— stopped": it may already have changed a note.
 
-Wiki-links in a reply are clickable: a plain click opens the note, or the heading for an anchor target, while a link to a note that does not exist shows as plain text. Web links open in your browser. Task checkboxes in replies are display only.
+Wiki-links in a reply are clickable: a plain click opens the note, or the heading for an anchor target, while a link to a note that does not exist shows as plain text. Web and mail links (`http`, `https` or `mailto`) open in your browser or mail app; any other link, such as a `file:` link, does nothing when clicked. Task checkboxes in replies are display only.
 
 # Reasoning {#reasoning}
 

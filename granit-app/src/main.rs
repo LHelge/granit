@@ -24,6 +24,7 @@
 //! - [`shortcuts`], [`about`]: the keyboard-shortcuts and about dialogs.
 //! - [`theme`], [`assets`]: Catppuccin themes; icons.
 //! - [`clipboard`]: HTML on the clipboard, which GPUI's cannot hold.
+//! - [`external_links`]: which links found in text may be opened.
 //! - [`last_cave`]: the remembered last-open cave path.
 //! - [`updates`]: the self-update and the release notes after one.
 
@@ -42,6 +43,7 @@ mod config_ops;
 mod disaster_restore;
 mod events;
 mod explorer;
+mod external_links;
 mod host;
 mod last_cave;
 mod note_view;

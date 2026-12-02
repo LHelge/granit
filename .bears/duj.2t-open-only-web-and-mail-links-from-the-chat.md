@@ -1,13 +1,14 @@
 ---
 id: duj.2t
 title: Open only web and mail links from the chat
-status: open
+status: done
 priority: P1
 created: "2026-12-02T20:16:06.096862418Z"
-updated: "2026-12-02T20:16:06.096862418Z"
+updated: "2026-12-02T21:07:47.399199199Z"
 tags:
   - frontend
   - agent
+attempts: 1
 ---
 
 ## Summary

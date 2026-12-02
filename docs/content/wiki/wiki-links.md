@@ -36,7 +36,7 @@ Typing `[[` opens completion over everything linkable: note slugs, heading ancho
 
 # Following links {#following-links}
 
-A plain click on a link follows it: a wiki-link opens its note (with the heading at the top for an anchor target), and a web link (`http`, `https` or `mailto`) opens in your browser. To edit a link instead, move the caret into it with the arrow keys; its Markdown shows while the caret is inside.
+A plain click on a link follows it: a wiki-link opens its note (with the heading at the top for an anchor target), and a web link (`http`, `https` or `mailto`) opens in your browser; a link with any other scheme, such as `file:`, does nothing. To edit a link instead, move the caret into it with the arrow keys; its Markdown shows while the caret is inside.
 
 Links in the agent's chat replies are clickable the same way; see [[ai-agent#streaming-responses]].
 

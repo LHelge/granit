@@ -11,6 +11,7 @@ use granit_core::markdown::Markdown;
 
 use super::wiki_links::byte_offset_from_utf16;
 use super::{InsertLink, NoteView, SelectNext, ToggleTask};
+use crate::external_links;
 
 /// How long the copy button shows its check mark.
 const COPIED_FEEDBACK: Duration = Duration::from_millis(1500);
@@ -24,18 +25,11 @@ pub struct Edit {
     pub caret: usize,
 }
 
-/// Whether `text` looks like a URL to link to rather than a note name.
-fn is_url(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    ["http://", "https://", "mailto:"]
-        .iter()
-        .any(|scheme| lower.starts_with(scheme))
-        && !text.contains(char::is_whitespace)
-}
-
 /// Wrap the selection as a link, like the web editor: plain text becomes a
 /// wiki-link, a selected URL a markdown link with the caret in its empty
-/// label, and an empty selection inserts `[[]]` with the caret inside.
+/// label, and an empty selection inserts `[[]]` with the caret inside. A
+/// URL is what [`external_links::is_external_url`] would let the editor
+/// open, so a linked URL is always one a click opens.
 /// Returns the edit and whether to open link completion.
 pub fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
     let selected = &text[selection.clone()];
@@ -47,7 +41,7 @@ pub fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
         };
         return (edit, true);
     }
-    let edit = if is_url(selected) {
+    let edit = if external_links::is_external_url(selected) {
         Edit {
             text: format!("[]({selected})"),
             caret: selection.start + 1,
@@ -349,6 +343,18 @@ mod tests {
         assert_eq!(apply("ab", &edit), "a[[]]b");
         assert_eq!(edit.caret, 3);
         assert!(complete);
+    }
+
+    #[test]
+    fn insert_link_treats_only_openable_urls_as_urls() {
+        let text = "HTTPS://x.se";
+        let (edit, _) = insert_link(text, 0..text.len());
+        assert_eq!(apply(text, &edit), "[](HTTPS://x.se)");
+
+        // A click would not open it, so it is not linked as a URL.
+        let text = "file:///etc/passwd";
+        let (edit, _) = insert_link(text, 0..text.len());
+        assert_eq!(apply(text, &edit), "[[file:///etc/passwd]]");
     }
 
     #[test]

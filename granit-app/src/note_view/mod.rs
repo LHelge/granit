@@ -68,6 +68,7 @@ use crate::assets::AppIcon;
 use crate::cave_ops;
 use crate::config_ops::{ConfigEvent, ConfigEvents};
 use crate::events::{AgentDocKind, CaveEvent, CaveEvents};
+use crate::external_links;
 use crate::host::Host;
 use crate::ui;
 use diagrams::DiagramCache;
@@ -1128,7 +1129,7 @@ impl NoteView {
                 self.present_caret(cx);
             }
             EditorEvent::OpenWikiLink(target) => self.follow_wiki_link(target, window, cx),
-            EditorEvent::OpenLink(url) => links::open_external_link(url, cx),
+            EditorEvent::OpenLink(url) => external_links::open(url, cx),
             EditorEvent::HoverLink(hover) => {
                 self.style_hovered_link(hover.as_ref().map(|(hit, _)| hit), cx)
             }

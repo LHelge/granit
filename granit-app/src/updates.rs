@@ -37,6 +37,7 @@ use granit_core::updater::{
 use log::{info, warn};
 use serde::{de::DeserializeOwned, Serialize};
 
+use crate::external_links;
 use crate::host::HostOptions;
 use crate::runtime;
 
@@ -315,7 +316,9 @@ pub(crate) fn open_release_notes(pending: PendingUpdate, window: &mut Window, cx
                 .child(
                     TextView::markdown("release-notes-text", notes.clone())
                         .selectable(true)
-                        .on_link_click(|url, _, _, cx| cx.open_url(url)),
+                        // The notes come from the release manifest: only
+                        // web and mail links open.
+                        .on_link_click(|url, _, _, cx| external_links::open(url, cx)),
                 ),
         )
     });
