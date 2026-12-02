@@ -58,14 +58,10 @@ impl HeldWith {
     /// What `config` holds a conversation with; `None` without a selected
     /// provider.
     pub fn of(config: &AgentConfig) -> Option<Self> {
-        let entry = config.providers.get(config.selected_provider)?;
-        let model = config
-            .selected_model
-            .clone()
-            .unwrap_or_else(|| entry.provider.default_model().to_string());
+        let (provider, model) = config.selected_model()?;
         Some(Self {
-            provider: entry.provider.provider_type().to_string(),
-            model,
+            provider: provider.provider_type().to_string(),
+            model: model.to_string(),
             mode: config.mode,
         })
     }

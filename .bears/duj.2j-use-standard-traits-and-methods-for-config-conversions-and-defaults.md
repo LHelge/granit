@@ -1,15 +1,16 @@
 ---
 id: duj.2j
 title: Use standard traits and methods for config conversions and defaults
-status: open
+status: done
 priority: P3
 created: "2026-12-02T20:19:03.306266394Z"
-updated: "2026-12-02T20:20:47.968881440Z"
+updated: "2026-12-02T23:13:33.813245266Z"
 tags:
   - backend
 depends_on:
   - duj.qm
   - duj.4n
+attempts: 1
 ---
 
 ## Summary

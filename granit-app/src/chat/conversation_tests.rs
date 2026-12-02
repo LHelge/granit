@@ -226,7 +226,7 @@ async fn a_conversation_is_back_when_the_cave_opens_again(cx: &mut TestAppContex
 }
 
 /// The RAG index arrives seconds after a cave opens, and the core then
-/// rebuilds the agent with it (`refresh_agent`, as `build_vector_index`
+/// rebuilds the agent with it (`refresh_agent`, as `CoreState::build_vector_index`
 /// does): the restored conversation must survive that, in the agent, the
 /// meter and the saved file.
 #[gpui::test]

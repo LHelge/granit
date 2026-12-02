@@ -31,9 +31,6 @@ use crate::config_ops;
 use crate::host::Host;
 use crate::ui;
 
-/// The `EMBEDDING_MODELS` id standing for the built-in model.
-const DEFAULT_EMBEDDING_MODEL: &str = "default";
-
 /// The Agent page: conversation limits, note edits (review and the brain
 /// folder), system prompt, RAG and tools.
 /// `folders` are the cave's, read by the view off the UI thread.
@@ -272,17 +269,10 @@ fn rag_group(ctx: &SettingsCtx, config: &AppConfig) -> SettingGroup {
                 SettingField::scrollable_dropdown(
                     models,
                     getter(|config| {
-                        config
-                            .agent
-                            .rag
-                            .embedding_model
-                            .clone()
-                            .unwrap_or_else(|| DEFAULT_EMBEDDING_MODEL.to_string())
-                            .into()
+                        SharedString::from(config.agent.rag.embedding_model_id().to_string())
                     }),
                     ctx.setter(|config, value: SharedString| {
-                        config.agent.rag.embedding_model =
-                            (value.as_ref() != DEFAULT_EMBEDDING_MODEL).then(|| value.to_string());
+                        config.agent.rag.set_embedding_model_id(&value);
                     }),
                 ),
             )
@@ -297,24 +287,18 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
         .description("Tools the agent may call.");
     for tool in tools {
         let name = tool.name.clone();
-        let enabled = !config.agent.disabled_tools.contains(&name);
+        let enabled = config.agent.tool_enabled(&name);
         group = group.item(
             SettingItem::new(
                 SharedString::from(name.clone()),
                 SettingField::switch(
                     {
                         let name = name.clone();
-                        getter(move |config| !config.agent.disabled_tools.contains(&name))
+                        getter(move |config| config.agent.tool_enabled(&name))
                     },
                     {
                         let name = name.clone();
-                        ctx.setter(move |config, on: bool| {
-                            let disabled = &mut config.agent.disabled_tools;
-                            disabled.retain(|tool| tool != &name);
-                            if !on {
-                                disabled.push(name.clone());
-                            }
-                        })
+                        ctx.setter(move |config, on: bool| config.agent.set_tool_enabled(&name, on))
                     },
                 ),
             )
@@ -339,7 +323,7 @@ fn tools_group(ctx: &SettingsCtx, config: &AppConfig, tools: &[ToolInfo]) -> Set
                             ),
                         )
                         .description(provider_search_hint(config))
-                        .disabled(!enabled || has_brave_key(config)),
+                        .disabled(!enabled || config.agent.tool_config.web_search.has_api_key()),
                     )
                     .item(
                         SettingItem::new(
@@ -440,21 +424,10 @@ pub(super) fn web_search_hint(config: &AppConfig) -> String {
     hint.to_string()
 }
 
-/// Whether a Brave key is set, which makes the provider search switch moot.
-fn has_brave_key(config: &AppConfig) -> bool {
-    config
-        .agent
-        .tool_config
-        .web_search
-        .api_key
-        .as_ref()
-        .is_some_and(|key| !key.is_empty())
-}
-
 /// What the provider search switch says: that a Brave key overrides it, or
 /// what turning it on does.
 pub(super) fn provider_search_hint(config: &AppConfig) -> &'static str {
-    if has_brave_key(config) {
+    if config.agent.tool_config.web_search.has_api_key() {
         "Has no effect while a Brave key is set: Brave searches."
     } else {
         "Without a Brave key, Anthropic and OpenAI search the web themselves, billed by the \

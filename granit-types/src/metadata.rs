@@ -1,5 +1,10 @@
+//! What the app says about its own build, for the About dialog and the
+//! updater.
+
 use serde::{Deserialize, Serialize};
 
+/// The app's name, repository, version and the commit it was built from
+/// (its first 8 characters, and whether the tree had uncommitted changes).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppMetadata {
     pub app_name: String,

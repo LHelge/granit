@@ -1,3 +1,7 @@
+//! The backup part of the cave config ([`BackupConfig`]), where a restore
+//! goes ([`RestoreTarget`]) and the stages a running backup or restore
+//! reports to the app.
+
 use serde::{Deserialize, Serialize};
 
 use crate::Secret;

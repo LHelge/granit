@@ -176,6 +176,33 @@ impl Cave {
         Ok(())
     }
 
+    /// Ensure `.granit/agent/system.md` exists for an opening cave, whose
+    /// loaded config is `config`.
+    ///
+    /// A missing file is seeded from the legacy `agent.system_prompt` config
+    /// field (which is then cleared from the config — the one-time migration) or,
+    /// absent that, from the built-in default template. An existing file is never
+    /// overwritten. Best-effort: on failure the agent falls back to the built-in
+    /// default at build time, and an unmigrated legacy value is kept in config.
+    pub(crate) fn ensure_system_prompt_file(&self, config: &mut granit_types::AppConfig) {
+        if !self.system_prompt_path().exists() {
+            let content = match config.agent.system_prompt.as_deref() {
+                Some(custom) if !custom.trim().is_empty() => custom,
+                _ => granit_types::DEFAULT_SYSTEM_PROMPT_TEMPLATE,
+            };
+            if let Err(err) = self.write_system_prompt(content) {
+                log::warn!("Failed to seed system prompt file: {err}");
+                return;
+            }
+        }
+        if config.agent.system_prompt.is_some() {
+            config.agent.system_prompt = None;
+            if let Err(err) = self.save_config(config) {
+                log::warn!("Failed to clear migrated system prompt from config: {err}");
+            }
+        }
+    }
+
     // ── Skills ─────────────────────────────────────────────────────
 
     /// Scan `.granit/agent/skills/` for skill directories containing a

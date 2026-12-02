@@ -16,7 +16,7 @@ use gpui::{App, AppContext as _, Task};
 use granit_core::cave::{
     CaveError, Document, DocumentHeader, DocumentMeta, HeaderEdit, PresentationChoice, SavedImage,
 };
-use granit_core::open::{prepare_cave, sync_vector_index};
+use granit_core::open::prepare_cave;
 use granit_types::{AgentDocInfo, TodoItem};
 use log::warn;
 
@@ -89,7 +89,7 @@ pub fn open_cave(
                 }
             }
             match Host::embedding_models(cx) {
-                Some(dirs) => sync_vector_index(&core, &dirs, &runtime::handle()),
+                Some(dirs) => core.sync_vector_index(&dirs, &runtime::handle()),
                 None => core.set_vector_index(None),
             }
             CaveEvents::emit(CaveEvent::Opened, cx);

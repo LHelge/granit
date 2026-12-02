@@ -34,7 +34,6 @@ use std::time::Duration;
 use gpui::{App, AppContext as _, Entity, EventEmitter, Global, Task};
 use granit_core::cave::CaveError;
 use granit_core::config::{ConfigChange, RagIndexAction};
-use granit_core::open::build_vector_index;
 use granit_types::{AppConfig, DEFAULT_SYSTEM_PROMPT_TEMPLATE};
 use log::warn;
 
@@ -240,7 +239,7 @@ fn apply_to_index(change: &ConfigChange, cx: &mut App) {
     match change.rag {
         RagIndexAction::Rebuild => {
             if let (Some(dirs), Some(_)) = (Host::embedding_models(cx), core.active_cave_path()) {
-                build_vector_index(&core, &change.config.agent.rag, &dirs, &runtime::handle());
+                core.build_vector_index(&change.config.agent.rag, &dirs, &runtime::handle());
             }
         }
         RagIndexAction::Disable => core.set_vector_index(None),

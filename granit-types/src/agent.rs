@@ -1,3 +1,14 @@
+//! The agent's part of the cave config ([`AgentConfig`]: providers, mode,
+//! limits, tools, RAG, review and reasoning), the rules about its values
+//! that more than one caller needs (the model in use, whether a Brave key
+//! is set, the embedding model's id, enabling a tool), its validation
+//! ([`ConfigError`]), the default system prompt, and the small agent types
+//! the core and the app share (model and tool listings, attached notes).
+//!
+//! Like the rest of the config, every field has a serde default so an
+//! older `.granit/config.yml` loads, and [`ReasoningEffort`] reads an
+//! unknown stored value as its default.
+
 use serde::{Deserialize, Serialize};
 
 use crate::Secret;
@@ -127,10 +138,12 @@ impl ReasoningEffort {
             Self::High => "High",
         }
     }
+}
 
+impl From<&str> for ReasoningEffort {
     /// Read a stored value: one of the [`ReasoningEffort::config_value`]s
     /// (ignoring case and surrounding space), else the default (`Medium`).
-    pub fn from_config(value: &str) -> Self {
+    fn from(value: &str) -> Self {
         let value = value.trim();
         Self::ALL
             .into_iter()
@@ -155,7 +168,7 @@ impl<'de> Deserialize<'de> for ReasoningEffort {
             Other(serde::de::IgnoredAny),
         }
         Ok(match Stored::deserialize(deserializer)? {
-            Stored::Name(name) => Self::from_config(&name),
+            Stored::Name(name) => Self::from(name.as_str()),
             Stored::Other(_) => Self::default(),
         })
     }
@@ -445,6 +458,12 @@ impl WebSearchConfig {
     fn default_max_results() -> usize {
         5
     }
+
+    /// Whether a Brave key is set: one that is not blank, so Brave
+    /// searches and the provider's own search is moot.
+    pub fn has_api_key(&self) -> bool {
+        self.api_key.as_ref().is_some_and(|key| !key.is_empty())
+    }
 }
 
 impl Default for WebSearchConfig {
@@ -533,6 +552,24 @@ impl RagConfig {
     pub const MIN_SCORE_RANGE: (f64, f64) = (0.0, 1.0);
     /// The values [`RagConfig::max_context_chars`] can take.
     pub const MAX_CONTEXT_CHARS_RANGE: (usize, usize) = (500, 50_000);
+    /// The [`EMBEDDING_MODELS`] id that stands for the built-in model, an
+    /// unset [`RagConfig::embedding_model`].
+    pub const DEFAULT_EMBEDDING_MODEL_ID: &'static str = "default";
+
+    /// The embedding model as an [`EMBEDDING_MODELS`] id:
+    /// [`Self::DEFAULT_EMBEDDING_MODEL_ID`] while none is set.
+    pub fn embedding_model_id(&self) -> &str {
+        self.embedding_model
+            .as_deref()
+            .unwrap_or(Self::DEFAULT_EMBEDDING_MODEL_ID)
+    }
+
+    /// Choose the embedding model by its [`EMBEDDING_MODELS`] id;
+    /// [`Self::DEFAULT_EMBEDDING_MODEL_ID`] unsets it, so the built-in model
+    /// is used and nothing is written.
+    pub fn set_embedding_model_id(&mut self, id: &str) {
+        self.embedding_model = (id != Self::DEFAULT_EMBEDDING_MODEL_ID).then(|| id.to_string());
+    }
 
     fn default_enabled() -> bool {
         true
@@ -684,6 +721,49 @@ impl AgentConfig {
     /// note.
     pub fn brain_folder(&self) -> Option<String> {
         crate::folder_setting(self.brain_folder.as_deref())
+    }
+
+    /// The selected provider and the model in use: the selected model, else
+    /// the provider's default; `None` when no provider is selected.
+    pub fn selected_model(&self) -> Option<(&ProviderConfig, &str)> {
+        let entry = self.providers.get(self.selected_provider)?;
+        let model = self
+            .selected_model
+            .as_deref()
+            .unwrap_or(entry.provider.default_model());
+        Some((&entry.provider, model))
+    }
+
+    /// Whether the tool `name` is offered to the agent (not in
+    /// [`Self::disabled_tools`]).
+    pub fn tool_enabled(&self, name: &str) -> bool {
+        !self.disabled_tools.iter().any(|tool| tool == name)
+    }
+
+    /// Switch the tool `name` on or off; it is listed in
+    /// [`Self::disabled_tools`] once while off.
+    pub fn set_tool_enabled(&mut self, name: &str, on: bool) {
+        self.disabled_tools.retain(|tool| tool != name);
+        if !on {
+            self.disabled_tools.push(name.to_string());
+        }
+    }
+
+    /// The one-time reasoning migration; returns whether it changed the
+    /// config. Granit 0.12 and 0.13 wrote `reasoning: auto` into every
+    /// config they saved, so a stored `auto` without the
+    /// [`Self::reasoning_migrated`] marker was not chosen: it becomes the
+    /// default, `medium`, and the marker is set (and saved by the next
+    /// write), so an `auto` the user picks afterwards is kept.
+    pub fn migrate_reasoning(&mut self) -> bool {
+        if self.reasoning_migrated {
+            return false;
+        }
+        if self.reasoning == ReasoningEffort::Auto {
+            self.reasoning = ReasoningEffort::Medium;
+        }
+        self.reasoning_migrated = true;
+        true
     }
 
     /// Add an Ollama provider with its default URL at the end.
@@ -1280,6 +1360,83 @@ mod tests {
         }
         let parsed: AgentConfig = serde_yml::from_str("reasoning: ' HIGH '\n").unwrap();
         assert_eq!(parsed.reasoning, ReasoningEffort::High);
+    }
+
+    #[test]
+    fn the_model_in_use_is_the_selected_one_else_the_providers_default() {
+        let mut config = three_providers();
+        config.selected_provider = 1;
+        let (provider, model) = config.selected_model().unwrap();
+        assert_eq!(provider.provider_type(), "anthropic");
+        assert_eq!(model, provider.default_model());
+
+        config.selected_model = Some("claude-opus".into());
+        assert_eq!(config.selected_model().unwrap().1, "claude-opus");
+
+        config.selected_provider = 7;
+        assert_eq!(config.selected_model(), None);
+    }
+
+    #[test]
+    fn a_blank_brave_key_is_no_key() {
+        let mut search = WebSearchConfig::default();
+        assert!(!search.has_api_key());
+        search.api_key = Some(key("  "));
+        assert!(!search.has_api_key());
+        search.api_key = Some(key("BSA-key"));
+        assert!(search.has_api_key());
+    }
+
+    #[test]
+    fn the_default_embedding_model_id_is_stored_as_no_model() {
+        let mut rag = RagConfig::default();
+        assert_eq!(rag.embedding_model_id(), "default");
+        assert!(EMBEDDING_MODELS
+            .iter()
+            .any(|(id, _)| *id == RagConfig::DEFAULT_EMBEDDING_MODEL_ID));
+
+        rag.set_embedding_model_id("BGESmallENV15");
+        assert_eq!(rag.embedding_model.as_deref(), Some("BGESmallENV15"));
+        assert_eq!(rag.embedding_model_id(), "BGESmallENV15");
+
+        rag.set_embedding_model_id("default");
+        assert_eq!(rag.embedding_model, None);
+        let yaml = serde_yml::to_string(&rag).unwrap();
+        assert!(!yaml.contains("embedding_model"), "{yaml}");
+    }
+
+    #[test]
+    fn switching_a_tool_lists_it_once_while_off() {
+        let mut config = AgentConfig::default();
+        assert!(config.tool_enabled("web_fetch"));
+        config.set_tool_enabled("web_fetch", false);
+        config.set_tool_enabled("web_fetch", false);
+        assert_eq!(config.disabled_tools, ["web_fetch"]);
+        assert!(!config.tool_enabled("web_fetch"));
+        assert!(config.tool_enabled("read_note"));
+
+        config.set_tool_enabled("web_fetch", true);
+        assert!(config.disabled_tools.is_empty());
+        assert!(config.tool_enabled("web_fetch"));
+    }
+
+    #[test]
+    fn the_reasoning_migration_runs_once_and_keeps_a_chosen_effort() {
+        let mut stored: AgentConfig = serde_yml::from_str("reasoning: auto\n").unwrap();
+        assert!(!stored.reasoning_migrated);
+        assert!(stored.migrate_reasoning());
+        assert_eq!(stored.reasoning, ReasoningEffort::Medium);
+        assert!(stored.reasoning_migrated);
+
+        // An auto picked afterwards sticks.
+        stored.reasoning = ReasoningEffort::Auto;
+        assert!(!stored.migrate_reasoning());
+        assert_eq!(stored.reasoning, ReasoningEffort::Auto);
+
+        let mut high: AgentConfig = serde_yml::from_str("reasoning: high\n").unwrap();
+        assert!(high.migrate_reasoning());
+        assert_eq!(high.reasoning, ReasoningEffort::High);
+        assert!(!AgentConfig::default().migrate_reasoning());
     }
 
     #[test]
