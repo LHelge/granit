@@ -13150,7 +13150,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 [[package]]
 name = "zorite-editor"
 version = "0.11.8"
-source = "git+https://github.com/LHelge/zorite-editor?rev=4029133#40291337a237e9a0d8cbd3c61b75e04e9271e536"
+source = "git+https://github.com/LHelge/zorite-editor?rev=656489c#656489c00d6a48f2bf6bd49d18e1ed59128c35db"
 dependencies = [
  "gpui-bidi",
  "gpui-pre",

@@ -32,8 +32,9 @@ strip = true
 
 # The broken-link and link-hover styles (`DiagnosticStyle`,
 # `LinkHoverStyle`, packetThrower/zorite-editor#8 and #9) and inline markup in
-# headings (fork branch `fix/heading-inline`, stacked on them) are not yet in a
-# release: the fork's branch with all three, pinned to its commit. Drop this
-# once a release has them (Bears `bvr`).
+# headings (fork branch `fix/heading-inline`, stacked on them) and labels for
+# aliased wiki links (fork branch `fix/wiki-alias`, stacked on that) are not yet
+# in a release: the fork's top branch, pinned to its commit. Drop this once a
+# release has them (Bears `bvr`).
 [patch.crates-io]
-zorite-editor = { git = "https://github.com/LHelge/zorite-editor", rev = "4029133" }
+zorite-editor = { git = "https://github.com/LHelge/zorite-editor", rev = "656489c" }
