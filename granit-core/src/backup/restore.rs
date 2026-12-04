@@ -6,6 +6,7 @@
 //! renames swap it into place, so a failure at any earlier step (disk
 //! full included) leaves the cave untouched.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
@@ -26,16 +27,15 @@ pub(crate) fn verify_and_decrypt(
     if hex::encode(Sha256::digest(container)) != expected_sha256_hex {
         return Err(BackupError::ChecksumMismatch);
     }
-    let parsed = ParsedContainer::try_from(container)?;
-    if let Some(cached) = cached {
-        if let Some(plaintext) = cached.decrypt(&parsed)? {
-            return Ok(plaintext);
-        }
-    }
-    match passphrase {
-        Some(passphrase) => parsed.decrypt_with_passphrase(passphrase),
-        None => Err(BackupError::PassphraseRequired),
-    }
+    let parsed = ParsedContainer::read(container)?;
+    let mut reader = match (cached.filter(|key| parsed.fits(key)), passphrase) {
+        (Some(key), _) => parsed.open_with_key(key)?,
+        (None, Some(passphrase)) => parsed.open_with_passphrase(passphrase)?,
+        (None, None) => return Err(BackupError::PassphraseRequired),
+    };
+    let mut plaintext = Vec::new();
+    reader.read_to_end(&mut plaintext)?;
+    Ok(plaintext)
 }
 
 /// Unpack into `target`, which must be a nonexistent path or an empty
