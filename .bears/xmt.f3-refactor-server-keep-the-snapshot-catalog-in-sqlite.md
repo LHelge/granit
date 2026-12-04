@@ -1,13 +1,14 @@
 ---
 id: xmt.f3
 title: "refactor(server): keep the snapshot catalog in SQLite"
-status: open
+status: done
 priority: P1
 created: "2026-12-04T17:38:59.680421068Z"
-updated: "2026-12-04T17:38:59.680421068Z"
+updated: "2026-12-04T18:01:55.975829117Z"
 tags:
   - backend
   - ci
+attempts: 1
 ---
 
 ## Summary

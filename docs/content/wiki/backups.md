@@ -35,8 +35,8 @@ fetches it again.
 
 # Setting up a server
 
-The server is designed to be self-hosted: a small Docker Compose stack — postgres for
-the snapshot catalog, an S3-compatible object store, the `granit-server` API, and a
+The server is designed to be self-hosted: a small Docker Compose stack — the
+`granit-server` API with its SQLite snapshot catalog, an S3-compatible object store, and a
 Caddy reverse proxy as the single public entry point — that runs on a home server, a
 NAS, or a VPS. [[backup-server]] covers deploying it, creating API keys, upgrading, and
 what to back up on the server side.

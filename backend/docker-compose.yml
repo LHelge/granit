@@ -1,18 +1,4 @@
 services:
-  postgres:
-    image: postgres:17-alpine
-    environment:
-      POSTGRES_USER: granit
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-granit}
-      POSTGRES_DB: granit
-    volumes:
-      - pgdata:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U granit"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
   rustfs:
     image: rustfs/rustfs:latest
     environment:
@@ -30,12 +16,10 @@ services:
     # wait on — restart until it comes up.
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
       rustfs:
         condition: service_started
     environment:
-      DATABASE_URL: postgres://granit:${POSTGRES_PASSWORD:-granit}@postgres:5432/granit
+      DATA_DIR: /data
       BIND_ADDR: 0.0.0.0:8080
       S3_ENDPOINT: http://rustfs:9000
       # Presigned URLs are signed against this origin. It MUST be the Caddy
@@ -44,6 +28,9 @@ services:
       S3_BUCKET: granit-backups
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-rustfsadmin}
       S3_SECRET_KEY: ${S3_SECRET_KEY:-rustfsadmin}
+    volumes:
+      # The snapshot catalog (granit.db, a SQLite database).
+      - granit-data:/data
 
   caddy:
     image: caddy:2-alpine
@@ -61,7 +48,7 @@ services:
       - backend
 
 volumes:
-  pgdata:
+  granit-data:
   rustfs-data:
   caddy-data:
   caddy-config:

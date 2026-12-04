@@ -24,7 +24,8 @@ pub enum ServerError {
     Conflict(String),
     #[error("{0}")]
     BadRequest(String),
-    /// A required environment variable is missing.
+    /// A required environment variable is missing, or the data directory
+    /// cannot hold the catalog.
     #[error("configuration error: {0}")]
     Config(String),
     #[error("database migration failed: {0}")]

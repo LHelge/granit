@@ -77,17 +77,21 @@ pub async fn create(
         return Err(ServerError::BadRequest("cave_name is empty".to_string()));
     }
 
+    let now = Utc::now();
     let row = sqlx::query_as!(
         BackupRow,
-        r#"INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex)
-           VALUES ($1, $2, $3, $4, $5, $6)
-           RETURNING id, cave_name, size_bytes, sha256_hex, state, created_at, completed_at"#,
+        r#"INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
+                     created_at AS "created_at: DateTime<Utc>",
+                     completed_at AS "completed_at?: DateTime<Utc>""#,
         id,
         auth.api_key_id,
         req.cave_name,
         object_key,
         size_bytes,
         req.sha256_hex,
+        now,
     )
     .fetch_one(&ctx.db)
     .await?;
@@ -126,9 +130,11 @@ pub async fn complete(
                 "uploaded object is missing or its size or checksum does not match".to_string(),
             ));
         }
+        let now = Utc::now();
         sqlx::query!(
-            "UPDATE backups SET state = 'complete', completed_at = now() WHERE id = $1",
+            "UPDATE backups SET state = 'complete', completed_at = $2 WHERE id = $1",
             id,
+            now,
         )
         .execute(&ctx.db)
         .await?;
@@ -136,7 +142,9 @@ pub async fn complete(
 
     let row = sqlx::query_as!(
         BackupRow,
-        r#"SELECT id, cave_name, size_bytes, sha256_hex, state, created_at, completed_at
+        r#"SELECT id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
+                  created_at AS "created_at: DateTime<Utc>",
+                  completed_at AS "completed_at?: DateTime<Utc>"
            FROM backups WHERE id = $1"#,
         id,
     )
@@ -206,7 +214,9 @@ pub async fn list(
 ) -> Result<Json<ListBackupsResponse>, ServerError> {
     let rows = sqlx::query_as!(
         BackupRow,
-        r#"SELECT id, cave_name, size_bytes, sha256_hex, state, created_at, completed_at
+        r#"SELECT id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
+                  created_at AS "created_at: DateTime<Utc>",
+                  completed_at AS "completed_at?: DateTime<Utc>"
            FROM backups WHERE api_key_id = $1 ORDER BY created_at DESC, id"#,
         auth.api_key_id,
     )
@@ -226,32 +236,38 @@ mod tests {
     use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
     use axum::http::{Request, StatusCode};
     use http_body_util::BodyExt;
-    use sqlx::PgPool;
+    use sqlx::SqlitePool;
     use tower::ServiceExt;
 
     use super::*;
     use crate::auth::generate_api_key;
+    use crate::db::open_temp;
     use crate::routes::router;
     use crate::storage::Storage;
 
-    fn test_ctx(pool: PgPool) -> AppCtx {
+    fn test_ctx(pool: SqlitePool) -> AppCtx {
         AppCtx {
             db: pool,
             storage: Arc::new(Storage::stub()),
         }
     }
 
-    async fn insert_key(pool: &PgPool, name: &str) -> (String, Uuid) {
+    async fn insert_key(pool: &SqlitePool, name: &str) -> (String, Uuid) {
         let (token, hash) = generate_api_key();
-        let row = sqlx::query!(
-            "INSERT INTO api_keys (name, key_hash) VALUES ($1, $2) RETURNING id",
+        let id = Uuid::new_v4();
+        let key_hash = hash.as_slice();
+        let now = Utc::now();
+        sqlx::query!(
+            "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES ($1, $2, $3, $4)",
+            id,
             name,
-            &hash[..],
+            key_hash,
+            now,
         )
-        .fetch_one(pool)
+        .execute(pool)
         .await
         .unwrap();
-        (token, row.id)
+        (token, id)
     }
 
     fn create_request(token: &str, cave_name: &str) -> Request<Body> {
@@ -284,8 +300,9 @@ mod tests {
             .unwrap()
     }
 
-    #[sqlx::test]
-    async fn a_request_without_a_key_is_unauthorized(pool: PgPool) {
+    #[tokio::test]
+    async fn a_request_without_a_key_is_unauthorized() {
+        let (_dir, pool) = open_temp().await;
         let no_auth = Request::builder()
             .method("GET")
             .uri("/api/v1/backups")
@@ -295,8 +312,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
-    #[sqlx::test]
-    async fn an_unknown_key_is_unauthorized(pool: PgPool) {
+    #[tokio::test]
+    async fn an_unknown_key_is_unauthorized() {
+        let (_dir, pool) = open_temp().await;
         let response = router(test_ctx(pool))
             .oneshot(list_request("grnt_not-a-real-token"))
             .await
@@ -304,10 +322,12 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
-    #[sqlx::test]
-    async fn a_revoked_key_is_unauthorized(pool: PgPool) {
+    #[tokio::test]
+    async fn a_revoked_key_is_unauthorized() {
+        let (_dir, pool) = open_temp().await;
         let (token, id) = insert_key(&pool, "revoked").await;
-        sqlx::query!("UPDATE api_keys SET revoked_at = now() WHERE id = $1", id)
+        let now = Utc::now();
+        sqlx::query!("UPDATE api_keys SET revoked_at = $2 WHERE id = $1", id, now)
             .execute(&pool)
             .await
             .unwrap();
@@ -318,8 +338,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
-    #[sqlx::test]
-    async fn create_returns_pending_record_with_upload_url(pool: PgPool) {
+    #[tokio::test]
+    async fn create_returns_pending_record_with_upload_url() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token, key_id) = insert_key(&pool, "laptop").await;
 
@@ -340,8 +361,9 @@ mod tests {
         assert!(created.upload_expires_at > Utc::now());
     }
 
-    #[sqlx::test]
-    async fn complete_verifies_size_and_is_idempotent(pool: PgPool) {
+    #[tokio::test]
+    async fn complete_verifies_size_and_is_idempotent() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token, _) = insert_key(&pool, "laptop").await;
 
@@ -405,8 +427,9 @@ mod tests {
         assert_eq!(again.completed_at, info.completed_at);
     }
 
-    #[sqlx::test]
-    async fn create_rejects_invalid_upload_constraints(pool: PgPool) {
+    #[tokio::test]
+    async fn create_rejects_invalid_upload_constraints() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token, _) = insert_key(&pool, "laptop").await;
         for (size, digest) in [
@@ -439,8 +462,9 @@ mod tests {
         assert_eq!(count, 0);
     }
 
-    #[sqlx::test]
-    async fn download_presigns_complete_backups_only(pool: PgPool) {
+    #[tokio::test]
+    async fn download_presigns_complete_backups_only() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token, key_id) = insert_key(&pool, "laptop").await;
 
@@ -505,8 +529,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
-    #[sqlx::test]
-    async fn delete_removes_pending_and_complete_rows_but_not_foreign_ones(pool: PgPool) {
+    #[tokio::test]
+    async fn delete_removes_pending_and_complete_rows_but_not_foreign_ones() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token, _) = insert_key(&pool, "laptop").await;
 
@@ -539,11 +564,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        let remaining = sqlx::query!("SELECT count(*) AS n FROM backups")
+        let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM backups")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(remaining.n, Some(0));
+        assert_eq!(remaining, 0);
 
         // Deleting it again → 404 (row already gone).
         let response = router(ctx)
@@ -553,8 +578,9 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
-    #[sqlx::test]
-    async fn list_is_scoped_to_the_authenticated_key(pool: PgPool) {
+    #[tokio::test]
+    async fn list_is_scoped_to_the_authenticated_key() {
+        let (_dir, pool) = open_temp().await;
         let ctx = test_ctx(pool.clone());
         let (token_a, _) = insert_key(&pool, "laptop").await;
         let (token_b, _) = insert_key(&pool, "desktop").await;
@@ -578,5 +604,70 @@ mod tests {
         let listed: ListBackupsResponse = json_body(response).await;
         assert_eq!(listed.backups.len(), 1);
         assert_eq!(listed.backups[0].cave_name, "cave-a");
+    }
+
+    #[tokio::test]
+    async fn list_returns_the_newest_backup_first_with_utc_timestamps() {
+        let (_dir, pool) = open_temp().await;
+        let ctx = test_ctx(pool.clone());
+        let (token, _) = insert_key(&pool, "laptop").await;
+        for cave in ["older", "newer"] {
+            let response = router(ctx.clone())
+                .oneshot(create_request(&token, cave))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+        }
+
+        let response = router(ctx).oneshot(list_request(&token)).await.unwrap();
+        let listed: ListBackupsResponse = json_body(response).await;
+        let caves: Vec<_> = listed
+            .backups
+            .iter()
+            .map(|b| b.cave_name.as_str())
+            .collect();
+        assert_eq!(caves, ["newer", "older"]);
+        assert!(listed.backups[0].created_at > listed.backups[1].created_at);
+        assert!(listed.backups[0].created_at <= Utc::now());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_creates_and_completes_all_succeed() {
+        let (_dir, pool) = open_temp().await;
+        let ctx = test_ctx(pool.clone());
+        let (token, _) = insert_key(&pool, "laptop").await;
+        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
+
+        let tasks: Vec<_> = (0..16)
+            .map(|n| {
+                let ctx = ctx.clone();
+                let token = token.clone();
+                tokio::spawn(async move {
+                    let response = router(ctx.clone())
+                        .oneshot(create_request(&token, &format!("cave-{n}")))
+                        .await
+                        .unwrap();
+                    assert_eq!(response.status(), StatusCode::OK);
+                    let created: CreateBackupResponse = json_body(response).await;
+                    let complete = Request::builder()
+                        .method("POST")
+                        .uri(format!("/api/v1/backups/{}/complete", created.backup.id))
+                        .header(AUTHORIZATION, format!("Bearer {token}"))
+                        .body(Body::empty())
+                        .unwrap();
+                    router(ctx).oneshot(complete).await.unwrap().status()
+                })
+            })
+            .collect();
+        for task in tasks {
+            assert_eq!(task.await.unwrap(), StatusCode::OK);
+        }
+
+        let complete: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM backups WHERE state = 'complete'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(complete, 16);
     }
 }

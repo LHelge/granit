@@ -35,15 +35,16 @@ impl FromRequestParts<AppCtx> for AuthedKey {
             .ok_or(ServerError::Unauthorized)?;
 
         let hash = hash_token(token);
-        let row = sqlx::query!(
-            "SELECT id FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL",
-            &hash[..],
+        let key_hash = hash.as_slice();
+        let id = sqlx::query_scalar!(
+            r#"SELECT id AS "id: Uuid" FROM api_keys WHERE key_hash = $1 AND revoked_at IS NULL"#,
+            key_hash,
         )
         .fetch_optional(&ctx.db)
         .await?;
 
-        match row {
-            Some(row) => Ok(AuthedKey { api_key_id: row.id }),
+        match id {
+            Some(api_key_id) => Ok(AuthedKey { api_key_id }),
             None => Err(ServerError::Unauthorized),
         }
     }

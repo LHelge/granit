@@ -72,24 +72,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_PASSWORD: granit
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-
     env:
-      # Compilation uses the committed .sqlx offline data; only the
-      # #[sqlx::test] databases need the live service container.
+      # Compilation uses the committed .sqlx offline data; the tests open
+      # SQLite catalogs in temporary directories, so no service is needed.
       SQLX_OFFLINE: "true"
-      DATABASE_URL: postgres://postgres:granit@localhost:5432/postgres
 
     steps:
       - uses: actions/checkout@v6

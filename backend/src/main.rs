@@ -1,14 +1,15 @@
 //! `granit-server`: the self-hosted backup server and its operator CLI.
 //!
 //! Without a subcommand (or with `serve`) it reads its configuration from the
-//! environment, connects to Postgres and applies pending migrations, makes
-//! sure the bucket exists and serves the HTTP API. The other subcommands
-//! manage API keys against the same database and exit. Logging goes through
+//! environment, opens the SQLite catalog in `DATA_DIR` and applies pending
+//! migrations, makes sure the bucket exists and serves the HTTP API. The
+//! other subcommands manage API keys in the same catalog and exit. Logging goes through
 //! `tracing`, filtered by `RUST_LOG` (default `granit_server=info`).
 
 mod auth;
 mod cli;
 mod config;
+mod db;
 mod error;
 mod routes;
 mod storage;
@@ -16,11 +17,10 @@ mod storage;
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
+use sqlx::SqlitePool;
 use uuid::Uuid;
 
-use crate::config::ServerConfig;
+use crate::config::{DataDir, ServerConfig};
 use crate::error::ServerError;
 use crate::routes::AppCtx;
 use crate::storage::Storage;
@@ -52,20 +52,14 @@ enum Command {
     },
 }
 
-async fn connect_pool() -> Result<PgPool, ServerError> {
-    let database_url = std::env::var("DATABASE_URL")
-        .map_err(|_| ServerError::Config("DATABASE_URL is not set".to_string()))?;
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&database_url)
-        .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    Ok(pool)
+/// The catalog of `DATA_DIR`, for the CLI subcommands.
+async fn open_catalog() -> Result<SqlitePool, ServerError> {
+    db::open(&DataDir::from_env()).await
 }
 
 async fn serve() -> Result<(), ServerError> {
     let config = ServerConfig::from_env()?;
-    let pool = connect_pool().await?;
+    let pool = db::open(&config.data_dir).await?;
 
     let storage = Arc::new(Storage::new(&config.s3));
     storage.ensure_bucket().await?;
@@ -87,9 +81,9 @@ async fn serve() -> Result<(), ServerError> {
 async fn run(args: Args) -> Result<(), ServerError> {
     match args.command.unwrap_or(Command::Serve) {
         Command::Serve => serve().await,
-        Command::CreateKey { name } => cli::create_key(&connect_pool().await?, &name).await,
-        Command::ListKeys => cli::list_keys(&connect_pool().await?).await,
-        Command::RevokeKey { id } => cli::revoke_key(&connect_pool().await?, id).await,
+        Command::CreateKey { name } => cli::create_key(&open_catalog().await?, &name).await,
+        Command::ListKeys => cli::list_keys(&open_catalog().await?).await,
+        Command::RevokeKey { id } => cli::revoke_key(&open_catalog().await?, id).await,
     }
 }
 
