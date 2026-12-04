@@ -1,29 +1,37 @@
-//! `granit-server`: the self-hosted backup server and its operator CLI.
+//! `granit-server`: the self-hosted backup server.
 //!
 //! Without a subcommand (or with `serve`) it reads its configuration from the
-//! environment, connects to Postgres and applies pending migrations, makes
-//! sure the bucket exists and serves the HTTP API. The other subcommands
-//! manage API keys against the same database and exit. Logging goes through
-//! `tracing`, filtered by `RUST_LOG` (default `granit_server=info`).
+//! environment, opens the SQLite catalog in `DATA_DIR` and applies pending
+//! migrations, opens the archive store beside it and serves the HTTP API and
+//! the web UI, until SIGTERM or SIGINT stops it (see [`shutdown`]); a stop
+//! closes the catalog and exits with status 0. API keys are managed by
+//! their owners in the web UI. Logging
+//! goes through `tracing`, filtered by `RUST_LOG` (default
+//! `granit_server=info`).
 
 mod auth;
-mod cli;
+mod backups;
 mod config;
+mod db;
 mod error;
+mod github;
 mod routes;
+mod secret;
+mod shutdown;
 mod storage;
+mod web;
 
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use sqlx::postgres::PgPoolOptions;
-use sqlx::PgPool;
-use uuid::Uuid;
 
 use crate::config::ServerConfig;
 use crate::error::ServerError;
+use crate::github::GitHub;
 use crate::routes::AppCtx;
+use crate::shutdown::{Shutdown, GRACE_PERIOD};
 use crate::storage::Storage;
+use crate::web::WebConfig;
 
 /// Granit cave backup server.
 #[derive(Parser)]
@@ -37,59 +45,60 @@ struct Args {
 enum Command {
     /// Run the HTTP server (default).
     Serve,
-    /// Create a new API key and print its token once.
-    CreateKey {
-        /// Human-readable key name, e.g. the machine it belongs to.
-        #[arg(long)]
-        name: String,
-    },
-    /// List all API keys.
-    ListKeys,
-    /// Revoke an API key's token and print a replacement, preserving backup access.
-    RevokeKey {
-        #[arg(long)]
-        id: Uuid,
-    },
-}
-
-async fn connect_pool() -> Result<PgPool, ServerError> {
-    let database_url = std::env::var("DATABASE_URL")
-        .map_err(|_| ServerError::Config("DATABASE_URL is not set".to_string()))?;
-    let pool = PgPoolOptions::new()
-        .max_connections(5)
-        .connect(&database_url)
-        .await?;
-    sqlx::migrate!("./migrations").run(&pool).await?;
-    Ok(pool)
 }
 
 async fn serve() -> Result<(), ServerError> {
+    // First, so that a stop requested while the server starts is not lost.
+    let mut shutdown = Shutdown::on_signals().map_err(ServerError::Signals)?;
     let config = ServerConfig::from_env()?;
-    let pool = connect_pool().await?;
+    let pool = db::open(&config.data_dir).await?;
 
-    let storage = Arc::new(Storage::new(&config.s3));
-    storage.ensure_bucket().await?;
+    let storage = Arc::new(Storage::open(&config.data_dir, config.public_origin.clone()).await?);
 
-    let router = routes::router(AppCtx { db: pool, storage });
+    let github = GitHub::new(&config.github)
+        .map_err(|err| ServerError::Config(format!("cannot set up sign-in: {err}")))?;
+    if config.github.allowed_users.is_empty() {
+        tracing::warn!("GITHUB_ALLOWED_USERS is empty or not set: no one can sign in");
+    }
+    let web = Arc::new(WebConfig {
+        github,
+        allowed_users: config.github.allowed_users.clone(),
+        origin: config.public_origin.clone(),
+    });
+
+    let router = routes::router(AppCtx {
+        db: pool.clone(),
+        storage,
+        web,
+    });
+    if let Some(signal) = shutdown.requested() {
+        tracing::info!("{signal} received while starting: stopping before serving");
+        pool.close().await;
+        return Ok(());
+    }
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
         .map_err(|source| ServerError::Bind {
             addr: config.bind_addr.clone(),
             source,
         })?;
-    tracing::info!("listening on {}", config.bind_addr);
-    axum::serve(listener, router)
-        .await
-        .map_err(ServerError::Serve)?;
+    tracing::info!(
+        "listening on {}, public origin {}",
+        config.bind_addr,
+        config.public_origin.as_str()
+    );
+    let served = shutdown.serve(listener, router, GRACE_PERIOD).await;
+    // Closing the last connection checkpoints the WAL into the catalog. It
+    // waits for connections still checked out, which no handler holds for
+    // longer than a query.
+    pool.close().await;
+    served.map_err(ServerError::Serve)?;
     Ok(())
 }
 
 async fn run(args: Args) -> Result<(), ServerError> {
     match args.command.unwrap_or(Command::Serve) {
         Command::Serve => serve().await,
-        Command::CreateKey { name } => cli::create_key(&connect_pool().await?, &name).await,
-        Command::ListKeys => cli::list_keys(&connect_pool().await?).await,
-        Command::RevokeKey { id } => cli::revoke_key(&connect_pool().await?, id).await,
     }
 }
 

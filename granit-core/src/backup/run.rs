@@ -111,12 +111,38 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await?
 }
 
-/// The snapshot name of a cave: its directory name.
-fn cave_name(cave_path: &Path) -> String {
-    cave_path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "cave".to_string())
+/// The name a cave's snapshots carry ([`BackupInfo::cave_name`]): its folder
+/// name, as [`CoreState::backup_now`] sends it. Snapshots have no other
+/// identity, so two caves with the same folder name are not told apart, and
+/// a renamed folder no longer matches its older snapshots.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BackupCaveName(String);
+
+impl BackupCaveName {
+    /// Whether `snapshot` was taken of a cave with this name. Names compare
+    /// exactly, case included.
+    pub fn matches(&self, snapshot: &BackupInfo) -> bool {
+        self.0 == snapshot.cave_name
+    }
+}
+
+impl From<&Path> for BackupCaveName {
+    /// The last component of the cave's path (trailing separators do not
+    /// count), or `cave` for a path that has none.
+    fn from(cave_path: &Path) -> Self {
+        Self(
+            cave_path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "cave".to_string()),
+        )
+    }
+}
+
+impl std::fmt::Display for BackupCaveName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
 }
 
 /// Pack, encrypt and upload the cave at `cave_path` through `api`.
@@ -150,7 +176,7 @@ async fn backup_cave<A: BackupApi>(
     progress(BackupStage::Uploading);
     let created = api
         .create_backup(&CreateBackupRequest {
-            cave_name: cave_name(cave_path),
+            cave_name: BackupCaveName::from(cave_path).to_string(),
             size_bytes: container.len() as u64,
             sha256_hex,
         })
@@ -180,6 +206,13 @@ impl CoreState {
             return Err(BackupError::NotConfigured);
         }
         Ok(config)
+    }
+
+    /// The name the open cave's snapshots carry, to tell them from other
+    /// caves' snapshots on the same backend; `None` with no cave open.
+    pub fn backup_cave_name(&self) -> Option<BackupCaveName> {
+        self.active_cave_path()
+            .map(|path| BackupCaveName::from(path.as_path()))
     }
 
     /// Whether the open cave has a cached backup key (a passphrase is set).
@@ -862,6 +895,64 @@ mod tests {
             state.backup_credentials(None).unwrap().api_key,
             secret("grnt_saved")
         );
+    }
+
+    /// A listed snapshot of a cave named `cave_name`.
+    fn snapshot_named(cave_name: &str) -> BackupInfo {
+        BackupInfo {
+            id: Uuid::nil(),
+            cave_name: cave_name.into(),
+            size_bytes: 0,
+            sha256_hex: String::new(),
+            state: BackupState::Complete,
+            created_at: Utc::now(),
+            completed_at: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_open_cave_matches_its_own_snapshots() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state) = open_cave(parent.path(), "notes", "# A\n");
+        let api = FakeApi::default();
+        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let name = state.backup_cave_name().unwrap();
+        assert!(name.matches(&info));
+        assert_eq!(name.to_string(), "notes");
+    }
+
+    #[test]
+    fn another_caves_snapshot_does_not_match() {
+        let parent = tempfile::tempdir().unwrap();
+        let (_, state) = open_cave(parent.path(), "notes", "# A\n");
+        let name = state.backup_cave_name().unwrap();
+        assert!(!name.matches(&snapshot_named("work")));
+    }
+
+    #[test]
+    fn a_name_that_differs_only_in_case_does_not_match() {
+        let name = BackupCaveName::from(Path::new("/home/me/Notes"));
+        assert!(!name.matches(&snapshot_named("notes")));
+        assert!(name.matches(&snapshot_named("Notes")));
+    }
+
+    #[test]
+    fn trailing_separators_do_not_change_the_name() {
+        let name = BackupCaveName::from(Path::new("/home/me/notes//"));
+        assert!(name.matches(&snapshot_named("notes")));
+    }
+
+    #[test]
+    fn a_snapshot_with_an_empty_cave_name_matches_no_cave() {
+        let name = BackupCaveName::from(Path::new("/home/me/notes"));
+        assert!(!name.matches(&snapshot_named("")));
+        assert!(!BackupCaveName::from(Path::new("/")).matches(&snapshot_named("")));
+    }
+
+    #[test]
+    fn with_no_cave_open_there_is_no_cave_name() {
+        let state = CoreState::new(AppConfig::default());
+        assert_eq!(state.backup_cave_name(), None);
     }
 
     /// A core with an empty cave open, which has no cached key.

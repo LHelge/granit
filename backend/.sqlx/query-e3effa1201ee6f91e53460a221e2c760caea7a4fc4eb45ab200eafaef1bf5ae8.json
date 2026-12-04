@@ -1,0 +1,26 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT size_bytes, state FROM backups WHERE id = $1 AND user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "name": "size_bytes",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "state",
+        "ordinal": 1,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false
+    ]
+  },
+  "hash": "e3effa1201ee6f91e53460a221e2c760caea7a4fc4eb45ab200eafaef1bf5ae8"
+}

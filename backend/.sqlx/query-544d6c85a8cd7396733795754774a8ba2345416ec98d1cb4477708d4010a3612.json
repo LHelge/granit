@@ -1,0 +1,38 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT u.github_id AS \"github_id!: i64\", u.login AS \"login!\", u.name,\n                      s.expires_at AS \"expires_at!: DateTime<Utc>\"\n               FROM sessions s JOIN users u ON u.github_id = s.user_id\n               WHERE s.token_hash = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "github_id!: i64",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "login!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "name",
+        "ordinal": 2,
+        "type_info": "Text"
+      },
+      {
+        "name": "expires_at!: DateTime<Utc>",
+        "ordinal": 3,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "544d6c85a8cd7396733795754774a8ba2345416ec98d1cb4477708d4010a3612"
+}

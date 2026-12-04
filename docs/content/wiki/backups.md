@@ -6,7 +6,7 @@ tags: [backup, encryption, server, reference]
 
 Granit can back up a whole cave to a self-hosted backup server. Each backup is a full
 snapshot: the cave is packed into a compressed archive, encrypted on your machine, and
-uploaded to the server's object store. The server only ever sees ciphertext — the
+uploaded to the server. The server only ever sees ciphertext — the
 encryption passphrase and key never leave your machine. Any snapshot can be
 [[#restoring-a-snapshot|restored]] from the app, into a new folder or over the current
 cave, including onto a machine that has never seen the cave before. Snapshots are kept
@@ -26,7 +26,7 @@ When you press **Back up now** (in **Settings → Backup**), Granit:
    archive header, so a future restore needs only the passphrase and the archive —
    nothing from the original machine.
 3. Registers the snapshot with the backup server and uploads the encrypted archive
-   directly to its object store via a time-limited upload URL.
+   to it through a time-limited upload link.
 
 While it runs, the current stage is shown next to the button. Existing snapshots are listed in the
 **Snapshots** group at the bottom of the Backup page, newest first, with their size and
@@ -35,10 +35,9 @@ fetches it again.
 
 # Setting up a server
 
-The server is designed to be self-hosted: a small Docker Compose stack — postgres for
-the snapshot catalog, an S3-compatible object store, the `granit-server` API, and a
-Caddy reverse proxy as the single public entry point — that runs on a home server, a
-NAS, or a VPS. [[backup-server]] covers deploying it, creating API keys, upgrading, and
+The server is designed to be self-hosted: a single `granit-server` container that keeps
+its snapshot catalog and the encrypted archives in one data volume, and runs on a home
+server, a NAS, or a VPS. [[backup-server]] covers deploying it, creating API keys, upgrading, and
 what to back up on the server side.
 
 # Configuring a cave {#configuring-a-cave}
@@ -46,7 +45,8 @@ what to back up on the server side.
 In **Settings → Backup**:
 
 - **Backend URL** — the public origin of your server, e.g. `https://backup.example.com`.
-- **API key** — the token created above.
+- **API key** — a `grnt_…` token, created for this computer on the server's **Keys** page
+  (see [[backup-server#managing-api-keys]]).
 - **Encryption passphrase** — set once per cave (minimum 8 characters), typed twice.
   Pressing **Set** (**Change** once a key exists) derives the encryption key and caches
   it in `.granit/backup.key`, so routine backups never prompt for the passphrase.
@@ -81,6 +81,21 @@ with two targets:
   are saved before the restore starts, and the open note cannot be edited until the
   restore is done.
 
+## Several caves on one server {#several-caves}
+
+The snapshot list shows the snapshots of every cave backed up with your API keys, each
+with the name of the cave it was taken of: the cave's folder name. Snapshots of other
+caves than the open one are dimmed. **Replace current cave…** on one of them still
+works, but its dialog names both caves and says that the open cave will be replaced by
+a different cave's content; confirm only if that is what you want. **Restore to new
+folder…** never warns, since it replaces nothing.
+
+The folder name is the only thing that ties a snapshot to a cave, so two caves in
+folders of the same name are not told apart, and after renaming a cave's folder its
+older snapshots count as another cave's.
+
+## Before and after a restore
+
 Neither restore starts while changes of the agent wait for
 [[ai-agent#reviewing-edits|review]]: keep or reject them first.
 
@@ -97,8 +112,8 @@ derives everything else from the archive itself.
 
 ## Restoring on a fresh machine {#disaster-restore}
 
-If the machine is lost, everything needed for recovery is the backend URL, the API key,
-and the passphrase. With no cave open, as on a fresh install, the main area offers **Restore from backup…**: enter the backend URL and API key
+If the machine is lost, everything needed for recovery is the backend URL, an API key
+(the old one, or a new one created on the server's Keys page), and the passphrase. With no cave open, as on a fresh install, the main area offers **Restore from backup…**: enter the backend URL and API key
 (used for this restore only, never saved), press **List snapshots**, choose **Restore…**
 on a complete one, pick an empty target folder with **Choose folder…**, enter the
 passphrase, and press **Restore**. The restored cave opens when the restore finishes,

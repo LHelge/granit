@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+
+{% block title %}API keys{% endblock %}
+
+{% block content %}
+<h1>API keys</h1>
+<p class="muted">
+    Granit uses an API key to back up to this server and restore from it.
+    Create one key for each computer, and enter it in Granit under
+    <strong>Settings → Backup</strong>. Every key of yours reaches all of your
+    backups; revoking a key only stops that key.
+</p>
+
+{#- htmx takes this section out of the page the forms get back. -#}
+<section id="keys" class="keys">
+    {%- if let Some(new_key) = new_key %}
+    <div class="panel token-panel" role="status">
+        <h2>Your new key “{{ new_key.name }}”</h2>
+        <p>
+            Copy it into Granit now. <strong>It will not be shown again</strong>:
+            the server keeps only a hash of it. If you lose it, create a new key
+            and revoke this one.
+        </p>
+        <div class="token-row">
+            <code class="token" id="new-token">{{ new_key.token.expose() }}</code>
+            <button type="button" class="btn btn-primary" data-copy="new-token" hidden>Copy</button>
+        </div>
+    </div>
+    {%- endif %}
+
+    <form class="panel create-key" method="post" action="/keys"
+          hx-post="/keys" hx-target="#keys" hx-select="#keys" hx-swap="outerHTML">
+        <label for="key-name">New key</label>
+        <div class="field-row">
+            <input id="key-name" name="name" type="text" value="{{ name }}"
+                   maxlength="{{ max_name_chars }}" required autocomplete="off"
+                   placeholder="The computer it is for, such as “laptop”"
+                   {%- if error.is_some() %} aria-invalid="true" aria-describedby="key-name-error"{% endif %}>
+            <button type="submit" class="btn btn-primary">Create key</button>
+        </div>
+        {%- if let Some(error) = error %}
+        <p class="field-error" id="key-name-error">{{ error }}</p>
+        {%- endif %}
+    </form>
+
+    {%- if keys.is_empty() %}
+    <p class="muted">You have no API keys yet.</p>
+    {%- else %}
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Name</th>
+                    <th scope="col">Created</th>
+                    <th scope="col">Last used</th>
+                    <th scope="col">State</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+            </thead>
+            <tbody>
+                {%- for key in keys %}
+                <tr{% if key.is_revoked() %} class="revoked"{% endif %}>
+                    <td>{{ key.name }}</td>
+                    <td><time datetime="{{ key.created_at.to_rfc3339() }}">{{ key.created_at.format("%Y-%m-%d %H:%M") }}</time></td>
+                    <td>
+                        {%- if let Some(at) = key.last_used_at -%}
+                        <time datetime="{{ at.to_rfc3339() }}">{{ at.format("%Y-%m-%d %H:%M") }}</time>
+                        {%- else -%}
+                        <span class="muted">Never</span>
+                        {%- endif -%}
+                    </td>
+                    <td>
+                        {%- if let Some(at) = key.revoked_at -%}
+                        <span class="badge badge-revoked" title="{{ at.format("%Y-%m-%d %H:%M") }} UTC">Revoked</span>
+                        {%- else -%}
+                        <span class="badge badge-active">Active</span>
+                        {%- endif -%}
+                    </td>
+                    <td class="actions">
+                        {%- if !key.is_revoked() %}
+                        <form method="get" action="/keys/{{ key.id }}/revoke"
+                              hx-post="/keys/{{ key.id }}/revoke"
+                              hx-confirm="Revoke the key “{{ key.name }}”? Granit on the computer that uses it can no longer back up or restore with it. Your backups stay."
+                              hx-target="#keys" hx-select="#keys" hx-swap="outerHTML">
+                            <button type="submit" class="btn btn-ghost btn-small">Revoke</button>
+                        </form>
+                        {%- endif %}
+                    </td>
+                </tr>
+                {%- endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="muted small">Times are UTC. The last use is updated at most every few minutes.</p>
+    {%- endif %}
+</section>
+{% endblock %}

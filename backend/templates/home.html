@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block title %}Home{% endblock %}
+
+{% block content %}
+{% if let Some(user) = chrome.user %}
+<h1>Hello, {{ user.display_name() }}</h1>
+{% endif %}
+<p class="muted">
+    You are signed in to this Granit backup server. Granit backs up to it with
+    an API key, one for each computer.
+</p>
+
+<div class="overview">
+    <section class="panel">
+        <h2><a href="/backups">Backups</a></h2>
+        {%- if let Some(latest) = latest %}
+        <p>{{ backups }}.</p>
+        <p class="muted small">
+            Latest: “{{ latest.cave_name }}”,
+            <time datetime="{{ latest.created_at.to_rfc3339() }}">{{ latest.created_at.format("%Y-%m-%d %H:%M") }} UTC</time>.
+        </p>
+        {%- else %}
+        <p class="muted">No snapshots yet.</p>
+        {%- endif %}
+    </section>
+    <section class="panel">
+        <h2><a href="/keys">Keys</a></h2>
+        {%- if active_keys == 0 %}
+        <p class="muted">No active keys. Create one for each computer that backs up here.</p>
+        {%- else if active_keys == 1 %}
+        <p>1 active key.</p>
+        {%- else %}
+        <p>{{ active_keys }} active keys.</p>
+        {%- endif %}
+    </section>
+</div>
+{% endblock %}

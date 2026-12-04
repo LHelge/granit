@@ -1,4 +1,15 @@
-.git
-target
-docs
+# The build context of backend/Dockerfile is the repository root, of which it
+# needs only the workspace's manifests and crate sources: an allowlist, so that
+# build output (target/ runs to gigabytes, in every worktree under .claude/
+# too), the history and anything else local stays out of the context. The docs
+# image builds with docs/ as its context, which this file does not apply to.
+*
+!Cargo.toml
+!Cargo.lock
+!backend
+!granit-api
+!granit-app
+!granit-core
+!granit-types
+**/target
 granit-app/resources

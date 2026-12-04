@@ -1,0 +1,478 @@
+/* The backup server's web UI. Colours, radii and type scale are the docs
+   site's (pebble theme: Catppuccin Latte in light, Mocha in dark), copied
+   here so the server loads nothing from elsewhere. One accent: --primary. */
+
+:root {
+    color-scheme: light dark;
+
+    --base-100: #eff1f5;
+    --base-200: #e6e9ef;
+    --base-content: #4c4f69;
+    --content-muted: #6c6f85;
+    --content-faint: #9ca0b0;
+    --primary: #8839ef;
+    --primary-content: #eff1f5;
+    --neutral: #ccd0da;
+    --neutral-strong: #bcc0cc;
+    --error: #d20f39;
+
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    --radius: 0.75rem;
+    --radius-sm: 0.4rem;
+    --column-width: 48rem;
+    --header-height: 3.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --base-100: #1e1e2e;
+        --base-200: #181825;
+        --base-content: #cdd6f4;
+        --content-muted: #a6adc8;
+        --content-faint: #6c7086;
+        --primary: #cba6f7;
+        --primary-content: #11111b;
+        --neutral: #313244;
+        --neutral-strong: #45475a;
+        --error: #f38ba8;
+    }
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+/* `hidden` must win over a component's own `display` (such as `.btn`). */
+[hidden] {
+    display: none !important;
+}
+
+body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.7;
+    color: var(--base-content);
+    background: var(--base-100);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    font-weight: 650;
+}
+
+h1 { font-size: 2rem; margin: 0 0 1rem; }
+h2 { font-size: 1.45rem; margin-top: 2.25rem; }
+h3 { font-size: 1.15rem; margin-top: 1.75rem; }
+
+a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: var(--neutral);
+    padding: 0.12em 0.4em;
+    border-radius: var(--radius-sm);
+}
+
+/* ---------- Top bar ---------- */
+
+.top-bar {
+    background: var(--base-200);
+    border-bottom: 1px solid var(--neutral);
+}
+
+.top-bar-inner {
+    max-width: var(--column-width);
+    min-height: var(--header-height);
+    margin: 0 auto;
+    padding: 0.5rem 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--base-content);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: -0.01em;
+}
+
+.brand:hover {
+    text-decoration: none;
+}
+
+.brand-logo {
+    display: block;
+}
+
+.site-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: 1;
+}
+
+.site-nav a {
+    color: var(--content-muted);
+    font-size: 0.95rem;
+    font-weight: 500;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+}
+
+.site-nav a:hover,
+.site-nav a[aria-current="page"] {
+    color: var(--base-content);
+    background: var(--neutral);
+    text-decoration: none;
+}
+
+.account {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-left: auto;
+}
+
+.account form {
+    margin: 0;
+}
+
+.user-name {
+    color: var(--content-muted);
+    font-size: 0.95rem;
+}
+
+/* ---------- Main column ---------- */
+
+.content {
+    max-width: var(--column-width);
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem 4rem;
+}
+
+.muted {
+    color: var(--content-muted);
+}
+
+.panel {
+    background: var(--base-200);
+    border: 1px solid var(--neutral);
+    border-radius: var(--radius);
+    padding: 1.4rem 1.6rem;
+}
+
+.centered {
+    max-width: 32rem;
+    margin: 2rem auto 0;
+    text-align: center;
+}
+
+.notice {
+    border-left: 3px solid var(--primary);
+    background: color-mix(in srgb, var(--primary) 9%, var(--base-200));
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 1rem;
+    text-align: left;
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    padding: 0.55rem 1.3rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+
+.btn:hover {
+    text-decoration: none;
+}
+
+.btn-primary {
+    background: var(--primary);
+    color: var(--primary-content);
+}
+
+.btn-primary:hover {
+    background: color-mix(in srgb, var(--primary) 88%, white);
+}
+
+.btn-ghost {
+    background: transparent;
+    color: var(--base-content);
+    border-color: var(--neutral-strong);
+}
+
+.btn-ghost:hover {
+    border-color: var(--primary);
+    background: var(--neutral);
+}
+
+.top-bar .btn {
+    padding: 0.3rem 0.9rem;
+}
+
+.btn-small {
+    font-size: 0.85rem;
+    padding: 0.25rem 0.85rem;
+}
+
+.btn-danger {
+    background: var(--error);
+    color: var(--base-100);
+}
+
+.btn-danger:hover {
+    background: color-mix(in srgb, var(--error) 88%, white);
+}
+
+.btn:focus-visible,
+a:focus-visible,
+input:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+.button-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.75rem;
+    margin: 0;
+}
+
+.small {
+    font-size: 0.88rem;
+}
+
+.visually-hidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+/* ---------- Forms ---------- */
+
+label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 0.4rem;
+}
+
+input[type="text"] {
+    font: inherit;
+    color: var(--base-content);
+    background: var(--base-100);
+    border: 1px solid var(--neutral-strong);
+    border-radius: var(--radius-sm);
+    padding: 0.5rem 0.75rem;
+    min-width: 0;
+}
+
+input[aria-invalid="true"] {
+    border-color: var(--error);
+}
+
+.field-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+}
+
+.field-row input {
+    flex: 1 1 16rem;
+}
+
+.field-error {
+    color: var(--error);
+    margin: 0.5rem 0 0;
+}
+
+/* ---------- Keys page ---------- */
+
+.keys > * + * {
+    margin-top: 1.5rem;
+}
+
+.token-panel {
+    border-color: var(--primary);
+}
+
+.token-panel h2 {
+    margin-top: 0;
+}
+
+.token-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+}
+
+/* The new token: large, monospace, and selected whole by one click. */
+.token {
+    flex: 1 1 20rem;
+    display: block;
+    font-size: 1rem;
+    padding: 0.6rem 0.8rem;
+    background: var(--base-100);
+    border: 1px solid var(--neutral-strong);
+    overflow-wrap: anywhere;
+    user-select: all;
+    -webkit-user-select: all;
+}
+
+/* ---------- Backups page ---------- */
+
+.backups > * + * {
+    margin-top: 1rem;
+}
+
+.summary {
+    margin-bottom: 0;
+}
+
+.empty-state {
+    margin: 0;
+}
+
+/* The heading row of one cave's snapshots. */
+.table tr.cave th {
+    color: var(--base-content);
+    font-size: 0.95rem;
+    padding-top: 1.25rem;
+    border-bottom-color: var(--neutral-strong);
+}
+
+.table tbody:first-of-type tr.cave th {
+    padding-top: 0.55rem;
+}
+
+.table tr.cave .muted {
+    font-weight: 400;
+}
+
+/* ---------- Home page ---------- */
+
+.overview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin-top: 1.5rem;
+}
+
+.overview h2 {
+    margin-top: 0;
+    font-size: 1.15rem;
+}
+
+.overview p {
+    margin: 0.5rem 0 0;
+}
+
+/* ---------- Tables ---------- */
+
+.table-wrap {
+    overflow-x: auto;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.95rem;
+}
+
+.table th,
+.table td {
+    text-align: left;
+    padding: 0.55rem 0.75rem;
+    border-bottom: 1px solid var(--neutral);
+    vertical-align: middle;
+}
+
+.table th {
+    color: var(--content-muted);
+    font-weight: 600;
+    font-size: 0.85rem;
+}
+
+.table tr.revoked td {
+    color: var(--content-faint);
+}
+
+.table td.actions {
+    text-align: right;
+}
+
+.table td.actions form {
+    margin: 0;
+}
+
+.badge {
+    display: inline-block;
+    font-size: 0.8rem;
+    font-weight: 600;
+    padding: 0.1rem 0.6rem;
+    border-radius: 999px;
+}
+
+.badge-active {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+.badge-revoked,
+.badge-pending {
+    color: var(--content-muted);
+    background: var(--neutral);
+}
+
+.badge-complete {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 40rem) {
+    .top-bar-inner {
+        padding: 0.5rem 1rem;
+    }
+
+    .content {
+        padding: 1.5rem 1rem 3rem;
+    }
+
+    h1 { font-size: 1.7rem; }
+}

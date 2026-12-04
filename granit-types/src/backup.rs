@@ -12,11 +12,11 @@ use crate::Secret;
 /// is cached, in `.granit/backup.key`, outside the config.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BackupConfig {
-    /// Public origin of the backup backend (the Caddy origin), e.g.
+    /// Public origin of the backup server (its `PUBLIC_ORIGIN`), e.g.
     /// `https://backup.example.com`.
     #[serde(default)]
     pub backend_url: String,
-    /// API key issued by `granit-server create-key`.
+    /// API key created on the backup server's web page (its Keys page).
     #[serde(default)]
     pub api_key: Secret,
 }

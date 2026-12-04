@@ -58,7 +58,7 @@ The `docs` job of the [release workflow](.github/workflows/release.yml) builds t
 
 ### Releases and auto-updates
 
-Tagging `v*.*.*` runs the release workflow: it generates the changelog from commit messages with `git-cliff`, builds and signs the macOS, Linux and Windows packages with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (each with its updater signature) and writes the `latest.json` manifest, whose notes become the in-app release notes, publishes the backup server image to GHCR, and publishes the GitHub release. The updater signatures need two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (named after the Tauri app Granit started as), matching the public key in [granit.key.pub](granit.key.pub).
+Tagging `v*.*.*` runs the release workflow: it generates the changelog from commit messages with `git-cliff`, builds and signs the macOS, Linux and Windows packages with [cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (each with its updater signature) and writes the `latest.json` manifest, whose notes become the in-app release notes, publishes the backup server image to GHCR and deploys it to hoster ([backend/backup.stack.toml](backend/backup.stack.toml)), and publishes the GitHub release. The updater signatures need two repository secrets, `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (named after the Tauri app Granit started as), matching the public key in [granit.key.pub](granit.key.pub).
 
 - On Linux only AppImage installs self-update; `.deb` users update manually.
 - The update endpoint resolves `releases/latest`, so an update becomes visible only once the release is published.
