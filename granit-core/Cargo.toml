@@ -20,7 +20,7 @@ granit-types = { path = "../granit-types" }
 granit-api = { path = "../granit-api" }
 pulldown-cmark = "0.13.4"
 chrono = { version = "0.4.45", features = ["serde"] }
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util"] }
 # The presentation server (`present`): HTTP/1 on localhost, SSE for live
 # updates.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }

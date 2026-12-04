@@ -15,15 +15,19 @@
 //! request and result types, and [`BackupCaveName`], which tells the open
 //! cave's snapshots from other caves' on the same backend. Packing
 //! (`archive`), encryption (`crypto`), the encrypted archive in a temporary
-//! file (`sealed`), unpacking (`restore`), the backend client (`client`) and
-//! the flows themselves (`run`) are private steps behind them.
+//! file to upload (`sealed`) or downloaded into one (`fetched`), the
+//! temporary files themselves (`spool`), unpacking into place (`restore`),
+//! the backend client (`client`) and the flows themselves (`run`) are
+//! private steps behind them.
 
 mod archive;
 mod client;
 mod crypto;
+mod fetched;
 mod restore;
 mod run;
 mod sealed;
+mod spool;
 
 use std::path::{Path, PathBuf};
 
@@ -81,8 +85,12 @@ pub enum BackupError {
     TooLarge { size: u64 },
     #[error("Not enough free space in the temporary folder for the backup archive")]
     NoTempSpace,
+    #[error("Not enough free space to unpack the snapshot")]
+    NoRestoreSpace,
     #[error("The upload stopped making progress — check the connection to the backup server and try again")]
     UploadStalled,
+    #[error("The download stopped making progress — check the connection to the backup server and try again")]
+    DownloadStalled,
     #[error("I/O error: {0}")]
     Io(#[source] std::io::Error),
     #[error("The backup task failed: {0}")]
@@ -134,9 +142,9 @@ pub use http::HttpError;
 /// children, can build an [`HttpError`] around a reqwest error that still
 /// holds its URL.
 mod http {
-    /// A failed request to the backend or object storage, without the
-    /// request URL: reqwest's `Display` and `Debug` quote it, and a presigned
-    /// upload or download URL carries its signature as a credential. Built
+    /// A failed request to the backup server, without the request URL:
+    /// reqwest's `Display` and `Debug` quote it, and a signed upload or
+    /// download URL carries its signature as a credential. Built
     /// only through `From<reqwest::Error>`, which drops the URL.
     #[derive(Debug, thiserror::Error)]
     #[error(transparent)]

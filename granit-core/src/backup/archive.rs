@@ -22,7 +22,7 @@ use std::path::Path;
 use std::time::SystemTime;
 
 use super::crypto::KEY_FILE_NAME;
-use super::{BackupError, GRANIT_DIR};
+use super::{spool, BackupError, GRANIT_DIR};
 
 /// zstd level 3: good ratio on markdown at interactive speed.
 const ZSTD_LEVEL: i32 = 3;
@@ -61,14 +61,60 @@ pub(crate) fn pack_cave<W: Write>(cave_root: &Path, out: W) -> Result<W, BackupE
     Ok(encoder.finish()?)
 }
 
-/// Unpack a tar.zst archive (the decrypted payload of a backup container)
-/// into `target`, which must already exist. `tar::Archive::unpack` refuses
-/// entries that would escape the target directory.
-pub(crate) fn unpack_cave(archive: &[u8], target: &Path) -> Result<(), BackupError> {
-    let decoder = zstd::Decoder::new(archive)?;
-    let mut tar = tar::Archive::new(decoder);
-    tar.unpack(target)?;
-    Ok(())
+/// Unpack a tar.zst archive read from `archive` (the decrypting reader of a
+/// backup container) into `target`, which must already exist, and read
+/// `archive` to its end. `tar::Archive::unpack` refuses entries that would
+/// escape the target directory.
+///
+/// tar stops at its end-of-archive marker, which comes before the end of
+/// the zstd stream and of the container; the rest is read and dropped, so a
+/// container cut or tampered after the marker still fails here (its reader
+/// authenticates the last chunk only at its end). An error the reader
+/// raised inside tar comes back as itself: a chunk that does not
+/// authenticate is [`BackupError::Decrypt`], not tar's I/O error. A full
+/// disk is [`BackupError::NoRestoreSpace`].
+pub(crate) fn unpack_cave<R: Read>(mut archive: R, target: &Path) -> Result<(), BackupError> {
+    let unpacked = (|| -> io::Result<()> {
+        let mut decoder = zstd::Decoder::new(&mut archive)?;
+        tar::Archive::new(&mut decoder).unpack(target)?;
+        io::copy(&mut decoder, &mut io::sink())?;
+        drop(decoder);
+        io::copy(&mut archive, &mut io::sink())?;
+        Ok(())
+    })();
+    unpacked.map_err(unpack_error)
+}
+
+/// The error of unpacking, as the step that failed raised it. tar wraps an
+/// I/O error in one of its own whose message drops the cause, so the chain
+/// is searched for a [`BackupError::Decrypt`] the reader raised, and
+/// otherwise its messages are joined. A free function: it maps the result
+/// of the whole unpacking step.
+fn unpack_error(err: io::Error) -> BackupError {
+    let mut message = err.to_string();
+    let mut wrapped = false;
+    let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&err);
+    while let Some(current) = cause {
+        if let Some(io) = current.downcast_ref::<io::Error>() {
+            if let Some(BackupError::Decrypt) = io.get_ref().and_then(|inner| inner.downcast_ref())
+            {
+                return BackupError::Decrypt;
+            }
+            if spool::is_out_of_space(io) {
+                return BackupError::NoRestoreSpace;
+            }
+        }
+        cause = current.source();
+        if let Some(next) = cause {
+            wrapped = true;
+            message = format!("{message}: {next}");
+        }
+    }
+    if wrapped {
+        BackupError::Io(io::Error::new(err.kind(), message))
+    } else {
+        err.into()
+    }
 }
 
 /// `None` for a path that vanished after its folder was listed, which is
@@ -259,7 +305,7 @@ mod tests {
         );
         // The file that was packed is whole.
         let restore = tempfile::tempdir().unwrap();
-        unpack_cave(&archive, restore.path()).unwrap();
+        unpack_cave(archive.as_slice(), restore.path()).unwrap();
         assert_eq!(
             std::fs::read(restore.path().join("a.bin")).unwrap(),
             std::fs::read(cave.path().join("a.bin")).unwrap()
@@ -362,6 +408,96 @@ mod tests {
         );
         assert!(restore.path().join("empty-folder").is_dir());
         assert!(!restore.path().join(".granit/backup.key").exists());
+    }
+
+    /// Reads `data`, then fails with `error` instead of the next byte, on
+    /// that read and every later one, as the decrypting reader does at a
+    /// chunk that does not authenticate.
+    struct FailsAfter {
+        data: Vec<u8>,
+        at: usize,
+        error: fn() -> io::Error,
+    }
+
+    impl Read for FailsAfter {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.at == self.data.len() {
+                return Err((self.error)());
+            }
+            let n = buf.len().min(self.data.len() - self.at);
+            buf[..n].copy_from_slice(&self.data[self.at..self.at + n]);
+            self.at += n;
+            Ok(n)
+        }
+    }
+
+    fn decrypt_error() -> io::Error {
+        BackupError::Decrypt.into()
+    }
+
+    /// The first `len` bytes of `archive`, then the error.
+    fn cut(archive: &[u8], len: usize, error: fn() -> io::Error) -> FailsAfter {
+        FailsAfter {
+            data: archive[..len].to_vec(),
+            at: 0,
+            error,
+        }
+    }
+
+    #[test]
+    fn a_failure_after_the_end_of_the_tar_stream_still_fails_the_unpack() {
+        let cave = build_fixture_cave();
+        let archive = pack(cave.path());
+        // The whole archive reads, and only the end of the stream fails, as
+        // a last chunk that does not authenticate would. tar has every
+        // entry by then and would not read that far by itself.
+        let reader = FailsAfter {
+            data: archive,
+            at: 0,
+            error: decrypt_error,
+        };
+        let target = tempfile::tempdir().unwrap();
+        let err = unpack_cave(reader, target.path()).unwrap_err();
+        assert!(matches!(err, BackupError::Decrypt), "{err:?}");
+        assert!(target.path().join("note.md").is_file(), "tar had finished");
+    }
+
+    #[test]
+    fn a_failure_while_tar_reads_an_entry_is_the_readers_error() {
+        let cave = cave_with_a_large_file();
+        let archive = pack(cave.path());
+        let reader = cut(&archive, archive.len() / 2, decrypt_error);
+        let target = tempfile::tempdir().unwrap();
+        let err = unpack_cave(reader, target.path()).unwrap_err();
+        assert!(matches!(err, BackupError::Decrypt), "{err:?}");
+    }
+
+    #[test]
+    fn an_io_failure_inside_tar_keeps_its_cause_in_the_message() {
+        let cave = cave_with_a_large_file();
+        let archive = pack(cave.path());
+        let reader = cut(&archive, archive.len() / 2, || {
+            io::Error::new(io::ErrorKind::ConnectionReset, "the disk went away")
+        });
+        let target = tempfile::tempdir().unwrap();
+        let err = unpack_cave(reader, target.path()).unwrap_err();
+        assert!(
+            matches!(&err, BackupError::Io(io) if io.kind() == io::ErrorKind::ConnectionReset),
+            "{err:?}"
+        );
+        assert!(err.to_string().contains("the disk went away"), "{err}");
+    }
+
+    #[test]
+    fn a_full_disk_while_unpacking_is_named_as_such() {
+        let cave = cave_with_a_large_file();
+        let archive = pack(cave.path());
+        let reader = cut(&archive, archive.len() / 2, || {
+            io::ErrorKind::StorageFull.into()
+        });
+        let target = tempfile::tempdir().unwrap();
+        let err = unpack_cave(reader, target.path()).unwrap_err();
+        assert!(matches!(err, BackupError::NoRestoreSpace), "{err:?}");
     }
 
     #[test]

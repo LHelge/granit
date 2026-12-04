@@ -2,10 +2,10 @@
 id: 4ty
 title: "Epic: Back up and restore large caves without holding them in memory"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:51:08.316185835Z"
-updated: "2026-12-04T17:51:08.316185835Z"
+updated: "2026-12-04T19:09:56.582665646Z"
 tags:
   - backend
   - frontend

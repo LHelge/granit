@@ -1,15 +1,16 @@
 //! HTTP client for the backup backend (`granit-server`), and the
 //! [`BackupApi`] seam the backup and restore flows talk to it through.
 //!
-//! Timeouts: every request has [`CONNECT_TIMEOUT`]. The API calls and the
-//! download have the overall [`REQUEST_TIMEOUT`]. The archive upload has
-//! none, since an archive of up to 1 GiB on a slow uplink may take hours;
-//! it fails instead once it has made no progress for
-//! [`UPLOAD_STALL_TIMEOUT`]: no piece of the file was taken for sending, or,
-//! after the last one, no answer came. reqwest has no such bound for a
-//! request body (its `read_timeout` runs from the start of the request until
-//! the response arrives, so it would cap the whole upload), hence the
-//! watchdog here, [`UploadProgress`].
+//! Timeouts: every request has [`CONNECT_TIMEOUT`]. The API calls have the
+//! overall [`REQUEST_TIMEOUT`]. The archive upload and download have none,
+//! since an archive of up to 1 GiB on a slow link may take hours; each
+//! fails instead once it has made no progress for [`STALL_TIMEOUT`]. For the
+//! upload, progress is a piece of the file taken for sending, then the
+//! answer; for the download, the answer, then each piece of the body
+//! written to the file. reqwest has no such bound for a request body (its
+//! `read_timeout` runs from the start of the request until the response
+//! arrives, so it would cap the whole upload), hence one watchdog here for
+//! both, [`TransferProgress`].
 
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -27,36 +28,36 @@ use granit_api::{
 };
 use granit_types::{BackupConfig, Secret};
 use reqwest::header::CONTENT_LENGTH;
-use tokio::io::{AsyncRead, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::BackupError;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Overall timeout of the API calls and the download.
+/// Overall timeout of the API calls.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// How long an upload may go without progress. Generous: the OS's send
-/// buffer takes the last megabytes of the archive at once, and on a slow
-/// uplink draining them shows as no progress.
-const UPLOAD_STALL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
+/// How long an upload or download may go without progress. Generous: the
+/// OS's send buffer takes the last megabytes of the archive at once, and on
+/// a slow uplink draining them shows as no progress.
+const STALL_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 /// The pieces the archive is read and sent in.
 const UPLOAD_PIECE_LEN: usize = 64 * 1024;
 
 /// The backup backend as the backup and restore flows (`super::run`) use
 /// it: [`BackupApiClient`] in the app, an in-memory fake in tests.
 pub(crate) trait BackupApi: Send + Sync {
-    /// Announce a snapshot; the answer carries the presigned upload URL.
+    /// Announce a snapshot; the answer carries the signed upload URL.
     fn create_backup(
         &self,
         request: &CreateBackupRequest,
     ) -> impl Future<Output = Result<CreateBackupResponse, BackupError>> + Send;
 
     /// Upload the encrypted archive, the `len` bytes of `archive` from its
-    /// current position, to a presigned URL.
+    /// current position, to a signed URL.
     fn upload(
         &self,
-        presigned_url: &str,
+        signed_url: &str,
         headers: &BTreeMap<String, String>,
         archive: File,
         len: u64,
@@ -74,17 +75,19 @@ pub(crate) trait BackupApi: Send + Sync {
     /// Delete a snapshot (object and record).
     fn delete_backup(&self, id: Uuid) -> impl Future<Output = Result<(), BackupError>> + Send;
 
-    /// A presigned download URL for a complete snapshot.
+    /// A signed download URL for a complete snapshot.
     fn download_backup(
         &self,
         id: Uuid,
     ) -> impl Future<Output = Result<DownloadBackupResponse, BackupError>> + Send;
 
-    /// Fetch the encrypted archive from a presigned URL.
-    fn download(
+    /// Stream the encrypted archive at a signed URL into `out`, and
+    /// flush it.
+    fn download<W: AsyncWrite + Unpin + Send>(
         &self,
-        presigned_url: &str,
-    ) -> impl Future<Output = Result<Vec<u8>, BackupError>> + Send;
+        signed_url: &str,
+        out: &mut W,
+    ) -> impl Future<Output = Result<(), BackupError>> + Send;
 }
 
 /// The backup backend over HTTP, built from a cave's (or a disaster
@@ -92,11 +95,11 @@ pub(crate) trait BackupApi: Send + Sync {
 pub(crate) struct BackupApiClient {
     base_url: String,
     api_key: Secret,
-    /// The API calls and the download, with an overall timeout.
+    /// The API calls, with an overall timeout.
     http: reqwest::Client,
-    /// The archive upload, without one: see [`UPLOAD_STALL_TIMEOUT`].
-    upload_http: reqwest::Client,
-    upload_stall_timeout: Duration,
+    /// The archive upload and download, without one: see [`STALL_TIMEOUT`].
+    transfer_http: reqwest::Client,
+    stall_timeout: Duration,
 }
 
 impl TryFrom<&BackupConfig> for BackupApiClient {
@@ -122,13 +125,13 @@ impl BackupApiClient {
                 .connect_timeout(CONNECT_TIMEOUT)
         };
         let http = builder().timeout(REQUEST_TIMEOUT).build()?;
-        let upload_http = builder().build()?;
+        let transfer_http = builder().build()?;
         Ok(Self {
             base_url,
             api_key,
             http,
-            upload_http,
-            upload_stall_timeout: UPLOAD_STALL_TIMEOUT,
+            transfer_http,
+            stall_timeout: STALL_TIMEOUT,
         })
     }
 
@@ -211,17 +214,36 @@ impl BackupApi for BackupApiClient {
     }
 
     /// Like `upload`, a plain request with no auth header — the signature
-    /// is in the URL.
-    async fn download(&self, presigned_url: &str) -> Result<Vec<u8>, BackupError> {
-        let response = self.http.get(presigned_url).send().await?;
-        let status = response.status();
-        if !status.is_success() {
-            return Err(BackupError::Api {
-                status: status.as_u16(),
-                message: "download from object storage was rejected".to_string(),
-            });
+    /// is in the URL. No overall timeout: it fails once it stalls (see the
+    /// module docs).
+    async fn download<W: AsyncWrite + Unpin + Send>(
+        &self,
+        signed_url: &str,
+        out: &mut W,
+    ) -> Result<(), BackupError> {
+        let progress = TransferProgress::new();
+        let transfer = async {
+            let mut response = self.transfer_http.get(signed_url).send().await?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(BackupError::Api {
+                    status: status.as_u16(),
+                    message: "the backup server refused the download".to_string(),
+                });
+            }
+            progress.touch();
+            while let Some(piece) = response.chunk().await? {
+                out.write_all(&piece).await?;
+                progress.touch();
+            }
+            out.flush().await?;
+            Ok(())
+        };
+        // Dropping the request on a stall closes its connection.
+        tokio::select! {
+            done = transfer => done,
+            () = progress.stalled_for(self.stall_timeout) => Err(BackupError::DownloadStalled),
         }
-        Ok(response.bytes().await?.to_vec())
     }
 
     /// Deliberately a plain PUT with no auth header — the signature is in
@@ -230,20 +252,20 @@ impl BackupApi for BackupApiClient {
     /// No overall timeout: it fails once it stalls (see the module docs).
     async fn upload(
         &self,
-        presigned_url: &str,
+        signed_url: &str,
         headers: &BTreeMap<String, String>,
         archive: File,
         len: u64,
     ) -> Result<(), BackupError> {
-        let progress = Arc::new(UploadProgress::new());
+        let progress = Arc::new(TransferProgress::new());
         let body = reqwest::Body::wrap_stream(ArchiveBody {
             file: tokio::fs::File::from_std(archive),
             piece: vec![0; UPLOAD_PIECE_LEN].into_boxed_slice(),
             progress: progress.clone(),
         });
         let mut request = self
-            .upload_http
-            .put(presigned_url)
+            .transfer_http
+            .put(signed_url)
             .header(CONTENT_LENGTH, len)
             .body(body);
         for (name, value) in headers {
@@ -252,7 +274,7 @@ impl BackupApi for BackupApiClient {
         // Dropping the request on a stall closes its connection.
         let response = tokio::select! {
             response = request.send() => response?,
-            () = progress.stalled_for(self.upload_stall_timeout) => {
+            () = progress.stalled_for(self.stall_timeout) => {
                 return Err(BackupError::UploadStalled);
             }
         };
@@ -260,21 +282,21 @@ impl BackupApi for BackupApiClient {
         if !status.is_success() {
             return Err(BackupError::Api {
                 status: status.as_u16(),
-                message: "upload to object storage was rejected".to_string(),
+                message: "the backup server refused the upload".to_string(),
             });
         }
         Ok(())
     }
 }
 
-/// When an upload last made progress.
-struct UploadProgress {
+/// When an upload or download last made progress.
+struct TransferProgress {
     started: Instant,
     /// Milliseconds from `started` to the last progress.
     last: AtomicU64,
 }
 
-impl UploadProgress {
+impl TransferProgress {
     fn new() -> Self {
         Self {
             started: Instant::now(),
@@ -312,7 +334,7 @@ struct ArchiveBody {
     file: tokio::fs::File,
     /// Read into, then copied out as the piece to send.
     piece: Box<[u8]>,
-    progress: Arc<UploadProgress>,
+    progress: Arc<TransferProgress>,
 }
 
 impl futures::Stream for ArchiveBody {
@@ -339,7 +361,7 @@ mod tests {
     use tokio::io::AsyncReadExt;
     use tokio::net::TcpListener;
 
-    /// A presigned URL on a loopback listener that accepts the connection,
+    /// A signed URL on a loopback listener that accepts the connection,
     /// reads the request and closes without answering, so the request
     /// fails with a reqwest error rather than a status.
     async fn hanging_up_url() -> String {
@@ -380,7 +402,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_upload_keeps_the_presigned_url_out_of_the_error() {
+    async fn a_failed_upload_keeps_the_signed_url_out_of_the_error() {
         let url = hanging_up_url().await;
         let err = client()
             .upload(&url, &BTreeMap::new(), file_with(b"archive"), 7)
@@ -392,7 +414,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_slow_upload_that_keeps_progressing_never_stalls() {
         let limit = Duration::from_secs(10);
-        let progress = UploadProgress::new();
+        let progress = TransferProgress::new();
         let stalled = progress.stalled_for(limit);
         tokio::pin!(stalled);
         // A piece every 5 s, for far longer than the limit in all.
@@ -426,7 +448,7 @@ mod tests {
     #[tokio::test]
     async fn an_upload_the_server_stops_reading_fails_as_stalled() {
         let mut client = client();
-        client.upload_stall_timeout = Duration::from_millis(300);
+        client.stall_timeout = Duration::from_millis(300);
         // Far more than the loopback socket buffers take.
         let len = 64 * 1024 * 1024;
         let file = tempfile::tempfile().unwrap();
@@ -441,7 +463,6 @@ mod tests {
     /// A loopback URL that answers one request with 200 and hands over its
     /// head (lowercased) and body.
     async fn recording_url() -> (String, tokio::sync::oneshot::Receiver<(String, Vec<u8>)>) {
-        use tokio::io::AsyncWriteExt;
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -503,9 +524,73 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_failed_download_keeps_the_presigned_url_out_of_the_error() {
+    async fn a_failed_download_keeps_the_signed_url_out_of_the_error() {
         let url = hanging_up_url().await;
-        let err = client().download(&url).await.unwrap_err();
+        let err = client().download(&url, &mut Vec::new()).await.unwrap_err();
         assert_no_url(&err);
+    }
+
+    /// A loopback URL that reads a request, answers 200 announcing `body`,
+    /// sends its first `sent` bytes, then holds the connection open.
+    async fn answering_url(body: Vec<u8>, sent: usize) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            let head = format!("HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n", body.len());
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(&body[..sent]).await.unwrap();
+            // Held open until the client gives up.
+            let _ = socket.read(&mut buf).await;
+        });
+        format!("http://{addr}/download")
+    }
+
+    #[tokio::test]
+    async fn a_download_streams_the_body_into_the_writer() {
+        let body: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        let url = answering_url(body.clone(), body.len()).await;
+        let mut out = Vec::new();
+        client().download(&url, &mut out).await.unwrap();
+        assert_eq!(out, body);
+    }
+
+    #[tokio::test]
+    async fn a_download_the_server_stops_sending_fails_as_stalled() {
+        let mut client = client();
+        client.stall_timeout = Duration::from_millis(300);
+        let body = vec![7u8; 100_000];
+        let url = answering_url(body, 10_000).await;
+        let mut out = Vec::new();
+        let err = client.download(&url, &mut out).await.unwrap_err();
+        assert!(matches!(err, BackupError::DownloadStalled), "{err:?}");
+        assert_eq!(out.len(), 10_000, "what arrived was written");
+    }
+
+    #[tokio::test]
+    async fn a_rejected_download_is_an_api_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 4096];
+            let _ = socket.read(&mut buf).await;
+            socket
+                .write_all(b"HTTP/1.1 403 Forbidden\r\ncontent-length: 0\r\n\r\n")
+                .await
+                .unwrap();
+        });
+        let mut out = Vec::new();
+        let err = client()
+            .download(&format!("http://{addr}/download"), &mut out)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, BackupError::Api { status: 403, .. }),
+            "{err:?}"
+        );
+        assert!(out.is_empty());
     }
 }
