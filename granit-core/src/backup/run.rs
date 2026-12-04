@@ -17,6 +17,7 @@
 //! The backend is reached through the [`BackupApi`] trait, so the tests run
 //! the same flows against an in-memory fake.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -27,7 +28,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::client::{BackupApi, BackupApiClient};
-use super::crypto::CachedKey;
+use super::crypto::{CachedKey, EncryptingWriter};
 use super::{archive, granit_dir, restore, BackupError};
 use crate::CoreState;
 
@@ -167,7 +168,10 @@ async fn backup_cave<A: BackupApi>(
 
     progress(BackupStage::Encrypting);
     let (container, sha256_hex) = blocking(move || {
-        let container = CachedKey::load(&granit_dir)?.encrypt(&packed)?;
+        let key = CachedKey::load(&granit_dir)?;
+        let mut writer = EncryptingWriter::new(&key, Vec::new())?;
+        writer.write_all(&packed)?;
+        let container = writer.finish()?;
         let sha256_hex = hex::encode(Sha256::digest(&container));
         Ok((container, sha256_hex))
     })
