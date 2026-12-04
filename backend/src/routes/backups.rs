@@ -8,7 +8,8 @@
 //! archive is stored before marking the row complete. Every query is scoped
 //! to the user of the caller's key, so any key of that user reaches the
 //! backup and another user's backup is "not found". Listing and deleting go
-//! through [`UserBackups`], which the web UI shares.
+//! through [`UserBackups`], which the web UI shares; so does the pruning a
+//! completion triggers when `RETENTION_KEEP` is set.
 
 use axum::extract::{Path, State};
 use axum::Json;
@@ -93,7 +94,9 @@ pub async fn create(
 }
 
 /// `POST /api/v1/backups/{id}/complete` — verify the upload and mark the
-/// record complete. Idempotent for already-complete backups.
+/// record complete, then apply the retention policy to the backup's cave.
+/// Idempotent for already-complete backups: a repeat keeps the first
+/// completion time and prunes again, which removes nothing the policy keeps.
 pub async fn complete(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
@@ -115,14 +118,22 @@ pub async fn complete(
                 "the archive has not been uploaded".to_string(),
             ));
         }
+        // The completion time is read while this transaction holds the
+        // catalog's write lock, so completion times follow the order the
+        // completions are written in: retention ranks snapshots by them, and
+        // a backup that completes later must never rank as older than one
+        // that completed before it.
+        let mut tx = ctx.db.begin_with("BEGIN IMMEDIATE").await?;
         let now = Utc::now();
         sqlx::query!(
-            "UPDATE backups SET state = 'complete', completed_at = $2 WHERE id = $1",
+            "UPDATE backups SET state = 'complete', completed_at = $2
+             WHERE id = $1 AND state = 'pending'",
             id,
             now,
         )
-        .execute(&ctx.db)
+        .execute(&mut *tx)
         .await?;
+        tx.commit().await?;
     }
 
     let row = sqlx::query_as!(
@@ -135,6 +146,20 @@ pub async fn complete(
     )
     .fetch_one(&ctx.db)
     .await?;
+
+    // The backup is complete whatever happens here: a failure is logged and
+    // the cave's next completed backup prunes again.
+    if let Some(keep) = ctx.retention {
+        if let Err(err) = UserBackups::of(auth.user_id)
+            .prune(&ctx.db, &ctx.storage, &row, keep)
+            .await
+        {
+            tracing::warn!(
+                "retention: cannot prune the snapshots of cave {:?} after backup {id}: {err}",
+                row.cave_name
+            );
+        }
+    }
     Ok(Json(row.into()))
 }
 
@@ -207,7 +232,8 @@ mod tests {
     use crate::routes::router;
     use crate::routes::testing::{
         authed, create, create_request, insert_key, insert_key_for, json_body, test_ctx, upload,
-        with_allowed_users, ARCHIVE, MONALISA_ID, MONALISA_LOGIN, ORIGIN,
+        with_allowed_users, with_retention, ARCHIVE, MONALISA_ID, MONALISA_LOGIN, OCTOCAT_ID,
+        ORIGIN,
     };
 
     /// A key of another user than [`insert_key`]'s.
@@ -723,6 +749,324 @@ mod tests {
         assert_eq!(caves, ["newer", "older"]);
         assert!(listed.backups[0].created_at > listed.backups[1].created_at);
         assert!(listed.backups[0].created_at <= Utc::now());
+    }
+
+    /// The ids of the complete snapshots of `cave` of user `user_id`, sorted.
+    async fn complete_ids(ctx: &AppCtx, user_id: i64, cave: &str) -> Vec<Uuid> {
+        let mut ids: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM backups WHERE user_id = $1 AND cave_name = $2 AND state = 'complete'",
+        )
+        .bind(user_id)
+        .bind(cave)
+        .fetch_all(&ctx.db)
+        .await
+        .unwrap();
+        ids.sort();
+        ids
+    }
+
+    fn sorted(mut ids: Vec<Uuid>) -> Vec<Uuid> {
+        ids.sort();
+        ids
+    }
+
+    async fn complete_again(ctx: &AppCtx, token: &str, id: Uuid) {
+        let response = router(ctx.clone())
+            .oneshot(complete_request(token, id))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn retention_keeps_the_newest_snapshots_of_a_cave_and_deletes_their_archives() {
+        let (dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 2);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            ids.push(complete_backup(&ctx, &token, "my-cave").await);
+        }
+
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(ids[2..].to_vec())
+        );
+        for id in &ids[..2] {
+            assert!(!dir.path().join(format!("archives/{id}.grnt")).exists());
+        }
+        for id in &ids[2..] {
+            assert!(dir.path().join(format!("archives/{id}.grnt")).is_file());
+        }
+    }
+
+    #[tokio::test]
+    async fn without_retention_every_snapshot_is_kept() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(complete_backup(&ctx, &token, "my-cave").await);
+        }
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, sorted(ids));
+    }
+
+    #[tokio::test]
+    async fn retention_leaves_pending_snapshots_alone() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 1);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let pending = create(&ctx, &token, "my-cave").await.backup.id;
+        complete_backup(&ctx, &token, "my-cave").await;
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [newest]);
+        let state: String = sqlx::query_scalar("SELECT state FROM backups WHERE id = $1")
+            .bind(pending)
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(state, "pending");
+    }
+
+    #[tokio::test]
+    async fn retention_leaves_other_caves_and_other_users_alone() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 1);
+        let (octocat, _) = insert_key(&ctx.db, "laptop").await;
+        let monalisa = foreign_key(&ctx).await;
+        let other_cave = complete_backup(&ctx, &octocat, "other-cave").await;
+        let other_user = complete_backup(&ctx, &monalisa, "my-cave").await;
+
+        complete_backup(&ctx, &octocat, "my-cave").await;
+        let newest = complete_backup(&ctx, &octocat, "my-cave").await;
+
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [newest]);
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "other-cave").await,
+            [other_cave]
+        );
+        assert_eq!(
+            complete_ids(&ctx, MONALISA_ID, "my-cave").await,
+            [other_user]
+        );
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_just_completed_is_kept_when_an_older_one_has_a_later_clock() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 2);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let oldest = complete_backup(&ctx, &token, "my-cave").await;
+        let skewed = complete_backup(&ctx, &token, "my-cave").await;
+        set_completed_at(&ctx, skewed, Utc::now() + chrono::Duration::days(1)).await;
+
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+
+        let kept = complete_ids(&ctx, OCTOCAT_ID, "my-cave").await;
+        assert_eq!(kept, sorted(vec![skewed, newest]));
+        assert!(!kept.contains(&oldest));
+    }
+
+    #[tokio::test]
+    async fn the_snapshot_just_completed_is_kept_even_when_it_ranks_beyond_the_limit() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 1);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let skewed = complete_backup(&ctx, &token, "my-cave").await;
+        set_completed_at(&ctx, skewed, Utc::now() + chrono::Duration::days(1)).await;
+
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+
+        // The cave is one over until the clock passes the skewed stamp;
+        // neither snapshot is lost.
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![skewed, newest])
+        );
+    }
+
+    async fn set_completed_at(ctx: &AppCtx, id: Uuid, at: DateTime<Utc>) {
+        sqlx::query("UPDATE backups SET completed_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(at)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+    }
+
+    /// The row `prune` is given after backup `id` of `cave` completed, with
+    /// its recorded completion time.
+    async fn completed_row(ctx: &AppCtx, id: Uuid, cave: &str) -> BackupRow {
+        let completed_at: DateTime<Utc> =
+            sqlx::query_scalar("SELECT completed_at FROM backups WHERE id = $1")
+                .bind(id)
+                .fetch_one(&ctx.db)
+                .await
+                .unwrap();
+        BackupRow {
+            id,
+            cave_name: cave.to_string(),
+            size_bytes: ARCHIVE.len() as i64,
+            sha256_hex: String::new(),
+            state: "complete".to_string(),
+            created_at: completed_at,
+            completed_at: Some(completed_at),
+        }
+    }
+
+    /// Prune the octocat user's `cave` with `keep` after backup `id`.
+    async fn prune_after(ctx: &AppCtx, id: Uuid, cave: &str, keep: u32) -> usize {
+        UserBackups::of(OCTOCAT_ID)
+            .prune(
+                &ctx.db,
+                &ctx.storage,
+                &completed_row(ctx, id, cave).await,
+                keep.to_string().parse().unwrap(),
+            )
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn backups_completing_together_after_the_clock_was_set_back_are_not_both_lost() {
+        // The clock was set back: `pre_jump` was stamped before, T1, T2 and
+        // T3 after, all earlier than it. T3 commits before T2 prunes.
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let pre_jump = complete_backup(&ctx, &token, "my-cave").await;
+        let t1 = complete_backup(&ctx, &token, "my-cave").await;
+        let t2 = complete_backup(&ctx, &token, "my-cave").await;
+        let t3 = complete_backup(&ctx, &token, "my-cave").await;
+        let now = Utc::now();
+        set_completed_at(&ctx, t1, now - chrono::Duration::days(3)).await;
+        set_completed_at(&ctx, t2, now - chrono::Duration::days(2)).await;
+        set_completed_at(&ctx, t3, now - chrono::Duration::days(1)).await;
+
+        // T2 ranks [pre_jump, T3, T2, T1]: only T1 is older than T2.
+        assert_eq!(prune_after(&ctx, t2, "my-cave", 1).await, 1);
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![pre_jump, t2, t3])
+        );
+
+        // T3 ranks [pre_jump, T3, T2]: T2 is older than T3.
+        assert_eq!(prune_after(&ctx, t3, "my-cave", 1).await, 1);
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![pre_jump, t3])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_backup_that_completes_with_an_earlier_stamp_never_prunes_a_later_one() {
+        // Two devices back up one cave: B completes and prunes while A is
+        // still pending, then A completes with an earlier stamp and prunes.
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let old = complete_backup(&ctx, &token, "my-cave").await;
+        let a = create(&ctx, &token, "my-cave").await;
+        assert_eq!(upload(&ctx, &a, ARCHIVE).await, StatusCode::NO_CONTENT);
+        let a = a.backup.id;
+        let b = complete_backup(&ctx, &token, "my-cave").await;
+
+        assert_eq!(prune_after(&ctx, b, "my-cave", 1).await, 1);
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [b]);
+
+        sqlx::query("UPDATE backups SET state = 'complete' WHERE id = $1")
+            .bind(a)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        set_completed_at(&ctx, a, Utc::now() - chrono::Duration::seconds(1)).await;
+
+        assert_eq!(prune_after(&ctx, a, "my-cave", 1).await, 0);
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![a, b])
+        );
+        assert!(!complete_ids(&ctx, OCTOCAT_ID, "my-cave")
+            .await
+            .contains(&old));
+    }
+
+    #[tokio::test]
+    async fn completing_an_earlier_backup_again_never_removes_a_later_one() {
+        // As when two backups of one cave complete at once and the earlier
+        // one prunes last.
+        let (_dir, plain) = test_ctx().await;
+        let (token, _) = insert_key(&plain.db, "laptop").await;
+        let earlier = complete_backup(&plain, &token, "my-cave").await;
+        let later = complete_backup(&plain, &token, "my-cave").await;
+        let ctx = with_retention(&plain, 1);
+
+        complete_again(&ctx, &token, earlier).await;
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![earlier, later])
+        );
+
+        complete_again(&ctx, &token, later).await;
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [later]);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_complete_does_not_prune_beyond_the_policy() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 2);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        complete_backup(&ctx, &token, "my-cave").await;
+        let middle = complete_backup(&ctx, &token, "my-cave").await;
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+        let kept = sorted(vec![middle, newest]);
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, kept);
+
+        for id in [newest, middle, newest] {
+            complete_again(&ctx, &token, id).await;
+            assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, kept);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_pruning_keeps_the_backup_complete_and_the_next_one_prunes_again() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 1);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let oldest = complete_backup(&ctx, &token, "my-cave").await;
+        sqlx::query(
+            "CREATE TRIGGER refuse_delete BEFORE DELETE ON backups
+             BEGIN SELECT RAISE(ABORT, 'catalog busy'); END",
+        )
+        .execute(&ctx.db)
+        .await
+        .unwrap();
+
+        // `complete_backup` asserts the completion succeeded.
+        let second = complete_backup(&ctx, &token, "my-cave").await;
+        assert_eq!(
+            complete_ids(&ctx, OCTOCAT_ID, "my-cave").await,
+            sorted(vec![oldest, second])
+        );
+
+        sqlx::query("DROP TRIGGER refuse_delete")
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [newest]);
+    }
+
+    #[tokio::test]
+    async fn a_snapshot_whose_archive_is_already_gone_is_pruned_from_the_catalog() {
+        let (dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 1);
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let lost = complete_backup(&ctx, &token, "my-cave").await;
+        std::fs::remove_file(dir.path().join(format!("archives/{lost}.grnt"))).unwrap();
+
+        let newest = complete_backup(&ctx, &token, "my-cave").await;
+
+        assert_eq!(complete_ids(&ctx, OCTOCAT_ID, "my-cave").await, [newest]);
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
