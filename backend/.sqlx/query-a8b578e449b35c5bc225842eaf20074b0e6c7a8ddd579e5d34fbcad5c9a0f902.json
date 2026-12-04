@@ -1,0 +1,20 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT id AS \"id!: Uuid\" FROM (\n                   SELECT id, completed_at FROM backups\n                   WHERE user_id = $1 AND cave_name = $2 AND state = 'complete'\n                   ORDER BY completed_at DESC, id DESC\n                   LIMIT -1 OFFSET $3\n               ) WHERE (completed_at, id) < ($4, $5)",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob"
+      }
+    ],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "a8b578e449b35c5bc225842eaf20074b0e6c7a8ddd579e5d34fbcad5c9a0f902"
+}

@@ -7,12 +7,17 @@
 //! unrevoked key of the user reaches all of the user's backups. A listed
 //! [`Backup`] carries that key's name beside the API's [`BackupInfo`]; the
 //! API answers with the info alone, so its wire shape is unchanged.
+//!
+//! Retention ([`UserBackups::prune`]) deletes through the same
+//! [`UserBackups::delete`] as the API and the web page, so a pruned snapshot
+//! goes exactly like one deleted by hand.
 
 use chrono::{DateTime, Utc};
 use granit_api::{BackupInfo, BackupState};
 use sqlx::SqlitePool;
 use uuid::Uuid;
 
+use crate::config::RetentionKeep;
 use crate::error::ServerError;
 use crate::storage::Storage;
 
@@ -160,5 +165,66 @@ impl UserBackups {
         // archive without a row (`routes::archive::upload`).
         storage.delete(id).await?;
         Ok(())
+    }
+
+    /// Apply the retention policy after `completed` completed: delete, through
+    /// [`Self::delete`], the user's complete snapshots of the same cave that
+    /// are beyond the newest `keep` and older than `completed`. Returns how
+    /// many were deleted.
+    ///
+    /// Snapshots are ranked by completion time, then id, all of the cave's
+    /// complete ones counted, so a snapshot newer than `completed` (another
+    /// device's, completed meanwhile) is within the newest `keep` whenever
+    /// `completed` is. Of those beyond the newest `keep`, only ones older
+    /// than `completed` are deleted: `completed` and anything that completed
+    /// after it are never removed by this call, whatever the clocks say.
+    /// After the clock was set back, snapshots stamped before the jump rank
+    /// above `completed`, which may then rank beyond the limit, so the cave
+    /// stays one snapshot over (never more) until the clock passes those
+    /// stamps. Pending snapshots, other caves and other users are never
+    /// candidates.
+    pub async fn prune(
+        self,
+        db: &SqlitePool,
+        storage: &Storage,
+        completed: &BackupRow,
+        keep: RetentionKeep,
+    ) -> Result<usize, ServerError> {
+        let Some(completed_at) = completed.completed_at else {
+            return Ok(0);
+        };
+        let keep = i64::from(keep.get());
+        let doomed = sqlx::query_scalar!(
+            r#"SELECT id AS "id!: Uuid" FROM (
+                   SELECT id, completed_at FROM backups
+                   WHERE user_id = $1 AND cave_name = $2 AND state = 'complete'
+                   ORDER BY completed_at DESC, id DESC
+                   LIMIT -1 OFFSET $3
+               ) WHERE (completed_at, id) < ($4, $5)"#,
+            self.user_id,
+            completed.cave_name,
+            keep,
+            completed_at,
+            completed.id,
+        )
+        .fetch_all(db)
+        .await?;
+
+        let mut deleted = 0;
+        for id in doomed {
+            match self.delete(db, storage, id).await {
+                Ok(()) => {
+                    deleted += 1;
+                    tracing::info!(
+                        "retention: deleted snapshot {id} of cave {:?}",
+                        completed.cave_name
+                    );
+                }
+                // Deleted meanwhile, by hand or by a concurrent pruning.
+                Err(ServerError::NotFound) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(deleted)
     }
 }

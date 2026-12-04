@@ -19,6 +19,8 @@ services:
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?set GITHUB_CLIENT_ID}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?set GITHUB_CLIENT_SECRET}
       GITHUB_ALLOWED_USERS: ${GITHUB_ALLOWED_USERS:-}
+      # How many complete snapshots of each cave to keep; empty keeps them all.
+      RETENTION_KEEP: ${RETENTION_KEEP:-}
     volumes:
       # The catalog (granit.db), the archives and the URL-signing key.
       - granit-data:/data

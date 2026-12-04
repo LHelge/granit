@@ -12,6 +12,7 @@ use axum::routing::{delete, get, post, put};
 use axum::Router;
 use sqlx::SqlitePool;
 
+use crate::config::RetentionKeep;
 use crate::storage::Storage;
 use crate::web::WebConfig;
 
@@ -21,6 +22,9 @@ pub struct AppCtx {
     pub db: SqlitePool,
     pub storage: Arc<Storage>,
     pub web: Arc<WebConfig>,
+    /// How many complete snapshots of each cave to keep (`RETENTION_KEEP`);
+    /// `None` keeps them all. Completing a backup applies it.
+    pub retention: Option<RetentionKeep>,
 }
 
 pub fn router(ctx: AppCtx) -> Router {
@@ -114,8 +118,18 @@ pub(crate) mod testing {
             db,
             storage: Arc::new(storage),
             web: Arc::new(web_config(github_base, ALLOWED_USERS)),
+            retention: None,
         };
         (dir, ctx)
+    }
+
+    /// `ctx` keeping `keep` complete snapshots of each cave: the same
+    /// catalog and archives, as after a restart with `RETENTION_KEEP` set.
+    pub fn with_retention(ctx: &AppCtx, keep: u32) -> AppCtx {
+        AppCtx {
+            retention: Some(keep.to_string().parse().unwrap()),
+            ..ctx.clone()
+        }
     }
 
     /// `ctx` with `allowed_users` (comma-separated) as the allowlist: the
