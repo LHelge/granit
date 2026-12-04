@@ -3,12 +3,17 @@
 //! with the signed-in user, the navigation, and the asset URLs.
 
 use askama::Template;
+use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::Html;
 
 use super::assets::Asset;
+use super::backups::{SnapshotRow, Totals};
 use super::session::{SignedIn, User};
 use super::WebError;
+use crate::auth::UserKeys;
+use crate::backups::UserBackups;
+use crate::routes::AppCtx;
 
 /// What the base layout shows around every page.
 pub struct Chrome {
@@ -22,6 +27,7 @@ pub struct Chrome {
 /// An entry of the signed-in user's navigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Nav {
+    Backups,
     Keys,
 }
 
@@ -33,10 +39,11 @@ pub struct NavLink {
 }
 
 impl Nav {
-    const ALL: [Nav; 1] = [Nav::Keys];
+    const ALL: [Nav; 2] = [Nav::Backups, Nav::Keys];
 
     fn href_and_label(self) -> (&'static str, &'static str) {
         match self {
+            Nav::Backups => ("/backups", "Backups"),
             Nav::Keys => ("/keys", "Keys"),
         }
     }
@@ -122,11 +129,33 @@ impl SignInPage {
     }
 }
 
-/// The signed-in user's home page.
+/// The signed-in user's home page: where their backups and keys stand, with
+/// links to both pages.
 #[derive(Template)]
 #[template(path = "home.html")]
 pub struct HomePage {
     pub chrome: Chrome,
+    /// All the user's snapshots.
+    pub backups: Totals,
+    /// The newest snapshot, if there is one.
+    pub latest: Option<SnapshotRow>,
+    /// The user's unrevoked API keys.
+    pub active_keys: usize,
+}
+
+impl HomePage {
+    async fn load(ctx: &AppCtx, signed_in: SignedIn) -> Result<Self, WebError> {
+        let user_id = signed_in.user.github_id;
+        let backups = UserBackups::of(user_id).list(&ctx.db).await?;
+        let keys = UserKeys::of(user_id).list(&ctx.db).await?;
+        Ok(Self {
+            chrome: signed_in.into(),
+            backups: backups.iter().collect(),
+            // The list is newest first.
+            latest: backups.into_iter().next().map(SnapshotRow::from),
+            active_keys: keys.iter().filter(|key| !key.is_revoked()).count(),
+        })
+    }
 }
 
 /// The page for a GitHub account that is not on the allowlist.
@@ -173,11 +202,12 @@ pub struct NotFoundPage {
 }
 
 /// `GET /`: the home page when signed in, else the sign-in page.
-pub async fn index(signed_in: Option<SignedIn>) -> Result<Html<String>, WebError> {
+pub async fn index(
+    State(ctx): State<AppCtx>,
+    signed_in: Option<SignedIn>,
+) -> Result<Html<String>, WebError> {
     match signed_in {
-        Some(signed_in) => render(&HomePage {
-            chrome: signed_in.into(),
-        }),
+        Some(signed_in) => render(&HomePage::load(&ctx, signed_in).await?),
         None => render(&SignInPage::new(None)),
     }
 }
@@ -204,33 +234,35 @@ mod tests {
         assert!(!html.contains("<script>alert"));
     }
 
-    #[test]
-    fn a_display_name_is_html_escaped() {
-        let page = HomePage {
+    fn home_page(user: User) -> HomePage {
+        HomePage {
             chrome: Chrome {
-                user: Some(User {
-                    github_id: 1,
-                    login: "octocat".into(),
-                    name: Some(HOSTILE.into()),
-                }),
+                user: Some(user),
                 current: None,
             },
-        };
+            backups: Totals::default(),
+            latest: None,
+            active_keys: 0,
+        }
+    }
+
+    #[test]
+    fn a_display_name_is_html_escaped() {
+        let page = home_page(User {
+            github_id: 1,
+            login: "octocat".into(),
+            name: Some(HOSTILE.into()),
+        });
         assert_escaped(&page.render().unwrap());
     }
 
     #[test]
     fn a_login_is_html_escaped_on_the_home_page() {
-        let page = HomePage {
-            chrome: Chrome {
-                user: Some(User {
-                    github_id: 1,
-                    login: HOSTILE.into(),
-                    name: None,
-                }),
-                current: None,
-            },
-        };
+        let page = home_page(User {
+            github_id: 1,
+            login: HOSTILE.into(),
+            name: None,
+        });
         assert_escaped(&page.render().unwrap());
     }
 

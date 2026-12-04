@@ -74,7 +74,10 @@ Give the server the app's details and the GitHub accounts that may sign in:
 Anyone else who tries to sign in is told their account is not allowed, and gets no
 session. Signing in asks GitHub only to read your public profile. A user is recorded by
 the GitHub account's id, not its login, so renaming your account keeps everything, and a
-login that later belongs to someone else does not give them your data.
+login that later belongs to someone else does not give them your data. The list is
+matched against the login recorded at your last sign-in, though: after renaming your
+GitHub account and putting the new login on the list, sign in on the web page once
+before your API keys work again.
 
 The server refuses to start when `PUBLIC_ORIGIN`, `GITHUB_CLIENT_ID` or
 `GITHUB_CLIENT_SECRET` is missing, or when `PUBLIC_ORIGIN` is not an address of the form
@@ -114,8 +117,10 @@ and no proxy, with the OAuth app's callback URL set to
 ## Sign in
 
 Open `PUBLIC_ORIGIN` in a browser and choose **Sign in with GitHub**. After GitHub
-asks you to authorize the app, you land on the server's home page, with your name and
-**Sign out** in the top bar. A sign-in lasts 30 days. Browsers keep the sign-in only over
+asks you to authorize the app, you land on the server's home page, with **Backups**,
+**Keys**, your name and **Sign out** in the top bar. The home page sums up your snapshots
+(how many, their total size and the latest) and your active keys, with links to both
+pages. A sign-in lasts 30 days. Browsers keep the sign-in only over
 HTTPS or on `localhost`, so reach the page through the HTTPS proxy anywhere else.
 
 Removing a login from `GITHUB_ALLOWED_USERS` and restarting the server signs that person
@@ -165,6 +170,24 @@ them; revoke it, and the other computers carry on with their own keys.
 > if revoked, and signs them out of the web page. Nothing is deleted: put the login back
 > and their keys and snapshots work again. Links already handed out keep working until
 > they expire, within 15 minutes.
+
+# Managing snapshots
+
+Open **Backups** in the top bar to see your snapshots on the server. They are grouped
+by cave, the cave with the newest snapshot first, and within a cave the newest snapshot
+comes first. Each row shows when the snapshot was taken (in UTC), its size, the key that
+uploaded it, and its state: **Complete**, or **Pending** for an upload that never
+finished and cannot be restored. A line above the table gives the number of snapshots
+and their total size. Until Granit has backed up a cave, the page says how to start:
+create a key, then enter it in Granit.
+
+**Delete** removes a snapshot to free space on the server. It asks for confirmation
+first; the snapshot's record and its encrypted archive are then gone for good, exactly as
+when Granit deletes it. Pending snapshots can be deleted too. A snapshot Granit deleted
+in the meantime simply drops out of the list.
+
+The browser cannot download or restore a snapshot: restoring is done in Granit (see
+[[backups]]).
 
 # Connecting Granit
 

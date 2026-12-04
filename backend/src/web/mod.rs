@@ -15,7 +15,7 @@
 //! request is refused with 403 before the handler runs. The session cookie is
 //! `SameSite=Lax` as well; the check guards against what that leaves open.
 //!
-//! htmx enhances the forms (see [`keys`]): every form works as a plain form
+//! htmx enhances the forms (see [`keys`] and [`backups`]): every form works as a plain form
 //! post, and htmx only spares the full reload. An htmx request is answered
 //! as the plain one would be, except that an error is reshaped for htmx by
 //! [`error::for_htmx`], since `fetch` follows redirects silently.
@@ -29,6 +29,7 @@
 
 mod assets;
 mod auth;
+mod backups;
 mod cookie;
 mod error;
 mod keys;
@@ -84,6 +85,11 @@ pub fn router(ctx: AppCtx) -> Router<AppCtx> {
         .route("/auth/github", get(auth::start))
         .route("/auth/github/callback", get(auth::callback))
         .route("/logout", post(auth::logout))
+        .route("/backups", get(backups::page))
+        .route(
+            "/backups/{id}/delete",
+            get(backups::confirm_delete).post(backups::delete),
+        )
         .route("/keys", get(keys::page).post(keys::create))
         .route(
             "/keys/{id}/revoke",

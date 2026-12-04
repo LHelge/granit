@@ -353,6 +353,54 @@ input[aria-invalid="true"] {
     -webkit-user-select: all;
 }
 
+/* ---------- Backups page ---------- */
+
+.backups > * + * {
+    margin-top: 1rem;
+}
+
+.summary {
+    margin-bottom: 0;
+}
+
+.empty-state {
+    margin: 0;
+}
+
+/* The heading row of one cave's snapshots. */
+.table tr.cave th {
+    color: var(--base-content);
+    font-size: 0.95rem;
+    padding-top: 1.25rem;
+    border-bottom-color: var(--neutral-strong);
+}
+
+.table tbody:first-of-type tr.cave th {
+    padding-top: 0.55rem;
+}
+
+.table tr.cave .muted {
+    font-weight: 400;
+}
+
+/* ---------- Home page ---------- */
+
+.overview {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+    gap: 1rem;
+    margin-top: 1.5rem;
+}
+
+.overview h2 {
+    margin-top: 0;
+    font-size: 1.15rem;
+}
+
+.overview p {
+    margin: 0.5rem 0 0;
+}
+
 /* ---------- Tables ---------- */
 
 .table-wrap {
@@ -404,9 +452,15 @@ input[aria-invalid="true"] {
     background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
-.badge-revoked {
+.badge-revoked,
+.badge-pending {
     color: var(--content-muted);
     background: var(--neutral);
+}
+
+.badge-complete {
+    color: var(--primary);
+    background: color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
 /* ---------- Narrow screens ---------- */

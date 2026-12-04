@@ -18,6 +18,7 @@ use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 
 use super::pages::{ErrorPage, NotAllowedPage};
+use crate::error::ServerError;
 use crate::github::GitHubError;
 
 /// Errors of the web pages.
@@ -47,6 +48,21 @@ pub enum WebError {
     Db(#[from] sqlx::Error),
     #[error("cannot render the page: {0}")]
     Render(#[from] askama::Error),
+    /// A failure of the code the API shares with the pages, such as deleting
+    /// a backup's archive. Built by `From<ServerError>`, which keeps "not
+    /// found" a [`WebError::NotFound`].
+    #[error(transparent)]
+    Server(ServerError),
+}
+
+impl From<ServerError> for WebError {
+    fn from(error: ServerError) -> Self {
+        match error {
+            ServerError::NotFound => WebError::NotFound("You have no such backup."),
+            ServerError::Db(error) => WebError::Db(error),
+            other => WebError::Server(other),
+        }
+    }
 }
 
 /// Marks a response as a [`WebError`]'s, for [`for_htmx`].
@@ -64,7 +80,9 @@ impl WebError {
             WebError::BadState | WebError::BadRequest(_) => StatusCode::BAD_REQUEST,
             WebError::NotFound(_) => StatusCode::NOT_FOUND,
             WebError::GitHub(_) => StatusCode::BAD_GATEWAY,
-            WebError::Db(_) | WebError::Render(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            WebError::Db(_) | WebError::Render(_) | WebError::Server(_) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         }
     }
 
@@ -75,7 +93,7 @@ impl WebError {
                 "GitHub sign-in failed",
                 "GitHub could not complete the sign-in. Please try again in a moment.".to_string(),
             ),
-            WebError::Db(_) | WebError::Render(_) => (
+            WebError::Db(_) | WebError::Render(_) | WebError::Server(_) => (
                 "Something went wrong",
                 "The server could not handle this request.".to_string(),
             ),
@@ -96,7 +114,9 @@ impl IntoResponse for WebError {
                 return response;
             }
             WebError::GitHub(err) => tracing::warn!("GitHub sign-in failed: {err}"),
-            WebError::Db(_) | WebError::Render(_) => tracing::error!("web page failed: {self}"),
+            WebError::Db(_) | WebError::Render(_) | WebError::Server(_) => {
+                tracing::error!("web page failed: {self}")
+            }
             _ => {}
         }
         let rendered = match &self {
@@ -154,6 +174,7 @@ pub(super) fn for_htmx(response: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::StorageError;
 
     #[test]
     fn a_signed_out_htmx_request_navigates_to_sign_in() {
@@ -170,6 +191,28 @@ mod tests {
         assert_eq!(response.headers()["hx-retarget"], "main");
         assert_eq!(response.headers()["hx-reselect"], "main");
         assert_eq!(response.headers()["hx-reswap"], "outerHTML");
+    }
+
+    #[test]
+    fn a_backup_the_user_lacks_is_a_not_found_page() {
+        let error = WebError::from(ServerError::NotFound);
+        assert!(matches!(error, WebError::NotFound(_)));
+        assert_eq!(error.into_response().status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_storage_failure_shows_a_generic_page() {
+        use http_body_util::BodyExt;
+
+        let error = WebError::from(ServerError::Storage(StorageError::Io(
+            std::io::Error::other("disk on fire at /data/archives"),
+        )));
+        let response = error.into_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let page = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(page.contains("Something went wrong"));
+        assert!(!page.contains("disk on fire"));
     }
 
     #[test]
