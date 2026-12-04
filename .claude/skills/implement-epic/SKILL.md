@@ -27,9 +27,6 @@ Stop and tell the user, instead of working around it, if any of these fails:
 - Every epic or task in the epic's own `depends_on` is done. `bea ready --epic` does not
   check this, so check it yourself.
 - The working tree is clean, and `main` is up to date with `origin/main`.
-- If the epic touches the backup server (`backend/`, `granit-api/`), a Postgres answers at
-  the `DATABASE_URL` of `backend/README.md` ("Development"). Without one the server's
-  database tests and `cargo sqlx prepare` cannot run.
 
 Then read `CLAUDE.md`, the epic's body, every task's body and dependencies
 (`bea show <id> --json` for each; the list output leaves the dependencies out), and the
