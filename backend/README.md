@@ -167,6 +167,36 @@ connection on a trusted network. Use a publicly trusted certificate or
 install your private CA on the desktop; disabling certificate verification
 defeats server identity verification.
 
+## Deploying to hoster
+
+The project's own server, `https://backup.granit.lhelge.se`, runs on the
+[hoster](https://docs.hoster.lhelge.se) instance at `https://hoster.lhelge.se`
+as the stack `granit-backup`, described by
+[`backup.stack.toml`](backup.stack.toml): one service on the image, one
+volume at `/data`, a route to port 8080, and `update = "stop-first"`, since
+the SQLite catalog takes one writer. Setting it up is done once, by hand:
+
+1. **DNS**: point `backup.granit.lhelge.se` at the hoster host; hoster
+   serves routed hosts over HTTPS only.
+2. **OAuth app**: register a GitHub OAuth app as in [Signing in with
+   GitHub](#signing-in-with-github), with homepage
+   `https://backup.granit.lhelge.se` and callback
+   `https://backup.granit.lhelge.se/auth/github/callback`.
+3. **Stack**: in hoster's admin UI, Stacks → New stack, paste the stack file.
+4. **Secrets**: set `granit-backup/github-client-id` and
+   `granit-backup/github-client-secret` to the OAuth app's client id and a
+   client secret. They are never in the stack file.
+
+From then on, the `backend-image` job of the release workflow pushes the
+image for each release tag and sends its digest to hoster's deploy webhook,
+authenticated with the job's GitHub OIDC token; the stack's `[deploy]` rule
+admits only this repository's `v*` tags from the `production` environment.
+The stack also tracks `latest`, so hoster's poller deploys a release whose
+webhook call was lost. Until the stack exists, the deploy step fails with
+hoster's answer, and the rest of the release is unaffected. Changing the
+stack file (the allowlist, say) means applying it again in the UI; CI only
+sends digests.
+
 ## Upload integrity
 
 Creating a backup announces the archive's size and SHA-256. The server

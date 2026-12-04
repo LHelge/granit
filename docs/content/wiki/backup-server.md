@@ -101,6 +101,12 @@ Pin a version (`ghcr.io/lhelge/granit-server:<version>`, the Granit release) if 
 upgrade deliberately. If you prefer Compose, `backend/docker-compose.yml` in the
 repository runs the same single service.
 
+If you run [hoster](https://docs.hoster.lhelge.se), the repository's
+[`backend/backup.stack.toml`](https://github.com/LHelge/granit/blob/main/backend/backup.stack.toml)
+is the stack file of Granit's own server and an example to start from: one volume at
+`/data`, the GitHub client id and secret as secrets, and `update = "stop-first"`, because
+the server must not run twice on one volume.
+
 On first start the server creates its catalog, runs its migrations, and creates its
 signing key. If the data directory is missing or not writable, it stops with an error
 naming it. Check that it is healthy:

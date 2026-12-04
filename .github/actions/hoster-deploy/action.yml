@@ -1,0 +1,49 @@
+# Deploy an image digest to a stack on hoster (https://hoster.lhelge.se): a fresh,
+# single-use GitHub OIDC token for hoster's audience, then the digest to its deploy webhook.
+# 202: deployment accepted; 200: already running this digest. Anything else fails the step
+# with hoster's reason. The calling job needs `id-token: write`, and the stack's [deploy]
+# rule decides which repository, refs and environment may deploy, so no secret is involved.
+name: Deploy to hoster
+description: Send an image digest to hoster's deploy webhook, authenticated with the job's OIDC token.
+
+inputs:
+  stack:
+    description: The stack's name, as in its stack file.
+    required: true
+  service:
+    description: The service in the stack that runs the image.
+    required: true
+  digest:
+    description: The pushed image's digest (sha256:…).
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Deploy to hoster
+      shell: bash
+      env:
+        DEPLOY_URL: https://hoster.lhelge.se/hooks/deploy
+        DEPLOY_AUDIENCE: https://hoster.lhelge.se
+        STACK: ${{ inputs.stack }}
+        SERVICE: ${{ inputs.service }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        audience=$(jq -rn --arg a "$DEPLOY_AUDIENCE" '$a|@uri')
+        token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+          "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
+        echo "::add-mask::$token"
+
+        body=$(jq -nc --arg s "$STACK" --arg svc "$SERVICE" --arg d "$DIGEST" \
+          --arg t "$GITHUB_REF_NAME" '{stack:$s, images:{($svc):$d}, tag:$t}')
+        response="$RUNNER_TEMP/hoster-deploy-$STACK.json"
+        status=$(curl -sS -o "$response" -w '%{http_code}' -X POST "$DEPLOY_URL" \
+          -H 'Content-Type: application/json' \
+          -H "Authorization: Bearer $token" \
+          --data "$body")
+        echo "response ($status): $(cat "$response")"
+        case "$status" in
+          200|202) ;;
+          *) echo "::error::hoster refused the deploy of $STACK ($status): $(cat "$response")"; exit 1 ;;
+        esac
