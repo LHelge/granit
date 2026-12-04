@@ -1,10 +1,10 @@
 ---
 id: 9sx.sg
 title: "feat(server): show the retention policy with the backups, and set it for the hosted instance"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:51:08.285659211Z"
-updated: "2026-12-04T17:51:08.285659211Z"
+updated: "2026-12-04T19:45:25.313221478Z"
 tags:
   - backend
   - frontend
@@ -12,6 +12,7 @@ tags:
   - docs
 depends_on:
   - 9sx.vv
+attempts: 1
 ---
 
 ## Summary

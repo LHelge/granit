@@ -189,8 +189,11 @@ by cave, the cave with the newest snapshot first, and within a cave the newest s
 comes first. Each row shows when the snapshot was taken (in UTC), its size, the key that
 uploaded it, and its state: **Complete**, or **Pending** for an upload that never
 finished and cannot be restored. A line above the table gives the number of snapshots
-and their total size. Until Granit has backed up a cave, the page says how to start:
-create a key, then enter it in Granit.
+and their total size, and says what the server keeps: "Backups are kept until you delete
+them." or, with [[#keeping-only-the-newest-snapshots|a limit]] set, "The newest 12 backups
+of each cave are kept." (with your server's number; "Only the newest backup of each cave
+is kept." for a limit of 1). Until Granit has backed up a cave,
+the page says how to start: create a key, then enter it in Granit.
 
 **Delete** removes a snapshot to free space on the server. It asks for confirmation
 first; the snapshot's record and its encrypted archive are then gone for good, exactly as
@@ -219,6 +222,12 @@ only then:
   **Backups** page.
 - If deleting fails, the backup still completes in Granit; the server logs the failure
   and tries again after the cave's next backup.
+
+On the **Backups** page each cave's heading then also counts its complete snapshots
+against the limit, for example "2 of 12 kept"; hover it for an explanation. Pending
+uploads are listed but not counted. After the number is lowered, a cave may show more
+than the limit, for example "15 of 12 kept", until its next backup removes the extra ones;
+after the server's clock was set back, it may show one over for a while (see above).
 
 Without `RETENTION_KEEP` the server never deletes a snapshot by itself. Each deletion is
 logged with the cave name and the snapshot's id (`docker logs granit-server`). A deleted

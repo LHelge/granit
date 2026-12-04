@@ -4,8 +4,11 @@
 //! grouped by cave: the caves in the order of their newest snapshot, and
 //! within a cave the snapshots newest first, so that the snapshots of one
 //! cave are read together. A quiet line above the table gives the number of
-//! snapshots and their total size. Restoring and downloading stay in the
-//! desktop app.
+//! snapshots and their total size, and states the retention policy
+//! (`RETENTION_KEEP`, from the server's configuration through `AppCtx`), so
+//! that a snapshot the server pruned does not look lost; with a policy set,
+//! each cave's heading counts its complete snapshots against the limit.
+//! Restoring and downloading stay in the desktop app.
 //!
 //! Deleting takes a confirmation, as revoking a key does (see `super::keys`):
 //! `GET /backups/{id}/delete` is the page that asks, for browsers without
@@ -28,6 +31,7 @@ use super::pages::{render, Chrome, Nav};
 use super::session::SignedIn;
 use super::WebError;
 use crate::backups::{Backup, UserBackups};
+use crate::config::RetentionKeep;
 use crate::error::ServerError;
 use crate::routes::AppCtx;
 
@@ -95,6 +99,46 @@ impl fmt::Display for Totals {
     }
 }
 
+/// What the server keeps (`RETENTION_KEEP`), as the page states it in one
+/// sentence, so that a pruned snapshot does not look like lost data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionPolicy(Option<RetentionKeep>);
+
+impl From<Option<RetentionKeep>> for RetentionPolicy {
+    fn from(keep: Option<RetentionKeep>) -> Self {
+        Self(keep)
+    }
+}
+
+impl fmt::Display for RetentionPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            None => f.write_str("Backups are kept until you delete them."),
+            Some(keep) if keep.get() == 1 => {
+                f.write_str("Only the newest backup of each cave is kept.")
+            }
+            Some(keep) => write!(f, "The newest {keep} backups of each cave are kept."),
+        }
+    }
+}
+
+/// How many complete snapshots a cave has, out of the number the server
+/// keeps. Pending snapshots do not count, as pruning leaves them alone. The
+/// count may exceed the limit (it was lowered, and the cave has not been
+/// backed up since; or the server's clock was set back, which leaves one
+/// over): it is shown as it is, "15 of 12 kept".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptCount {
+    pub complete: usize,
+    pub keep: RetentionKeep,
+}
+
+impl fmt::Display for KeptCount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} of {} kept", self.complete, self.keep)
+    }
+}
+
 /// A snapshot as a row of the page shows it.
 pub struct SnapshotRow {
     pub id: Uuid,
@@ -122,13 +166,17 @@ impl From<Backup> for SnapshotRow {
 pub struct CaveSnapshots {
     pub name: String,
     pub totals: Totals,
+    /// The cave's complete snapshots against the retention limit; `None`
+    /// when the server keeps every snapshot.
+    pub kept: Option<KeptCount>,
     pub snapshots: Vec<SnapshotRow>,
 }
 
 impl CaveSnapshots {
     /// Group `backups`, newest first, by cave name: the caves in the order
-    /// of their newest snapshot, each keeping its snapshots newest first.
-    fn group(backups: Vec<Backup>) -> Vec<CaveSnapshots> {
+    /// of their newest snapshot, each keeping its snapshots newest first,
+    /// and counted against `retention` when it is set.
+    fn group(backups: Vec<Backup>, retention: Option<RetentionKeep>) -> Vec<CaveSnapshots> {
         let mut index: HashMap<String, usize> = HashMap::new();
         let mut caves: Vec<(String, Vec<Backup>)> = Vec::new();
         for backup in backups {
@@ -142,10 +190,19 @@ impl CaveSnapshots {
         }
         caves
             .into_iter()
-            .map(|(name, backups)| CaveSnapshots {
-                name,
-                totals: backups.iter().collect(),
-                snapshots: backups.into_iter().map(SnapshotRow::from).collect(),
+            .map(|(name, backups)| {
+                let totals = backups.iter().collect();
+                let snapshots: Vec<SnapshotRow> =
+                    backups.into_iter().map(SnapshotRow::from).collect();
+                CaveSnapshots {
+                    name,
+                    totals,
+                    kept: retention.map(|keep| KeptCount {
+                        complete: snapshots.iter().filter(|row| row.complete).count(),
+                        keep,
+                    }),
+                    snapshots,
+                }
             })
             .collect()
     }
@@ -157,6 +214,7 @@ impl CaveSnapshots {
 pub struct BackupsPage {
     chrome: Chrome,
     totals: Totals,
+    policy: RetentionPolicy,
     caves: Vec<CaveSnapshots>,
 }
 
@@ -177,7 +235,8 @@ pub async fn page(State(ctx): State<AppCtx>, signed_in: SignedIn) -> Result<Resp
     let page = BackupsPage {
         chrome: Chrome::at(signed_in, Nav::Backups),
         totals: backups.iter().collect(),
-        caves: CaveSnapshots::group(backups),
+        policy: ctx.retention.into(),
+        caves: CaveSnapshots::group(backups, ctx.retention),
     };
     Ok(render(&page)?.into_response())
 }
@@ -244,7 +303,7 @@ mod tests {
     use crate::routes::router;
     use crate::routes::testing::{
         authed, create, insert_key, insert_key_for, page_request, sign_in, test_ctx, upload,
-        ARCHIVE, MONALISA_ID, MONALISA_LOGIN, OCTOCAT_ID, OCTOCAT_LOGIN,
+        with_retention, ARCHIVE, MONALISA_ID, MONALISA_LOGIN, OCTOCAT_ID, OCTOCAT_LOGIN,
     };
 
     async fn body_text(response: Response) -> String {
@@ -322,6 +381,85 @@ mod tests {
             size: 2048.into(),
         };
         assert_eq!(two.to_string(), "2 snapshots, 2.0 KiB in total");
+    }
+
+    #[test]
+    fn the_policy_is_one_sentence_with_or_without_a_limit() {
+        let policy = |keep: Option<u32>| {
+            RetentionPolicy::from(keep.map(|n| n.to_string().parse().unwrap())).to_string()
+        };
+        assert_eq!(policy(None), "Backups are kept until you delete them.");
+        assert_eq!(
+            policy(Some(12)),
+            "The newest 12 backups of each cave are kept."
+        );
+        assert_eq!(
+            policy(Some(1)),
+            "Only the newest backup of each cave is kept."
+        );
+    }
+
+    #[tokio::test]
+    async fn without_a_retention_limit_the_page_says_backups_are_kept_until_deleted() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        complete(&ctx, &token, "notes").await;
+        let cookie = sign_in(&ctx, OCTOCAT_ID, OCTOCAT_LOGIN).await;
+
+        let page = get_page(&ctx, "/backups", &cookie).await;
+        assert!(page.contains(&format!(
+            "1 snapshot, {} B in total. Backups are kept until you delete them.",
+            ARCHIVE.len()
+        )));
+        assert!(!page.contains("each cave are kept"));
+        assert!(!page.contains(" kept</span>"));
+    }
+
+    #[tokio::test]
+    async fn with_a_retention_limit_each_cave_counts_its_complete_snapshots_against_it() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        complete(&ctx, &token, "notes").await;
+        complete(&ctx, &token, "notes").await;
+        pending(&ctx, &token, "notes").await;
+        pending(&ctx, &token, "drafts").await;
+        let ctx = with_retention(&ctx, 12);
+        let cookie = sign_in(&ctx, OCTOCAT_ID, OCTOCAT_LOGIN).await;
+
+        let page = get_page(&ctx, "/backups", &cookie).await;
+        assert!(page.contains("in total. The newest 12 backups of each cave are kept."));
+        assert!(!page.contains("kept until you delete them"));
+        // The pending snapshot is listed but does not count against the limit.
+        assert!(page.contains("notes <span class=\"muted\">· 3 snapshots,"));
+        assert!(page.contains(">2 of 12 kept</span>"));
+        assert!(page.contains(">0 of 12 kept</span>"));
+        assert!(page.contains("out of the 12 the server keeps"));
+    }
+
+    #[tokio::test]
+    async fn a_cave_over_a_lowered_limit_shows_its_real_count() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        for _ in 0..3 {
+            complete(&ctx, &token, "notes").await;
+        }
+        // The limit was lowered since; the cave has not been backed up again.
+        let ctx = with_retention(&ctx, 2);
+        let cookie = sign_in(&ctx, OCTOCAT_ID, OCTOCAT_LOGIN).await;
+
+        let page = get_page(&ctx, "/backups", &cookie).await;
+        assert!(page.contains(">3 of 2 kept</span>"));
+        assert!(page.contains("The newest 2 backups of each cave are kept."));
+    }
+
+    #[tokio::test]
+    async fn a_user_without_backups_is_told_the_policy_too() {
+        let (_dir, ctx) = test_ctx().await;
+        let ctx = with_retention(&ctx, 12);
+        let cookie = sign_in(&ctx, OCTOCAT_ID, OCTOCAT_LOGIN).await;
+        let page = get_page(&ctx, "/backups", &cookie).await;
+        assert!(page.contains("You have no backups yet"));
+        assert!(page.contains("The newest 12 backups of each cave are kept."));
     }
 
     #[tokio::test]
