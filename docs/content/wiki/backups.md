@@ -81,6 +81,21 @@ with two targets:
   are saved before the restore starts, and the open note cannot be edited until the
   restore is done.
 
+## Several caves on one server {#several-caves}
+
+The snapshot list shows the snapshots of every cave backed up with your API keys, each
+with the name of the cave it was taken of: the cave's folder name. Snapshots of other
+caves than the open one are dimmed. **Replace current cave…** on one of them still
+works, but its dialog names both caves and says that the open cave will be replaced by
+a different cave's content; confirm only if that is what you want. **Restore to new
+folder…** never warns, since it replaces nothing.
+
+The folder name is the only thing that ties a snapshot to a cave, so two caves in
+folders of the same name are not told apart, and after renaming a cave's folder its
+older snapshots count as another cave's.
+
+## Before and after a restore
+
 Neither restore starts while changes of the agent wait for
 [[ai-agent#reviewing-edits|review]]: keep or reject them first.
 

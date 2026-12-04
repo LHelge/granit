@@ -9,7 +9,10 @@
 //! settings view. Backups and restores run through [`backup_ops`]; a
 //! restore is run by the workspace (it opens the restored cave), so it
 //! finishes even when the settings close. Restoring over the current cave
-//! and deleting a snapshot ask first, with a dialog.
+//! and deleting a snapshot ask first, with a dialog. The backend lists the
+//! snapshots of every cave backed up with the user's keys: those of another
+//! cave (by `BackupCaveName`) are dimmed, and the replace dialog for one
+//! names both caves before the user goes ahead.
 
 use gpui::{
     div, prelude::FluentBuilder as _, px, AnyElement, App, AppContext as _, Context, Entity,
@@ -438,20 +441,39 @@ impl BackupPanel {
         .detach();
     }
 
-    /// Ask before replacing the current cave with the chosen snapshot.
+    /// Ask before replacing the current cave with the chosen snapshot. A
+    /// snapshot of another cave (by folder name) says so, but can still be
+    /// restored.
     pub fn request_replace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(flow) = &self.restore else {
             return;
         };
-        let detail = format!(
-            "This replaces everything in the current cave with the snapshot from {}. The \
-             current contents are kept beside the cave folder as a \
-             \"<cave>.pre-restore-<timestamp>\" copy until you delete it.",
-            Snapshot(&flow.info)
-        );
+        const KEPT: &str = "The current contents are kept beside the cave folder as a \
+                            \"<cave>.pre-restore-<timestamp>\" copy until you delete it.";
+        let open_cave = Host::core(cx).backup_cave_name();
+        let (message, detail) = match open_cave {
+            Some(open) if !open.matches(&flow.info) => (
+                "Replace the current cave with a snapshot of another cave?",
+                format!(
+                    "This snapshot is of the cave \"{}\", but the open cave is \"{open}\". \
+                     Restoring it replaces everything in \"{open}\" with a different cave's \
+                     content, from {}. {KEPT}",
+                    flow.info.cave_name,
+                    Snapshot(&flow.info).time(),
+                ),
+            ),
+            _ => (
+                "Replace the current cave with this snapshot?",
+                format!(
+                    "This replaces everything in the current cave with the snapshot from {}. \
+                     {KEPT}",
+                    Snapshot(&flow.info)
+                ),
+            ),
+        };
         let answer = window.prompt(
             PromptLevel::Warning,
-            "Replace the current cave with this snapshot?",
+            message,
             Some(&detail),
             &[REPLACE_ANSWER, "Cancel"],
             cx,
@@ -624,6 +646,11 @@ impl BackupPanel {
                 .into_any_element()
         };
         let busy = BackupOps::running(cx).is_some() || self.deleting;
+        // Snapshots of other caves on the same backend are dimmed.
+        let open_cave = Host::core(cx).backup_cave_name();
+        let other_cave =
+            |info: &BackupInfo| open_cave.as_ref().is_some_and(|open| !open.matches(info));
+        let dimmed = theme.muted_foreground;
         let list = match &self.snapshots {
             Snapshots::NotLoaded => {
                 muted("Fill in the backend URL and API key to list snapshots.".into())
@@ -642,6 +669,7 @@ impl BackupPanel {
                     let restore_info = info.clone();
                     let delete_info = info.clone();
                     snapshot_row(info, cx)
+                        .when(other_cave(info), |row| row.text_color(dimmed))
                         .child(
                             h_flex()
                                 .gap_1()
