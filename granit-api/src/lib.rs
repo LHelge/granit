@@ -5,7 +5,8 @@
 //! crates.
 //!
 //! All endpoints live under `/api/v1` and authenticate with
-//! `Authorization: Bearer grnt_<token>`. Errors are returned as
+//! `Authorization: Bearer grnt_<token>`, except the signed upload and download
+//! URLs, which carry their own credential. Errors are returned as
 //! [`ApiErrorBody`] with an appropriate HTTP status code.
 
 use chrono::{DateTime, Utc};
@@ -32,12 +33,14 @@ pub struct CreateBackupRequest {
 pub struct CreateBackupResponse {
     /// The freshly created backup record (state [`BackupState::Pending`]).
     pub backup: BackupInfo,
-    /// Presigned S3 PUT URL; send the archive with `upload_headers`.
+    /// Signed URL to PUT the archive to, with `upload_headers` and no API
+    /// key: the URL carries its own credential. The body must have exactly
+    /// the announced size and SHA-256.
     pub upload_url: String,
-    /// Required signed headers, including size, checksum and write condition.
+    /// Headers the upload must carry; may be empty.
     #[serde(default)]
     pub upload_headers: BTreeMap<String, String>,
-    /// When the presigned URL stops being valid.
+    /// When the signed URL stops being valid.
     pub upload_expires_at: DateTime<Utc>,
 }
 
@@ -52,7 +55,7 @@ pub struct BackupInfo {
     pub sha256_hex: String,
     pub state: BackupState,
     pub created_at: DateTime<Utc>,
-    /// Set once the upload has been verified against the object store.
+    /// Set once the server has verified that the archive is stored.
     pub completed_at: Option<DateTime<Utc>>,
 }
 
@@ -62,7 +65,7 @@ pub struct BackupInfo {
 pub enum BackupState {
     /// Record created, upload not yet verified.
     Pending,
-    /// Upload verified against the object store.
+    /// Archive verified as stored.
     Complete,
 }
 
@@ -78,9 +81,10 @@ pub struct ListBackupsResponse {
 /// pending one yields 409 Conflict.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadBackupResponse {
-    /// Presigned S3 GET URL; fetch the encrypted archive with a plain HTTP GET.
+    /// Signed URL to fetch the encrypted archive from with a plain HTTP GET,
+    /// without an API key.
     pub download_url: String,
-    /// When the presigned URL stops being valid.
+    /// When the signed URL stops being valid.
     pub download_expires_at: DateTime<Utc>,
 }
 

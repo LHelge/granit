@@ -1,0 +1,32 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT size_bytes, sha256_hex, state FROM backups WHERE id = $1",
+  "describe": {
+    "columns": [
+      {
+        "name": "size_bytes",
+        "ordinal": 0,
+        "type_info": "Integer"
+      },
+      {
+        "name": "sha256_hex",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 2,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 1
+    },
+    "nullable": [
+      false,
+      false,
+      false
+    ]
+  },
+  "hash": "d3e18abc330d3cb518fd68b24dd579132618d652b5def385a3c3a5e114062efe"
+}

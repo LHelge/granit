@@ -2,10 +2,9 @@
 # granit-api path crate): docker build -f backend/Dockerfile .
 FROM rust:1-slim AS builder
 WORKDIR /src
-# ring / aws-lc-rs and the bundled SQLite need a C toolchain, cmake, and perl
-# to build.
+# The bundled SQLite needs a C toolchain to build.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends build-essential cmake perl pkg-config \
+    && apt-get install -y --no-install-recommends build-essential pkg-config \
     && rm -rf /var/lib/apt/lists/*
 COPY . .
 # Compile-time checked queries use the committed .sqlx data, no database needed.

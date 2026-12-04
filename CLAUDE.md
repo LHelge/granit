@@ -12,7 +12,7 @@ A virtual Cargo workspace of five crates; a clean clone builds, tests and runs w
 - `granit-app/` — the native desktop app (binary `granit`): `gpui-pre` (aliased as `gpui`) with GPUI Kit and the `zorite-editor` live-preview editor. Links the core directly.
 - `granit-types/` — shared types (config, document, agent, backup, note icons, app metadata).
 - `granit-api/` — wire types of the backup API, shared by the desktop client and the server.
-- `granit-server` (`backend/`) — self-hosted backup server: axum, a SQLite catalog via sqlx, S3-compatible storage. See [backend/README.md](backend/README.md).
+- `granit-server` (`backend/`) — self-hosted backup server: axum, a SQLite catalog via sqlx, archives as files in its data directory. See [backend/README.md](backend/README.md).
 
 Granit was first a Tauri 2 app; the GPUI app replaced it. Installed Tauri apps update to it, which is why the release workflow and the updater still speak the Tauri updater's manifest format, and why config fields only the Tauri app used are kept.
 

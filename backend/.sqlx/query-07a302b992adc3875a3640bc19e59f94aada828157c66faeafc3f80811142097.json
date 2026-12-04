@@ -1,12 +1,12 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT object_key, state FROM backups WHERE id = $1 AND api_key_id = $2",
+  "query": "SELECT size_bytes, state FROM backups WHERE id = $1 AND api_key_id = $2",
   "describe": {
     "columns": [
       {
-        "name": "object_key",
+        "name": "size_bytes",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Integer"
       },
       {
         "name": "state",
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "2ac69bf97f7b0a84c9bfafe2ec7bd55a8d292492f46a8788c08e4aaff4a8fbaa"
+  "hash": "07a302b992adc3875a3640bc19e59f94aada828157c66faeafc3f80811142097"
 }

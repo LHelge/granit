@@ -1,15 +1,16 @@
 ---
 id: xmt.g6
 title: "feat(server): store backup archives on the server's own disk"
-status: open
+status: done
 priority: P1
 created: "2026-12-04T17:39:16.161785921Z"
-updated: "2026-12-04T17:39:16.161785921Z"
+updated: "2026-12-04T18:19:18.595695388Z"
 tags:
   - backend
   - docs
 depends_on:
   - xmt.f3
+attempts: 1
 ---
 
 ## Summary
