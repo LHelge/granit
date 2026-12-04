@@ -1,5 +1,6 @@
-//! The HTTP API's router: `/api/v1/backups/...` for clients with an API key,
-//! the archive transfers on signed URLs, and an unauthenticated `/healthz`.
+//! The server's router: the HTTP API, `/api/v1/backups/...` for clients with
+//! an API key, the archive transfers on signed URLs, an unauthenticated
+//! `/healthz`, and the web UI of [`crate::web`].
 
 mod archive;
 mod backups;
@@ -12,16 +13,19 @@ use axum::Router;
 use sqlx::SqlitePool;
 
 use crate::storage::Storage;
+use crate::web::WebConfig;
 
 /// Shared state handed to every handler.
 #[derive(Clone)]
 pub struct AppCtx {
     pub db: SqlitePool,
     pub storage: Arc<Storage>,
+    pub web: Arc<WebConfig>,
 }
 
 pub fn router(ctx: AppCtx) -> Router {
     Router::new()
+        .merge(crate::web::router(ctx.clone()))
         .nest(
             "/api/v1",
             Router::new()
@@ -36,7 +40,10 @@ pub fn router(ctx: AppCtx) -> Router {
                     put(archive::upload)
                         .get(archive::download)
                         .layer(DefaultBodyLimit::disable()),
-                ),
+                )
+                // Without it, the web UI's HTML "not found" page would
+                // answer unknown API paths too.
+                .fallback(|| async { crate::error::ServerError::UnknownEndpoint }),
         )
         .route("/healthz", get(|| async { "ok" }))
         .with_state(ctx)
@@ -60,17 +67,37 @@ pub(crate) mod testing {
 
     use super::{router, AppCtx};
     use crate::auth::generate_api_key;
-    use crate::config::DataDir;
+    use crate::config::{ClientSecret, DataDir, GitHubConfig};
+    use crate::github::{GitHub, GitHubUser};
     use crate::storage::Storage;
+    use crate::web::session::SessionToken;
+    use crate::web::WebConfig;
 
     /// The archive the tests back up.
     pub const ARCHIVE: &[u8] = b"an encrypted cave archive";
 
     pub const ORIGIN: &str = "https://backup.example.test";
 
+    /// The client secret of the test OAuth app.
+    pub const TEST_CLIENT_SECRET: &str = "test-client-secret";
+
+    /// The logins the test server allows to sign in.
+    pub const ALLOWED_USERS: &str = "octocat,monalisa";
+
+    /// A GitHub account on [`ALLOWED_USERS`].
+    pub const OCTOCAT_ID: i64 = 583231;
+    pub const OCTOCAT_LOGIN: &str = "octocat";
+
     /// A catalog and an archive store in one fresh temporary data directory,
-    /// which goes when the guard drops.
+    /// which goes when the guard drops. GitHub is out of reach: a sign-in
+    /// that gets as far as asking it fails.
     pub async fn test_ctx() -> (tempfile::TempDir, AppCtx) {
+        test_ctx_with_github("http://127.0.0.1:1").await
+    }
+
+    /// [`test_ctx`] with GitHub (both its web and its API base) at
+    /// `github_base`, a fake on the loopback.
+    pub async fn test_ctx_with_github(github_base: &str) -> (tempfile::TempDir, AppCtx) {
         let (dir, db) = crate::db::open_temp().await;
         let storage = Storage::open(
             &DataDir::from(dir.path().to_path_buf()),
@@ -78,11 +105,50 @@ pub(crate) mod testing {
         )
         .await
         .unwrap();
+        let github = GitHubConfig {
+            client_id: "test-client-id".to_string(),
+            client_secret: ClientSecret::new(TEST_CLIENT_SECRET.to_string()),
+            allowed_users: ALLOWED_USERS.parse().unwrap(),
+        };
+        let web = WebConfig {
+            github: GitHub::with_base_urls(&github, github_base, github_base),
+            allowed_users: github.allowed_users,
+            origin: ORIGIN.parse().unwrap(),
+        };
         let ctx = AppCtx {
             db,
             storage: Arc::new(storage),
+            web: Arc::new(web),
         };
         (dir, ctx)
+    }
+
+    /// Sign the GitHub account `github_id` with `login` in, without GitHub,
+    /// and return the `Cookie` header value of its session. Pages accept the
+    /// session only while `login` is on [`ALLOWED_USERS`].
+    pub async fn sign_in(ctx: &AppCtx, github_id: i64, login: &str) -> String {
+        let account = GitHubUser {
+            id: github_id,
+            login: login.to_string(),
+            name: None,
+        };
+        SessionToken::start(&ctx.db, &account)
+            .await
+            .unwrap()
+            .cookie_header()
+    }
+
+    /// A request to a web page as a browser signed in with `cookie` sends
+    /// it: with this server's `Origin` on anything but a `GET`.
+    pub fn page_request(method: &str, uri: &str, cookie: &str, body: Body) -> Request<Body> {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header(axum::http::header::COOKIE, cookie);
+        if method != "GET" {
+            request = request.header(axum::http::header::ORIGIN, ORIGIN);
+        }
+        request.body(body).unwrap()
     }
 
     pub async fn insert_key(pool: &SqlitePool, name: &str) -> (String, Uuid) {

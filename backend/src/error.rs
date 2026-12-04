@@ -21,6 +21,9 @@ pub enum ServerError {
     Unauthorized,
     #[error("backup not found")]
     NotFound,
+    /// A path under `/api/v1` that names no endpoint.
+    #[error("no such endpoint")]
+    UnknownEndpoint,
     #[error("{0}")]
     Conflict(String),
     #[error("{0}")]
@@ -49,7 +52,7 @@ impl IntoResponse for ServerError {
     fn into_response(self) -> Response {
         let status = match &self {
             ServerError::Unauthorized => StatusCode::UNAUTHORIZED,
-            ServerError::NotFound => StatusCode::NOT_FOUND,
+            ServerError::NotFound | ServerError::UnknownEndpoint => StatusCode::NOT_FOUND,
             ServerError::Conflict(_) => StatusCode::CONFLICT,
             ServerError::BadRequest(_)
             | ServerError::Storage(StorageError::Mismatch | StorageError::Interrupted) => {

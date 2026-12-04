@@ -1,0 +1,183 @@
+//! The pages and their templates. Each page is a struct deriving
+//! [`Template`] with a [`Chrome`], which `base.html` renders: the top bar
+//! with the signed-in user, the navigation, and the asset URLs.
+
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::Html;
+
+use super::assets::Asset;
+use super::session::{SignedIn, User};
+use super::WebError;
+
+/// What the base layout shows around every page.
+pub struct Chrome {
+    /// The signed-in user; `None` on pages for signed-out visitors, which
+    /// then show neither navigation nor a sign-out button.
+    pub user: Option<User>,
+}
+
+impl Chrome {
+    pub fn signed_out() -> Self {
+        Self { user: None }
+    }
+
+    pub fn style_url(&self) -> &'static str {
+        Asset::Style.url()
+    }
+
+    pub fn htmx_url(&self) -> &'static str {
+        Asset::Htmx.url()
+    }
+
+    pub fn icon_url(&self) -> &'static str {
+        Asset::Icon.url()
+    }
+}
+
+impl From<SignedIn> for Chrome {
+    fn from(signed_in: SignedIn) -> Self {
+        Self {
+            user: Some(signed_in.user),
+        }
+    }
+}
+
+/// Render `page` as an HTML response.
+pub fn render(page: &impl Template) -> Result<Html<String>, WebError> {
+    Ok(Html(page.render()?))
+}
+
+/// The sign-in page, for signed-out visitors, with an optional notice
+/// (such as "the sign-in was cancelled").
+#[derive(Template)]
+#[template(path = "sign_in.html")]
+pub struct SignInPage {
+    pub chrome: Chrome,
+    pub notice: Option<&'static str>,
+}
+
+impl SignInPage {
+    pub fn new(notice: Option<&'static str>) -> Self {
+        Self {
+            chrome: Chrome::signed_out(),
+            notice,
+        }
+    }
+}
+
+/// The signed-in user's home page.
+#[derive(Template)]
+#[template(path = "home.html")]
+pub struct HomePage {
+    pub chrome: Chrome,
+}
+
+/// The page for a GitHub account that is not on the allowlist.
+#[derive(Template)]
+#[template(path = "not_allowed.html")]
+pub struct NotAllowedPage<'a> {
+    pub chrome: Chrome,
+    pub login: &'a str,
+}
+
+impl<'a> NotAllowedPage<'a> {
+    pub fn new(login: &'a str) -> Self {
+        Self {
+            chrome: Chrome::signed_out(),
+            login,
+        }
+    }
+}
+
+/// A failed request.
+#[derive(Template)]
+#[template(path = "error.html")]
+pub struct ErrorPage {
+    pub chrome: Chrome,
+    pub title: &'static str,
+    pub message: String,
+}
+
+impl ErrorPage {
+    pub fn new(title: &'static str, message: String) -> Self {
+        Self {
+            chrome: Chrome::signed_out(),
+            title,
+            message,
+        }
+    }
+}
+
+/// A path that names no page.
+#[derive(Template)]
+#[template(path = "not_found.html")]
+pub struct NotFoundPage {
+    pub chrome: Chrome,
+}
+
+/// `GET /`: the home page when signed in, else the sign-in page.
+pub async fn index(signed_in: Option<SignedIn>) -> Result<Html<String>, WebError> {
+    match signed_in {
+        Some(signed_in) => render(&HomePage {
+            chrome: signed_in.into(),
+        }),
+        None => render(&SignInPage::new(None)),
+    }
+}
+
+/// Any path outside the API that names no route: a 404 page in the site's
+/// layout, with the top bar of a signed-in user when there is one.
+pub async fn not_found(
+    signed_in: Option<SignedIn>,
+) -> Result<(StatusCode, Html<String>), WebError> {
+    let chrome = signed_in.map_or_else(Chrome::signed_out, Chrome::from);
+    Ok((StatusCode::NOT_FOUND, render(&NotFoundPage { chrome })?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOSTILE: &str = "<script>alert(1)</script>";
+
+    /// Askama writes `<` and `>` as the numeric references `&#60;` and
+    /// `&#62;` (not `&lt;`/`&gt;`).
+    fn assert_escaped(html: &str) {
+        assert!(html.contains("&#60;script&#62;alert(1)"), "{html}");
+        assert!(!html.contains("<script>alert"));
+    }
+
+    #[test]
+    fn a_display_name_is_html_escaped() {
+        let page = HomePage {
+            chrome: Chrome {
+                user: Some(User {
+                    github_id: 1,
+                    login: "octocat".into(),
+                    name: Some(HOSTILE.into()),
+                }),
+            },
+        };
+        assert_escaped(&page.render().unwrap());
+    }
+
+    #[test]
+    fn a_login_is_html_escaped_on_the_home_page() {
+        let page = HomePage {
+            chrome: Chrome {
+                user: Some(User {
+                    github_id: 1,
+                    login: HOSTILE.into(),
+                    name: None,
+                }),
+            },
+        };
+        assert_escaped(&page.render().unwrap());
+    }
+
+    #[test]
+    fn a_refused_login_is_html_escaped() {
+        assert_escaped(&NotAllowedPage::new(HOSTILE).render().unwrap());
+    }
+}

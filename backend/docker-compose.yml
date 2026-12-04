@@ -13,6 +13,12 @@ services:
       # download URLs the server hands out are built on it. Behind an HTTPS
       # reverse proxy, the proxy's public origin.
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:8080}
+      # The GitHub OAuth app the web UI signs in with (callback URL
+      # <PUBLIC_ORIGIN>/auth/github/callback), and the GitHub logins that may
+      # sign in, comma-separated.
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?set GITHUB_CLIENT_ID}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?set GITHUB_CLIENT_SECRET}
+      GITHUB_ALLOWED_USERS: ${GITHUB_ALLOWED_USERS:-}
     volumes:
       # The catalog (granit.db), the archives and the URL-signing key.
       - granit-data:/data
