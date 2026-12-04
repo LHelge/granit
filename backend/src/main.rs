@@ -60,6 +60,10 @@ async fn serve() -> Result<(), ServerError> {
     if config.github.allowed_users.is_empty() {
         tracing::warn!("GITHUB_ALLOWED_USERS is empty or not set: no one can sign in");
     }
+    match config.retention {
+        Some(keep) => tracing::info!("keeping the newest {keep} complete snapshots of each cave"),
+        None => tracing::info!("RETENTION_KEEP is not set: keeping every snapshot"),
+    }
     let web = Arc::new(WebConfig {
         github,
         allowed_users: config.github.allowed_users.clone(),
@@ -70,6 +74,7 @@ async fn serve() -> Result<(), ServerError> {
         db: pool.clone(),
         storage,
         web,
+        retention: config.retention,
     });
     if let Some(signal) = shutdown.requested() {
         tracing::info!("{signal} received while starting: stopping before serving");

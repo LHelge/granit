@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "UPDATE backups SET state = 'complete', completed_at = $2\n             WHERE id = $1 AND state = 'pending'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": []
+  },
+  "hash": "56571857da08bf906b5cddb0da472da2c2d75c62b08c10fa44f5f345f9ad0aec"
+}

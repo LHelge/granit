@@ -1,15 +1,16 @@
 ---
 id: 9sx.vv
 title: "feat(server): keep only the newest snapshots of each cave"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:50:53.120474791Z"
-updated: "2026-12-04T17:50:53.120474791Z"
+updated: "2026-12-04T19:33:47.703911448Z"
 tags:
   - backend
   - docs
 depends_on:
   - xmt.6n
+attempts: 1
 ---
 
 ## Summary
