@@ -36,11 +36,13 @@ fetches it again.
 
 ## Large caves {#large-caves}
 
-A backup does not load the cave into memory, so caves with many images or other large
-attachments back up with the app's memory use staying flat. The encrypted archive is
-written to a temporary file first, because the server needs its size and checksum
-before the upload starts; the upload then sends that file. The file goes in Granit's
-cache folder, which is on disk:
+Neither a backup nor a restore loads the cave into memory, so caves with many images or
+other large attachments back up and restore with the app's memory use staying flat. A
+backup writes the encrypted archive to a temporary file first, because the server needs
+its size and checksum before the upload starts; the upload then sends that file. A
+restore downloads the encrypted archive to a temporary file, checks it, and then
+decrypts and unpacks it in one pass. The file goes in Granit's cache folder, which is on
+disk:
 
 | System | Folder |
 | --- | --- |
@@ -51,13 +53,21 @@ cache folder, which is on disk:
 If that folder cannot be created, the system's temporary folder is used instead. The
 temporary file holds only the encrypted archive, never your notes in plain text, is
 readable only by you, and has no name in the folder, so the folder looks empty: the
-file disappears as soon as the backup finishes, fails, or the app quits. The folder's
-disk needs free space for the encrypted archive (about the size of the cave after
-compression); when it runs out, the backup stops with a message saying so.
+file disappears as soon as the backup or restore finishes, fails, or the app quits. The
+folder's disk needs free space for the encrypted archive (about the size of the cave
+after compression); when it runs out, the backup or restore stops with a message saying
+so.
 
-The upload has no time limit, so a large archive on a slow connection can take as long
-as it needs. If it makes no progress for two minutes, it stops with a message asking
-you to check the connection to the backup server.
+A restore also needs free space where the cave is restored: room for the whole unpacked
+cave, and for an in-place restore the previous contents stay beside it as well (see
+[[#before-and-after-a-restore]]). The snapshot is first unpacked into a hidden folder (inside
+the new folder, or next to the cave it replaces) and moved into place only once all of
+it has been decrypted and checked; if the disk fills
+up, the restore stops with a message and the target is left as it was.
+
+The upload and the download have no time limit, so a large archive on a slow
+connection can take as long as it needs. If one makes no progress for two minutes, it
+stops with a message asking you to check the connection to the backup server.
 
 The backup server takes archives of at most **1 GiB**. A cave whose encrypted archive
 would be larger is refused before anything is uploaded, with a message giving its
@@ -109,11 +119,15 @@ Every complete snapshot in the list (**Settings → Backup**) has a **Restore…
 with two targets:
 
 - **Restore to new folder…** — pick an empty (or new) folder; the snapshot is unpacked
-  there and Granit switches to the restored cave. The original cave is untouched.
+  there and Granit switches to the restored cave. The original cave is untouched. If
+  the restore fails, the folder is left empty (and a folder the restore created is
+  removed again). A hidden `.granit-restore-…` folder that an interrupted restore left
+  in the folder does not count: it is removed and the restore goes ahead.
 - **Replace current cave…** — rolls the open cave back to the snapshot, after you
   confirm it in a dialog. The restore is downloaded, verified, and unpacked next to the
   cave first, then swapped into place, so a failure at any point — network, wrong
-  passphrase, full disk — leaves the current cave exactly as it was. Unsaved edits
+  passphrase, a damaged archive, full disk — leaves the current cave exactly as it was,
+  and open. Unsaved edits
   are saved before the restore starts, and the open note cannot be edited until the
   restore is done.
 
@@ -130,7 +144,7 @@ The folder name is the only thing that ties a snapshot to a cave, so two caves i
 folders of the same name are not told apart, and after renaming a cave's folder its
 older snapshots count as another cave's.
 
-## Before and after a restore
+## Before and after a restore {#before-and-after-a-restore}
 
 Neither restore starts while changes of the agent wait for
 [[ai-agent#reviewing-edits|review]]: keep or reject them first.
@@ -141,10 +155,14 @@ it automatically, so once you have confirmed the restore did what you wanted, de
 yourself to reclaim the space.
 
 During a restore Granit verifies the downloaded archive against the checksum recorded
-at upload time, then decrypts it. If the cave's cached key matches the snapshot it is
-used silently; otherwise — the snapshot was made under an older passphrase, or the key
-file is gone — Granit asks for the passphrase the snapshot was encrypted with and
-derives everything else from the archive itself.
+at upload time (**Downloading…**), checks the key against the archive
+(**Unlocking archive…**), then decrypts and unpacks it (**Decrypting and unpacking…**).
+If the cave's cached key matches the snapshot it is used silently; otherwise — the
+snapshot was made under an older passphrase, or the key file is gone — Granit asks for
+the passphrase the snapshot was encrypted with and derives everything else from the
+archive itself. A wrong passphrase is reported before anything is unpacked. Every part
+of the archive is authenticated as it is decrypted, so an archive that was cut short or
+altered is refused, and the target is left as it was.
 
 ## Restoring on a fresh machine {#disaster-restore}
 

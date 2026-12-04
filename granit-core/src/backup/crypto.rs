@@ -62,7 +62,7 @@ const SALT_LEN: usize = 16;
 /// The XChaCha20 nonce (24 bytes) less the STREAM counter and last flag (5).
 const NONCE_PREFIX_LEN: usize = 19;
 const KEY_LEN: usize = 32;
-const HEADER_LEN: usize = 4 + 1 + 12 + SALT_LEN + NONCE_PREFIX_LEN;
+pub(crate) const HEADER_LEN: usize = 4 + 1 + 12 + SALT_LEN + NONCE_PREFIX_LEN;
 /// Plaintext bytes in every chunk but the last.
 const CHUNK_LEN: usize = 64 * 1024;
 /// The Poly1305 tag that sealing adds to every chunk.
@@ -1093,17 +1093,15 @@ mod tests {
         let packed = super::super::archive::pack_cave(cave.path(), Vec::new()).unwrap();
         let container = cached.encrypt(&packed).unwrap();
 
-        // Fresh-machine path: passphrase only, restore into a new directory.
-        let mut plaintext = Vec::new();
-        ParsedContainer::read(container.as_slice())
+        // Fresh-machine path: passphrase only, unpacked from the reader.
+        let reader = ParsedContainer::read(container.as_slice())
             .unwrap()
             .open_with_passphrase(PASSPHRASE)
-            .unwrap()
-            .read_to_end(&mut plaintext)
             .unwrap();
         let target = tempfile::tempdir().unwrap();
         let restored = target.path().join("restored");
-        super::super::restore::restore_to_new_dir(&plaintext, &restored).unwrap();
+        std::fs::create_dir(&restored).unwrap();
+        super::super::archive::unpack_cave(reader, &restored).unwrap();
         assert_eq!(
             std::fs::read_to_string(restored.join("note.md")).unwrap(),
             "# A note\n"
