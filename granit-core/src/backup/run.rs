@@ -14,6 +14,20 @@
 //! The passphrase is only passed through to key derivation: it is never
 //! stored and never logged.
 //!
+//! Neither direction holds the archive in memory. A backup packs,
+//! compresses and encrypts the cave in one pass into a temporary file of
+//! ciphertext in a folder the host names (`super::sealed`), reported as
+//! [`BackupStage::Packing`]. Only a whole archive within the server's limit
+//! is announced, with its size and SHA-256 ([`BackupStage::Uploading`]),
+//! and the file is then streamed as the upload's body. A restore streams
+//! the download into a temporary file in the same folder and checks its
+//! size and SHA-256 against the snapshot's record
+//! ([`RestoreStage::Downloading`]), opens it with the cached key or the
+//! passphrase, which checks the key against the first chunk
+//! ([`RestoreStage::Decrypting`]), then decrypts, decompresses and unpacks
+//! the rest in one pass into a staging folder and moves the result into
+//! place (`super::fetched`, `super::restore`; [`RestoreStage::Unpacking`]).
+//!
 //! The backend is reached through the [`BackupApi`] trait, so the tests run
 //! the same flows against an in-memory fake.
 
@@ -23,12 +37,14 @@ use std::sync::Arc;
 
 use granit_api::{BackupInfo, CreateBackupRequest};
 use granit_types::{BackupConfig, BackupStage, RestoreStage, RestoreTarget, Secret};
-use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::client::{BackupApi, BackupApiClient};
 use super::crypto::CachedKey;
-use super::{archive, granit_dir, restore, BackupError};
+use super::fetched::ArchiveDownload;
+use super::restore::StagedRestore;
+use super::sealed::SealedArchive;
+use super::{granit_dir, restore, spool, BackupError};
 use crate::CoreState;
 
 /// Keeps backups and restores from overlapping. One lives in [`CoreState`].
@@ -145,7 +161,13 @@ impl std::fmt::Display for BackupCaveName {
     }
 }
 
-/// Pack, encrypt and upload the cave at `cave_path` through `api`.
+/// Pack, encrypt and upload the cave at `cave_path` through `api`, staging
+/// the encrypted archive in `spool` (see [`CoreState::backup_now`]).
+///
+/// Packing, compressing and encrypting are one pass into a temporary file
+/// ([`SealedArchive`]), reported as [`BackupStage::Packing`]; the server is
+/// told about the snapshot only once the archive is whole and within its
+/// limit, and the upload streams the file.
 ///
 /// A free function rather than a [`CoreState`] method: it needs the cave's
 /// path and the backend, not the state, which lets the tests back up a cave
@@ -153,6 +175,7 @@ impl std::fmt::Display for BackupCaveName {
 async fn backup_cave<A: BackupApi>(
     api: &A,
     cave_path: &Path,
+    spool: Option<PathBuf>,
     progress: impl Fn(BackupStage) + Send + Sync,
 ) -> Result<BackupInfo, BackupError> {
     let granit_dir = granit_dir(cave_path);
@@ -163,13 +186,9 @@ async fn backup_cave<A: BackupApi>(
 
     progress(BackupStage::Packing);
     let root = cave_path.to_path_buf();
-    let packed = blocking(move || archive::pack_cave(&root)).await?;
-
-    progress(BackupStage::Encrypting);
-    let (container, sha256_hex) = blocking(move || {
-        let container = CachedKey::load(&granit_dir)?.encrypt(&packed)?;
-        let sha256_hex = hex::encode(Sha256::digest(&container));
-        Ok((container, sha256_hex))
+    let sealed = blocking(move || {
+        let key = CachedKey::load(&granit_dir)?;
+        SealedArchive::create(&root, &key, spool.as_deref())
     })
     .await?;
 
@@ -177,12 +196,18 @@ async fn backup_cave<A: BackupApi>(
     let created = api
         .create_backup(&CreateBackupRequest {
             cave_name: BackupCaveName::from(cave_path).to_string(),
-            size_bytes: container.len() as u64,
-            sha256_hex,
+            size_bytes: sealed.size(),
+            sha256_hex: sealed.sha256_hex().to_string(),
         })
         .await?;
-    api.upload(&created.upload_url, &created.upload_headers, container)
-        .await?;
+    let size = sealed.size();
+    api.upload(
+        &created.upload_url,
+        &created.upload_headers,
+        sealed.into_file(),
+        size,
+    )
+    .await?;
     api.complete_backup(created.backup.id).await
 }
 
@@ -250,15 +275,21 @@ impl CoreState {
 
     /// Take a snapshot of the open cave and upload it, with its saved
     /// credentials and cached key.
+    ///
+    /// The encrypted archive is staged in a nameless temporary file in
+    /// `spool`, a disk-backed folder outside the cave (the app's cache
+    /// folder), created if missing. `None`, or a folder that cannot be
+    /// created, uses the system temp folder, which may be in memory.
     pub async fn backup_now(
         &self,
         _ticket: &OperationTicket,
+        spool: Option<PathBuf>,
         progress: impl Fn(BackupStage) + Send + Sync,
     ) -> Result<BackupInfo, BackupError> {
         let cave_path = self.active_cave_path().ok_or(BackupError::NoCave)?;
         let config = self.backup_credentials(None)?;
         let client = BackupApiClient::try_from(&config)?;
-        backup_cave(&client, &cave_path, progress).await
+        backup_cave(&client, &cave_path, spool, progress).await
     }
 
     /// Download, verify, decrypt and unpack one snapshot, into a new
@@ -267,13 +298,23 @@ impl CoreState {
     ///
     /// The cave's cached key decrypts silently when it fits the archive;
     /// otherwise the passphrase is needed ([`BackupError::PassphraseRequired`]
-    /// without one, so the host can ask for it). An in-place restore closes
-    /// the cave (and resets the agent) before swapping directories, so
-    /// nothing writes into the pre-restore copy.
+    /// without one, so the host can ask for it). An in-place restore unpacks
+    /// and authenticates the whole archive beside the cave while it stays
+    /// open, and only then closes the cave (and resets the agent) and swaps
+    /// directories, so a bad archive closes nothing. Edits saved while the
+    /// archive unpacks stay in the old cave, which becomes the pre-restore
+    /// copy; the cave's backup key is carried over after it closes, so a
+    /// passphrase changed meanwhile comes along.
+    ///
+    /// The encrypted archive is downloaded into a nameless temporary file
+    /// in `spool`, as [`Self::backup_now`] stages its archive. The target
+    /// only changes once the whole archive has been decrypted and unpacked
+    /// beside it.
     pub async fn restore_backup(
         &self,
         _ticket: &OperationTicket,
         request: RestoreRequest,
+        spool: Option<PathBuf>,
         progress: impl Fn(RestoreStage) + Send + Sync,
     ) -> Result<Restored, RestoreFailure> {
         let config = self.backup_credentials(request.credentials)?;
@@ -283,6 +324,7 @@ impl CoreState {
             request.id,
             request.target,
             request.passphrase,
+            spool,
             progress,
         )
         .await
@@ -295,6 +337,7 @@ impl CoreState {
         id: Uuid,
         target: RestoreTarget,
         passphrase: Option<Secret>,
+        spool: Option<PathBuf>,
         progress: impl Fn(RestoreStage) + Send + Sync,
     ) -> Result<Restored, RestoreFailure> {
         // The in-place target needs an open cave before any work starts.
@@ -305,7 +348,8 @@ impl CoreState {
 
         progress(RestoreStage::Downloading);
         // The download endpoint validates existence and state (404/409); the
-        // list provides the recorded digest to verify the bytes against.
+        // list provides the recorded size and digest to verify the bytes
+        // against.
         let download = api.download_backup(id).await?;
         let record = api
             .list_backups()
@@ -313,21 +357,20 @@ impl CoreState {
             .into_iter()
             .find(|backup| backup.id == id)
             .ok_or(BackupError::SnapshotNotFound)?;
-        let container = api.download(&download.download_url).await?;
+        let mut file = blocking(move || ArchiveDownload::create(&record, spool.as_deref())).await?;
+        api.download(&download.download_url, &mut file)
+            .await
+            .map_err(spool::out_of_space)?;
+        let fetched = file.finish().await?;
 
         progress(RestoreStage::Decrypting);
         let cached_key = cave_path
             .as_deref()
             .map(granit_dir)
             .filter(|dir| CachedKey::exists(dir));
-        let plaintext = blocking(move || {
+        let opened = blocking(move || {
             let cached = cached_key.map(|dir| CachedKey::load(&dir)).transpose()?;
-            restore::verify_and_decrypt(
-                &container,
-                &record.sha256_hex,
-                cached.as_ref(),
-                passphrase.as_ref().map(Secret::expose),
-            )
+            fetched.open(cached.as_ref(), passphrase.as_ref().map(Secret::expose))
         })
         .await?;
 
@@ -336,7 +379,7 @@ impl CoreState {
             RestoreTarget::NewDirectory { path } => {
                 let target_dir = PathBuf::from(path);
                 let unpack_to = target_dir.clone();
-                blocking(move || restore::restore_to_new_dir(&plaintext, &unpack_to)).await?;
+                blocking(move || restore::restore_to_new_dir(opened, &unpack_to)).await?;
                 Ok(Restored {
                     cave: target_dir,
                     pre_restore: None,
@@ -345,34 +388,57 @@ impl CoreState {
             RestoreTarget::CurrentCave => {
                 // Checked before the download too, so that it fails early.
                 let cave_path = cave_path.ok_or(BackupError::NoCave)?;
-                {
-                    // The host may have opened another cave while the snapshot
-                    // downloaded: never close (or replace) a cave other than the
-                    // one the restore was asked for.
-                    let mut open = self.lock_cave();
-                    if open.as_ref().map(|cave| cave.path()) != Some(cave_path.as_path()) {
-                        return Err(BackupError::CaveChanged.into());
-                    }
-                    *open = None;
-                }
-                // The closed cave's staged agent edits go with it.
-                self.pending_edits().clear();
-                self.reset_agent();
-                let swap_root = cave_path.clone();
-                match blocking(move || restore::restore_in_place(&plaintext, &swap_root)).await {
-                    Ok(pre_restore) => {
-                        log::info!("pre-restore cave kept at {}", pre_restore.display());
-                        Ok(Restored {
-                            cave: cave_path,
-                            pre_restore: Some(pre_restore),
-                        })
-                    }
-                    Err(error) => Err(RestoreFailure {
-                        error,
-                        reopen: Some(cave_path),
-                    }),
-                }
+                // Unpacked whole and authenticated beside the cave, which
+                // stays open: a bad archive or a full disk fails here, with
+                // nothing closed.
+                let stage_root = cave_path.clone();
+                let staged = blocking(move || restore::stage_in_place(opened, &stage_root)).await?;
+                self.swap_in(staged, cave_path).await
             }
+        }
+    }
+
+    /// Close the open cave and swap the staged restore in for it. Only a
+    /// failure of the swap itself leaves the cave closed, and asks the host
+    /// to reopen it ([`RestoreFailure::reopen`]).
+    async fn swap_in(
+        &self,
+        staged: StagedRestore,
+        cave_path: PathBuf,
+    ) -> Result<Restored, RestoreFailure> {
+        // The host may have opened another cave meanwhile: never close (or
+        // replace) a cave other than the one the restore was asked for.
+        let closed = {
+            let mut open = self.lock_cave();
+            let asked_for = open.as_ref().map(|cave| cave.path()) == Some(cave_path.as_path());
+            if asked_for {
+                *open = None;
+            }
+            asked_for
+        };
+        if !closed {
+            blocking(move || {
+                staged.discard();
+                Ok(())
+            })
+            .await?;
+            return Err(BackupError::CaveChanged.into());
+        }
+        // The closed cave's staged agent edits go with it.
+        self.pending_edits().clear();
+        self.reset_agent();
+        match blocking(move || staged.swap()).await {
+            Ok(pre_restore) => {
+                log::info!("pre-restore cave kept at {}", pre_restore.display());
+                Ok(Restored {
+                    cave: cave_path,
+                    pre_restore: Some(pre_restore),
+                })
+            }
+            Err(error) => Err(RestoreFailure {
+                error,
+                reopen: Some(cave_path),
+            }),
         }
     }
 }
@@ -380,13 +446,19 @@ impl CoreState {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+    use std::ffi::OsString;
+    use std::fs::File;
+    use std::io::{Read, Seek, Write};
 
     use chrono::Utc;
     use granit_api::{BackupState, CreateBackupResponse, DownloadBackupResponse};
     use granit_types::AppConfig;
     use parking_lot::Mutex;
+    use sha2::{Digest, Sha256};
+    use tokio::io::{AsyncWrite, AsyncWriteExt};
 
     use super::*;
+    use crate::backup::archive::pack_cave;
     use crate::backup::crypto;
     use crate::cave::Cave;
 
@@ -436,11 +508,15 @@ mod tests {
 
         async fn upload(
             &self,
-            presigned_url: &str,
+            signed_url: &str,
             _headers: &BTreeMap<String, String>,
-            body: Vec<u8>,
+            archive: File,
+            len: u64,
         ) -> Result<(), BackupError> {
-            self.objects.lock().insert(presigned_url.to_string(), body);
+            let mut body = Vec::new();
+            archive.take(len).read_to_end(&mut body)?;
+            assert_eq!(body.len() as u64, len, "the file holds the whole archive");
+            self.objects.lock().insert(signed_url.to_string(), body);
             Ok(())
         }
 
@@ -494,19 +570,45 @@ mod tests {
             }
         }
 
-        async fn download(&self, presigned_url: &str) -> Result<Vec<u8>, BackupError> {
+        async fn download<W: AsyncWrite + Unpin + Send>(
+            &self,
+            signed_url: &str,
+            out: &mut W,
+        ) -> Result<(), BackupError> {
             let hook = self.on_download.lock().take();
             if let Some(hook) = hook {
                 hook();
             }
-            self.objects
+            let body = self
+                .objects
                 .lock()
-                .get(presigned_url)
+                .get(signed_url)
                 .cloned()
                 .ok_or(BackupError::Api {
                     status: 404,
                     message: "no object".into(),
-                })
+                })?;
+            // In pieces, as a response body arrives.
+            for piece in body.chunks(16 * 1024) {
+                out.write_all(piece).await?;
+            }
+            out.flush().await?;
+            Ok(())
+        }
+    }
+
+    /// Change the stored archive of snapshot `id` with `tamper`; with
+    /// `rerecord`, also its record's size and digest, as a backend that was
+    /// tampered with would.
+    fn tamper_with(api: &FakeApi, id: Uuid, rerecord: bool, tamper: impl FnOnce(&mut Vec<u8>)) {
+        let mut objects = api.objects.lock();
+        let object = objects.get_mut(&object_url(id)).unwrap();
+        tamper(object);
+        if rerecord {
+            let mut records = api.records.lock();
+            let record = records.iter_mut().find(|record| record.id == id).unwrap();
+            record.size_bytes = object.len() as u64;
+            record.sha256_hex = hex::encode(Sha256::digest(&object));
         }
     }
 
@@ -528,6 +630,24 @@ mod tests {
             move |stage| seen.lock().push(stage)
         };
         (seen, record)
+    }
+
+    /// `len` random bytes, which zstd cannot shrink.
+    fn noise(len: usize) -> Vec<u8> {
+        use rand::RngCore;
+        let mut bytes = vec![0u8; len];
+        rand::rng().fill_bytes(&mut bytes);
+        bytes
+    }
+
+    /// The names in `dir`, sorted.
+    fn names_in(dir: &Path) -> Vec<OsString> {
+        let mut names: Vec<_> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        names.sort();
+        names
     }
 
     #[test]
@@ -557,16 +677,12 @@ mod tests {
         let api = FakeApi::default();
 
         let (seen, progress) = stages();
-        let info = backup_cave(&api, &root, progress).await.unwrap();
+        let info = backup_cave(&api, &root, None, progress).await.unwrap();
         assert_eq!(info.cave_name, "my-cave");
         assert_eq!(info.state, BackupState::Complete);
         assert_eq!(
             *seen.lock(),
-            vec![
-                BackupStage::Packing,
-                BackupStage::Encrypting,
-                BackupStage::Uploading
-            ]
+            vec![BackupStage::Packing, BackupStage::Uploading]
         );
 
         // The cached key fits, so no passphrase is needed.
@@ -579,6 +695,7 @@ mod tests {
                 RestoreTarget::NewDirectory {
                     path: target.display().to_string(),
                 },
+                None,
                 None,
                 progress,
             )
@@ -610,12 +727,143 @@ mod tests {
         assert_eq!(state.active_cave_path(), Some(root), "the cave stays open");
     }
 
+    #[tokio::test]
+    async fn a_cave_of_many_chunks_restores_byte_for_byte() {
+        use rand::RngCore;
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state) = open_cave(parent.path(), "large", "# Large\n");
+        // Noise does not compress, so the archive spans dozens of chunks.
+        let mut image = vec![0u8; 2 * 1024 * 1024 + 123];
+        rand::rng().fill_bytes(&mut image);
+        std::fs::create_dir_all(root.join("attachments")).unwrap();
+        std::fs::write(root.join("attachments/photo.png"), &image).unwrap();
+        let api = FakeApi::default();
+
+        let spool = parent.path().join("cache").join("backup");
+        let info = backup_cave(&api, &root, Some(spool.clone()), |_| {})
+            .await
+            .unwrap();
+        assert!(info.size_bytes > 2 * 1024 * 1024, "{}", info.size_bytes);
+        assert_eq!(
+            std::fs::read_dir(&spool).unwrap().count(),
+            0,
+            "the spool folder was made and nothing is left in it"
+        );
+
+        let target = parent.path().join("restored");
+        state
+            .restore_through(
+                &api,
+                info.id,
+                into_new_folder(&target),
+                None,
+                Some(spool.clone()),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(target.join("attachments/photo.png")).unwrap(),
+            image
+        );
+        assert_eq!(
+            std::fs::read_to_string(target.join("note.md")).unwrap(),
+            "# Large\n"
+        );
+        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 0);
+        assert_eq!(
+            names_in(&target),
+            [".granit", "attachments", "note.md"].map(OsString::from),
+            "no staging folder is left in the restored cave"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cave_of_many_chunks_restores_in_place_byte_for_byte() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state) = open_cave(parent.path(), "large", "# Large\n");
+        let image = noise(2 * 1024 * 1024 + 123);
+        std::fs::create_dir_all(root.join("attachments")).unwrap();
+        std::fs::write(root.join("attachments/photo.png"), &image).unwrap();
+        let api = FakeApi::default();
+        let spool = parent.path().join("spool");
+        let info = backup_cave(&api, &root, Some(spool.clone()), |_| {})
+            .await
+            .unwrap();
+        std::fs::write(root.join("attachments/photo.png"), b"overwritten").unwrap();
+        std::fs::write(root.join("note.md"), "# Edited\n").unwrap();
+
+        let restored = state
+            .restore_through(
+                &api,
+                info.id,
+                RestoreTarget::CurrentCave,
+                None,
+                Some(spool.clone()),
+                |_| {},
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            std::fs::read(root.join("attachments/photo.png")).unwrap(),
+            image
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "# Large\n"
+        );
+        let pre_restore = restored.pre_restore.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(pre_restore.join("note.md")).unwrap(),
+            "# Edited\n"
+        );
+        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 0);
+        let mut siblings = names_in(parent.path());
+        siblings.retain(|name| name != "spool");
+        assert_eq!(
+            siblings,
+            vec![
+                OsString::from("large"),
+                pre_restore.file_name().unwrap().to_os_string()
+            ],
+            "no staging folder is left beside the cave"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cave_holding_only_excluded_files_still_backs_up() {
+        let parent = tempfile::tempdir().unwrap();
+        let root = parent.path().join("bare");
+        // Only the key file, which never goes into an archive.
+        crypto::write_fast_key_file(&granit_dir(&root), PASSPHRASE);
+        let api = FakeApi::default();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
+        assert_eq!(info.state, BackupState::Complete);
+
+        let state = CoreState::new(AppConfig::default());
+        let target = parent.path().join("restored");
+        state
+            .restore_through(
+                &api,
+                info.id,
+                into_new_folder(&target),
+                Some(secret(PASSPHRASE)),
+                None,
+                |_| {},
+            )
+            .await
+            .unwrap();
+        // The `.granit` folder itself is archived, without the key.
+        let restored: Vec<_> = std::fs::read_dir(target.join(".granit")).unwrap().collect();
+        assert!(restored.is_empty(), "{restored:?}");
+    }
+
     /// A snapshot on a fake backend, and a fresh core with no cave open (so
     /// no cached key) to restore it with.
     async fn snapshot_on_a_fresh_machine(parent: &Path) -> (FakeApi, Uuid, CoreState) {
         let (root, _) = open_cave(parent, "lost", "# Lost\n");
         let api = FakeApi::default();
-        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
         (api, info.id, CoreState::new(AppConfig::default()))
     }
 
@@ -629,25 +877,34 @@ mod tests {
     async fn a_restore_with_no_cave_open_asks_for_the_passphrase() {
         let parent = tempfile::tempdir().unwrap();
         let (api, id, state) = snapshot_on_a_fresh_machine(parent.path()).await;
-        let target = into_new_folder(&parent.path().join("found"));
+        let found = parent.path().join("found");
         let failure = state
-            .restore_through(&api, id, target, None, |_| {})
+            .restore_through(&api, id, into_new_folder(&found), None, None, |_| {})
             .await
             .unwrap_err();
         assert!(matches!(failure.error, BackupError::PassphraseRequired));
         assert_eq!(failure.reopen, None);
+        assert!(!found.exists(), "nothing was written to the target");
     }
 
     #[tokio::test]
     async fn a_restore_with_the_wrong_passphrase_fails_to_decrypt() {
         let parent = tempfile::tempdir().unwrap();
         let (api, id, state) = snapshot_on_a_fresh_machine(parent.path()).await;
-        let target = into_new_folder(&parent.path().join("found"));
+        let found = parent.path().join("found");
         let failure = state
-            .restore_through(&api, id, target, Some(secret("not the passphrase")), |_| {})
+            .restore_through(
+                &api,
+                id,
+                into_new_folder(&found),
+                Some(secret("not the passphrase")),
+                None,
+                |_| {},
+            )
             .await
             .unwrap_err();
         assert!(matches!(failure.error, BackupError::Decrypt));
+        assert!(!found.exists(), "nothing was written to the target");
     }
 
     #[tokio::test]
@@ -661,6 +918,7 @@ mod tests {
                 id,
                 into_new_folder(&target),
                 Some(secret(PASSPHRASE)),
+                None,
                 |_| {},
             )
             .await
@@ -677,12 +935,19 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "cave", "# Snapshot\n");
         let api = FakeApi::default();
-        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
         std::fs::write(root.join("note.md"), "# Edited later\n").unwrap();
         let generation = state.agent_generation();
 
         let restored = state
-            .restore_through(&api, info.id, RestoreTarget::CurrentCave, None, |_| {})
+            .restore_through(
+                &api,
+                info.id,
+                RestoreTarget::CurrentCave,
+                None,
+                None,
+                |_| {},
+            )
             .await
             .unwrap();
 
@@ -708,6 +973,35 @@ mod tests {
     async fn a_failed_swap_asks_the_host_to_reopen_the_cave() {
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "cave", "# Original\n");
+        let archive = pack_cave(&root, Vec::new()).unwrap();
+        let container = crypto::fast_key(PASSPHRASE).encrypt(&archive).unwrap();
+        let opened = crate::backup::fetched::opened(&container, &crypto::fast_key(PASSPHRASE));
+        let staged = restore::stage_in_place(opened, &root).unwrap();
+        // Something in the way of the folder the cave would be kept in.
+        std::fs::create_dir(staged.pre_restore()).unwrap();
+
+        let failure = state.swap_in(staged, root.clone()).await.unwrap_err();
+
+        assert!(matches!(failure.error, BackupError::StagingExists(_)));
+        assert_eq!(failure.reopen, Some(root.clone()));
+        assert_eq!(state.active_cave_path(), None, "closed for the swap");
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "# Original\n"
+        );
+        assert!(
+            !names_in(parent.path())
+                .iter()
+                .any(|name| name.to_string_lossy().contains("restore-tmp")),
+            "no staging folder is left"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_does_not_unpack_fails_with_the_cave_still_open() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state) = open_cave(parent.path(), "cave", "# Original\n");
+        let generation = state.agent_generation();
         // A snapshot that decrypts but is not an archive.
         let api = FakeApi::default();
         let container = crypto::fast_key(PASSPHRASE)
@@ -721,9 +1015,17 @@ mod tests {
             })
             .await
             .unwrap();
-        api.upload(&created.upload_url, &BTreeMap::new(), container)
-            .await
-            .unwrap();
+        let mut file = tempfile::tempfile().unwrap();
+        file.write_all(&container).unwrap();
+        file.rewind().unwrap();
+        api.upload(
+            &created.upload_url,
+            &BTreeMap::new(),
+            file,
+            container.len() as u64,
+        )
+        .await
+        .unwrap();
         api.complete_backup(created.backup.id).await.unwrap();
 
         let failure = state
@@ -732,16 +1034,20 @@ mod tests {
                 created.backup.id,
                 RestoreTarget::CurrentCave,
                 None,
+                None,
                 |_| {},
             )
             .await
             .unwrap_err();
 
-        assert_eq!(failure.reopen, Some(root.clone()));
+        assert_eq!(failure.reopen, None, "never closed");
+        assert_eq!(state.active_cave_path(), Some(root.clone()));
+        assert_eq!(state.agent_generation(), generation, "the agent was kept");
         assert_eq!(
             std::fs::read_to_string(root.join("note.md")).unwrap(),
             "# Original\n"
         );
+        assert_eq!(names_in(parent.path()), [OsString::from("cave")]);
     }
 
     #[tokio::test]
@@ -749,7 +1055,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "first", "# First\n");
         let api = FakeApi::default();
-        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
         std::fs::write(root.join("note.md"), "# First, edited\n").unwrap();
 
         // While the snapshot downloads, the user opens another cave.
@@ -763,7 +1069,14 @@ mod tests {
         }));
 
         let failure = state
-            .restore_through(&api, info.id, RestoreTarget::CurrentCave, None, |_| {})
+            .restore_through(
+                &api,
+                info.id,
+                RestoreTarget::CurrentCave,
+                None,
+                None,
+                |_| {},
+            )
             .await
             .unwrap_err();
 
@@ -775,6 +1088,11 @@ mod tests {
             "# First, edited\n",
             "the first cave was not replaced"
         );
+        assert_eq!(
+            names_in(parent.path()),
+            ["first", "second"].map(OsString::from),
+            "the staged restore was removed"
+        );
     }
 
     #[tokio::test]
@@ -785,6 +1103,7 @@ mod tests {
                 &FakeApi::default(),
                 Uuid::nil(),
                 RestoreTarget::CurrentCave,
+                None,
                 None,
                 |_| {},
             )
@@ -798,17 +1117,201 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "cave", "# A\n");
         let api = FakeApi::default();
-        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
         let busy = parent.path().join("busy");
         std::fs::create_dir(&busy).unwrap();
         std::fs::write(busy.join("keep.txt"), "keep").unwrap();
 
         let failure = state
-            .restore_through(&api, info.id, into_new_folder(&busy), None, |_| {})
+            .restore_through(&api, info.id, into_new_folder(&busy), None, None, |_| {})
             .await
             .unwrap_err();
         assert!(matches!(failure.error, BackupError::TargetNotEmpty));
         assert_eq!(state.active_cave_path(), Some(root));
+    }
+
+    /// A cave of many chunks, open, backed up to a fake backend whose
+    /// archive `tamper` then changes (with its record, given `rerecord`).
+    async fn tampered_snapshot(
+        parent: &Path,
+        rerecord: bool,
+        tamper: impl FnOnce(&mut Vec<u8>),
+    ) -> (PathBuf, CoreState, FakeApi, Uuid) {
+        let (root, state) = open_cave(parent, "cave", "# Snapshot\n");
+        std::fs::write(root.join("photo.png"), noise(512 * 1024)).unwrap();
+        let api = FakeApi::default();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
+        std::fs::write(root.join("note.md"), "# Kept\n").unwrap();
+        tamper_with(&api, info.id, rerecord, tamper);
+        (root, state, api, info.id)
+    }
+
+    /// Drop the last chunk of an archive, cutting it at a chunk boundary.
+    fn drop_the_last_chunk(archive: &mut Vec<u8>) {
+        let body = archive.len() - crypto::HEADER_LEN;
+        let chunks = body.div_ceil(crypto::SEALED_CHUNK_LEN);
+        archive.truncate(crypto::HEADER_LEN + (chunks - 1) * crypto::SEALED_CHUNK_LEN);
+    }
+
+    /// Flip a bit in a chunk in the middle of an archive.
+    fn corrupt_a_middle_chunk(archive: &mut [u8]) {
+        let middle = archive.len() / 2;
+        archive[middle] ^= 1;
+    }
+
+    /// Restore snapshot `id` into a new folder `restored` in `parent`, with
+    /// a spool folder there too, and check it fails as `expected` leaving
+    /// neither the folder nor anything in the spool folder.
+    async fn assert_new_folder_restore_fails(
+        parent: &Path,
+        state: &CoreState,
+        api: &FakeApi,
+        id: Uuid,
+        expected: fn(&BackupError) -> bool,
+    ) {
+        let target = parent.join("restored");
+        let spool = parent.join("spool");
+        let failure = state
+            .restore_through(
+                api,
+                id,
+                into_new_folder(&target),
+                None,
+                Some(spool.clone()),
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(expected(&failure.error), "{:?}", failure.error);
+        assert!(!target.exists(), "the new folder is removed again");
+        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 0);
+    }
+
+    /// Restore snapshot `id` over the open cave at `root` and check it fails
+    /// as `expected` with the cave still open and the agent kept (nothing to
+    /// reopen), the cave unchanged, and nothing left beside it or in the
+    /// spool folder.
+    async fn assert_in_place_restore_fails(
+        parent: &Path,
+        root: &Path,
+        state: &CoreState,
+        api: &FakeApi,
+        id: Uuid,
+        expected: fn(&BackupError) -> bool,
+    ) {
+        let spool = parent.join("spool");
+        let generation = state.agent_generation();
+        let failure = state
+            .restore_through(
+                api,
+                id,
+                RestoreTarget::CurrentCave,
+                None,
+                Some(spool.clone()),
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(expected(&failure.error), "{:?}", failure.error);
+        assert_eq!(failure.reopen, None, "the cave was never closed");
+        assert_eq!(state.active_cave_path().as_deref(), Some(root));
+        assert_eq!(state.agent_generation(), generation, "the agent was kept");
+        assert_eq!(
+            std::fs::read_to_string(root.join("note.md")).unwrap(),
+            "# Kept\n"
+        );
+        assert_eq!(
+            names_in(parent),
+            [OsString::from("cave"), OsString::from("spool")],
+            "no staging folder is left beside the cave"
+        );
+        assert_eq!(std::fs::read_dir(&spool).unwrap().count(), 0);
+    }
+
+    fn is_decrypt(err: &BackupError) -> bool {
+        matches!(err, BackupError::Decrypt)
+    }
+
+    fn is_checksum_mismatch(err: &BackupError) -> bool {
+        matches!(err, BackupError::ChecksumMismatch)
+    }
+
+    #[tokio::test]
+    async fn a_truncated_archive_restores_no_new_folder() {
+        let parent = tempfile::tempdir().unwrap();
+        let (_, state, api, id) = tampered_snapshot(parent.path(), true, drop_the_last_chunk).await;
+        assert_new_folder_restore_fails(parent.path(), &state, &api, id, is_decrypt).await;
+    }
+
+    #[tokio::test]
+    async fn a_truncated_archive_leaves_the_cave_in_place() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state, api, id) =
+            tampered_snapshot(parent.path(), true, drop_the_last_chunk).await;
+        assert_in_place_restore_fails(parent.path(), &root, &state, &api, id, is_decrypt).await;
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_middle_chunk_restores_no_new_folder() {
+        let parent = tempfile::tempdir().unwrap();
+        let (_, state, api, id) = tampered_snapshot(parent.path(), true, |archive| {
+            corrupt_a_middle_chunk(archive)
+        })
+        .await;
+        assert_new_folder_restore_fails(parent.path(), &state, &api, id, is_decrypt).await;
+    }
+
+    #[tokio::test]
+    async fn a_corrupt_middle_chunk_leaves_the_cave_in_place() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state, api, id) = tampered_snapshot(parent.path(), true, |archive| {
+            corrupt_a_middle_chunk(archive)
+        })
+        .await;
+        assert_in_place_restore_fails(parent.path(), &root, &state, &api, id, is_decrypt).await;
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_does_not_match_its_digest_restores_no_new_folder() {
+        let parent = tempfile::tempdir().unwrap();
+        let (_, state, api, id) = tampered_snapshot(parent.path(), false, |archive| {
+            corrupt_a_middle_chunk(archive)
+        })
+        .await;
+        assert_new_folder_restore_fails(parent.path(), &state, &api, id, is_checksum_mismatch)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_does_not_match_its_digest_leaves_the_cave_in_place() {
+        let parent = tempfile::tempdir().unwrap();
+        let (root, state, api, id) = tampered_snapshot(parent.path(), false, |archive| {
+            corrupt_a_middle_chunk(archive)
+        })
+        .await;
+        assert_in_place_restore_fails(parent.path(), &root, &state, &api, id, is_checksum_mismatch)
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_archive_that_does_not_match_its_digest_never_reaches_the_target() {
+        let parent = tempfile::tempdir().unwrap();
+        let (_, state, api, id) = tampered_snapshot(parent.path(), false, |archive| {
+            corrupt_a_middle_chunk(archive)
+        })
+        .await;
+        let (seen, progress) = stages();
+        let target = parent.path().join("restored");
+        let failure = state
+            .restore_through(&api, id, into_new_folder(&target), None, None, progress)
+            .await
+            .unwrap_err();
+        assert!(is_checksum_mismatch(&failure.error));
+        assert_eq!(
+            *seen.lock(),
+            vec![RestoreStage::Downloading],
+            "refused before decrypting"
+        );
     }
 
     #[tokio::test]
@@ -818,7 +1321,7 @@ mod tests {
         std::fs::create_dir_all(&root).unwrap();
         let api = FakeApi::default();
         assert!(matches!(
-            backup_cave(&api, &root, |_| {}).await,
+            backup_cave(&api, &root, None, |_| {}).await,
             Err(BackupError::PassphraseNotSet)
         ));
         assert!(api.records.lock().is_empty(), "nothing was announced");
@@ -830,7 +1333,7 @@ mod tests {
         let (_, state) = open_cave(parent.path(), "cave", "# A\n");
         let ticket = state.backup_guard().start().unwrap();
         assert!(matches!(
-            state.backup_now(&ticket, |_| {}).await,
+            state.backup_now(&ticket, None, |_| {}).await,
             Err(BackupError::NotConfigured)
         ));
     }
@@ -840,7 +1343,7 @@ mod tests {
         let state = CoreState::new(AppConfig::default());
         let ticket = state.backup_guard().start().unwrap();
         assert!(matches!(
-            state.backup_now(&ticket, |_| {}).await,
+            state.backup_now(&ticket, None, |_| {}).await,
             Err(BackupError::NoCave)
         ));
     }
@@ -915,7 +1418,7 @@ mod tests {
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "notes", "# A\n");
         let api = FakeApi::default();
-        let info = backup_cave(&api, &root, |_| {}).await.unwrap();
+        let info = backup_cave(&api, &root, None, |_| {}).await.unwrap();
         let name = state.backup_cave_name().unwrap();
         assert!(name.matches(&info));
         assert_eq!(name.to_string(), "notes");

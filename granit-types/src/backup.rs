@@ -31,8 +31,8 @@ impl BackupConfig {
 /// Coarse progress stage of a running backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackupStage {
+    /// Packing, compressing and encrypting the cave, in one pass.
     Packing,
-    Encrypting,
     Uploading,
 }
 
@@ -51,8 +51,12 @@ pub enum RestoreTarget {
 /// Coarse progress stage of a running restore.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RestoreStage {
+    /// Downloading the encrypted archive and checking its digest.
     Downloading,
+    /// Deriving or loading the key and checking it against the archive.
     Decrypting,
+    /// Decrypting, decompressing and unpacking the archive, in one pass,
+    /// then moving it into place.
     Unpacking,
 }
 

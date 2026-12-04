@@ -13,15 +13,21 @@
 //! `set_backup_passphrase`, `has_backup_key`, `backup_cave_name`), the
 //! [`OperationGuard`] that keeps backups and restores from overlapping, the
 //! request and result types, and [`BackupCaveName`], which tells the open
-//! cave's snapshots from other caves' on the same backend. Packing (`archive`), encryption (`crypto`), unpacking
-//! (`restore`), the backend client (`client`) and the flows themselves
-//! (`run`) are private steps behind them.
+//! cave's snapshots from other caves' on the same backend. Packing
+//! (`archive`), encryption (`crypto`), the encrypted archive in a temporary
+//! file to upload (`sealed`) or downloaded into one (`fetched`), the
+//! temporary files themselves (`spool`), unpacking into place (`restore`),
+//! the backend client (`client`) and the flows themselves (`run`) are
+//! private steps behind them.
 
 mod archive;
 mod client;
 mod crypto;
+mod fetched;
 mod restore;
 mod run;
+mod sealed;
+mod spool;
 
 use std::path::{Path, PathBuf};
 
@@ -69,8 +75,24 @@ pub enum BackupError {
     NoStagingDir(PathBuf),
     #[error("Cannot restore: a folder from an earlier restore is in the way at {}", .0.display())]
     StagingExists(PathBuf),
+    #[error("{} changed while the cave was being backed up — try again", .0.display())]
+    ChangedDuringBackup(PathBuf),
+    #[error(
+        "The cave is too large to back up: its encrypted archive is {:.2} GiB, and the backup server takes at most {} GiB",
+        *.size as f64 / sealed::GIB as f64,
+        sealed::MAX_ARCHIVE_BYTES / sealed::GIB
+    )]
+    TooLarge { size: u64 },
+    #[error("Not enough free space in the temporary folder for the backup archive")]
+    NoTempSpace,
+    #[error("Not enough free space to unpack the snapshot")]
+    NoRestoreSpace,
+    #[error("The upload stopped making progress — check the connection to the backup server and try again")]
+    UploadStalled,
+    #[error("The download stopped making progress — check the connection to the backup server and try again")]
+    DownloadStalled,
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[source] std::io::Error),
     #[error("The backup task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
     #[error("Encryption failed")]
@@ -81,6 +103,29 @@ pub enum BackupError {
     Http(#[from] HttpError),
     #[error("Backend error ({status}): {message}")]
     Api { status: u16, message: String },
+}
+
+/// An I/O error, or the backup error a backup step raised through
+/// `std::io::Read` or `Write` (the encrypting writer and decrypting reader
+/// do), unwrapped again, so that a tampered archive read through a reader
+/// still reports [`BackupError::Decrypt`].
+impl From<std::io::Error> for BackupError {
+    fn from(err: std::io::Error) -> Self {
+        err.downcast::<BackupError>()
+            .unwrap_or_else(BackupError::Io)
+    }
+}
+
+/// For a backup step behind `std::io::Read` or `Write`; [`From`] the other
+/// way unwraps it again. A corrupt archive reads as invalid data.
+impl From<BackupError> for std::io::Error {
+    fn from(err: BackupError) -> Self {
+        match err {
+            BackupError::Io(err) => err,
+            BackupError::Decrypt => std::io::Error::new(std::io::ErrorKind::InvalidData, err),
+            other => std::io::Error::other(other),
+        }
+    }
 }
 
 /// So that `?` works on reqwest's errors: the URL is dropped on the way
@@ -97,9 +142,9 @@ pub use http::HttpError;
 /// children, can build an [`HttpError`] around a reqwest error that still
 /// holds its URL.
 mod http {
-    /// A failed request to the backend or object storage, without the
-    /// request URL: reqwest's `Display` and `Debug` quote it, and a presigned
-    /// upload or download URL carries its signature as a credential. Built
+    /// A failed request to the backup server, without the request URL:
+    /// reqwest's `Display` and `Debug` quote it, and a signed upload or
+    /// download URL carries its signature as a credential. Built
     /// only through `From<reqwest::Error>`, which drops the URL.
     #[derive(Debug, thiserror::Error)]
     #[error(transparent)]

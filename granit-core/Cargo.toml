@@ -20,7 +20,7 @@ granit-types = { path = "../granit-types" }
 granit-api = { path = "../granit-api" }
 pulldown-cmark = "0.13.4"
 chrono = { version = "0.4.45", features = ["serde"] }
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time", "net"] }
+tokio = { version = "1.53.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util"] }
 # The presentation server (`present`): HTTP/1 on localhost, SSE for live
 # updates.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -29,7 +29,7 @@ axum = { version = "0.8", default-features = false, features = ["http1", "tokio"
 rig-core = { version = "0.47.1", features = ["reqwest"] }
 rig-agent = "0.47.1"
 futures = "0.3.34"
-reqwest = { version = "0.13.4", features = ["json", "query"] }
+reqwest = { version = "0.13.4", features = ["json", "query", "stream"] }
 html-to-markdown-rs = "3.11.4"
 tera = "2.2.0"
 log = "0.4"
@@ -39,7 +39,7 @@ atomic-write-file = { version = "0.3", features = ["unnamed-tmpfile"] }
 parking_lot = "0.12"
 tar = "0.4"
 zstd = "0.13"
-chacha20poly1305 = "0.10"
+chacha20poly1305 = { version = "0.10", features = ["stream"] }
 argon2 = "0.5"
 rand = "0.9"
 sha2 = "0.10"

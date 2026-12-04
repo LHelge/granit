@@ -1,15 +1,16 @@
 ---
 id: 4ty.mp
 title: "refactor(backup): encrypt backup archives in chunks"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:51:27.147554560Z"
-updated: "2026-12-04T17:51:27.147554560Z"
+updated: "2026-12-04T18:30:53.305659886Z"
 tags:
   - backend
 depends_on:
   - xmt.g6
   - xmt.29
+attempts: 1
 ---
 
 ## Summary

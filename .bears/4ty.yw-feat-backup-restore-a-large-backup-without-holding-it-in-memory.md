@@ -1,15 +1,16 @@
 ---
 id: 4ty.yw
 title: "feat(backup): restore a large backup without holding it in memory"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:51:53.643168763Z"
-updated: "2026-12-04T17:51:53.643168763Z"
+updated: "2026-12-04T19:09:56.581085741Z"
 tags:
   - backend
   - docs
 depends_on:
   - 4ty.w6
+attempts: 1
 ---
 
 ## Summary
