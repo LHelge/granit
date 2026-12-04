@@ -12,7 +12,7 @@ A virtual Cargo workspace of five crates; a clean clone builds, tests and runs w
 - `granit-app/` — the native desktop app (binary `granit`): `gpui-pre` (aliased as `gpui`) with GPUI Kit and the `zorite-editor` live-preview editor. Links the core directly.
 - `granit-types/` — shared types (config, document, agent, backup, note icons, app metadata).
 - `granit-api/` — wire types of the backup API, shared by the desktop client and the server.
-- `granit-server` (`backend/`) — self-hosted backup server: axum, Postgres via sqlx, S3-compatible storage. See [backend/README.md](backend/README.md).
+- `granit-server` (`backend/`) — self-hosted backup server: axum, a SQLite catalog via sqlx, S3-compatible storage. See [backend/README.md](backend/README.md).
 
 Granit was first a Tauri 2 app; the GPUI app replaced it. Installed Tauri apps update to it, which is why the release workflow and the updater still speak the Tauri updater's manifest format, and why config fields only the Tauri app used are kept.
 
@@ -23,7 +23,7 @@ cargo run -- <cave>                  # run the app on a cave (not remembered as 
 cargo run                            # the last-open cave, else the folder picker
 
 cargo fmt --all
-cargo clippy --workspace --all-targets -- -D warnings   # with SQLX_OFFLINE=true unless DATABASE_URL reaches a Postgres
+SQLX_OFFLINE=true cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p granit-core -p granit-app -p granit-types --all-targets -- -D warnings  # without the server
 SQLX_OFFLINE=true cargo clippy -p granit-server -p granit-api --all-targets -- -D warnings
 
@@ -31,9 +31,11 @@ cargo test -p granit-core            # cargo test -p granit-core <name> for one
 cargo test -p granit-app             # headless gpui::test windows, no display needed
 cargo test -p granit-types
 cargo test -p granit-api
-cargo test -p granit-server          # needs DATABASE_URL to a Postgres (backend/README.md)
+SQLX_OFFLINE=true cargo test -p granit-server   # SQLite in temp dirs, no service needed
 
-cd backend && cargo sqlx prepare -- --all-targets   # after changing any sqlx query
+# after changing any sqlx query, against a migrated SQLite file (backend/README.md):
+cd backend && DATABASE_URL=sqlite://$PWD/../target/granit-dev.db cargo sqlx database setup
+cd backend && DATABASE_URL=sqlite://$PWD/../target/granit-dev.db cargo sqlx prepare -- --all-targets
 ```
 
 On Linux, `granit-app` needs the GPUI system libraries (the list is in CI's apt step) and a Vulkan driver to run. CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and the git hooks (`git config core.hooksPath .githooks`) run the commands above.

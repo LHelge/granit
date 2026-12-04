@@ -2,7 +2,8 @@
 //! `revoke-key`. Each runs against the database and prints its result on
 //! stdout; a new token is printed once and never stored in the clear.
 
-use sqlx::PgPool;
+use chrono::{DateTime, Utc};
+use sqlx::SqlitePool;
 use uuid::Uuid;
 
 use crate::auth::generate_api_key;
@@ -13,17 +14,22 @@ use crate::error::ServerError;
     clippy::print_stdout,
     reason = "the CLI's output: the operator reads the new token in the terminal"
 )]
-pub async fn create_key(pool: &PgPool, name: &str) -> Result<(), ServerError> {
+pub async fn create_key(pool: &SqlitePool, name: &str) -> Result<(), ServerError> {
     let (token, hash) = generate_api_key();
-    let row = sqlx::query!(
-        "INSERT INTO api_keys (name, key_hash) VALUES ($1, $2) RETURNING id",
+    let id = Uuid::new_v4();
+    let key_hash = hash.as_slice();
+    let now = Utc::now();
+    sqlx::query!(
+        "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES ($1, $2, $3, $4)",
+        id,
         name,
-        &hash[..],
+        key_hash,
+        now,
     )
-    .fetch_one(pool)
+    .execute(pool)
     .await?;
 
-    println!("Created API key '{name}' ({})", row.id);
+    println!("Created API key '{name}' ({id})");
     println!();
     println!("  {token}");
     println!();
@@ -36,11 +42,14 @@ pub async fn create_key(pool: &PgPool, name: &str) -> Result<(), ServerError> {
     clippy::print_stdout,
     reason = "the CLI's output: the operator reads the key list in the terminal"
 )]
-pub async fn list_keys(pool: &PgPool) -> Result<(), ServerError> {
-    let rows =
-        sqlx::query!("SELECT id, name, created_at, revoked_at FROM api_keys ORDER BY created_at")
-            .fetch_all(pool)
-            .await?;
+pub async fn list_keys(pool: &SqlitePool) -> Result<(), ServerError> {
+    let rows = sqlx::query!(
+        r#"SELECT id AS "id: Uuid", name, created_at AS "created_at: DateTime<Utc>",
+                  revoked_at AS "revoked_at: DateTime<Utc>"
+           FROM api_keys ORDER BY created_at"#
+    )
+    .fetch_all(pool)
+    .await?;
 
     if rows.is_empty() {
         println!("No API keys. Create one with: granit-server create-key --name <name>");
@@ -64,12 +73,13 @@ pub async fn list_keys(pool: &PgPool) -> Result<(), ServerError> {
 /// Replace the bearer secret atomically while retaining the ownership id.
 /// Requests authenticated before rotation may finish; new requests using the
 /// old token fail as soon as this update commits.
-async fn rotate_key(pool: &PgPool, id: Uuid) -> Result<(String, String), ServerError> {
+async fn rotate_key(pool: &SqlitePool, id: Uuid) -> Result<(String, String), ServerError> {
     let (token, hash) = generate_api_key();
+    let key_hash = hash.as_slice();
     let name = sqlx::query_scalar!(
         "UPDATE api_keys SET key_hash = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING name",
         id,
-        &hash[..],
+        key_hash,
     )
     .fetch_optional(pool)
     .await?
@@ -83,7 +93,7 @@ async fn rotate_key(pool: &PgPool, id: Uuid) -> Result<(String, String), ServerE
     clippy::print_stdout,
     reason = "the CLI's output: the operator reads the replacement token in the terminal"
 )]
-pub async fn revoke_key(pool: &PgPool, id: Uuid) -> Result<(), ServerError> {
+pub async fn revoke_key(pool: &SqlitePool, id: Uuid) -> Result<(), ServerError> {
     let (name, token) = rotate_key(pool, id).await?;
     println!("Revoked old token and created replacement for API key '{name}' ({id})");
     println!();
@@ -97,6 +107,7 @@ pub async fn revoke_key(pool: &PgPool, id: Uuid) -> Result<(), ServerError> {
 mod tests {
     use super::*;
     use crate::auth::hash_token;
+    use crate::db::open_temp;
     use crate::routes::{router, AppCtx};
     use crate::storage::Storage;
     use axum::body::Body;
@@ -106,19 +117,47 @@ mod tests {
     use std::sync::Arc;
     use tower::ServiceExt;
 
-    #[sqlx::test]
-    async fn rotation_rejects_old_token_and_keeps_backup_ownership(pool: PgPool) {
-        let (old_token, hash) = generate_api_key();
-        let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO api_keys (name, key_hash) VALUES ('laptop', $1) RETURNING id",
+    async fn insert_key(pool: &SqlitePool, hash: &[u8], revoked_at: Option<DateTime<Utc>>) -> Uuid {
+        let id = Uuid::new_v4();
+        sqlx::query(
+            "INSERT INTO api_keys (id, name, key_hash, created_at, revoked_at) VALUES ($1, 'laptop', $2, $3, $4)",
         )
-        .bind(&hash[..])
-        .fetch_one(&pool)
+        .bind(id)
+        .bind(hash)
+        .bind(Utc::now())
+        .bind(revoked_at)
+        .execute(pool)
         .await
         .unwrap();
+        id
+    }
+
+    #[tokio::test]
+    async fn create_key_stores_only_the_hash_of_a_new_active_key() {
+        let (_dir, pool) = open_temp().await;
+        create_key(&pool, "laptop").await.unwrap();
+        let rows = sqlx::query!(
+            r#"SELECT name, length(key_hash) AS "hash_len!: i64",
+                      revoked_at AS "revoked_at: DateTime<Utc>"
+               FROM api_keys"#
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].name, "laptop");
+        assert_eq!(rows[0].hash_len, 32);
+        assert!(rows[0].revoked_at.is_none());
+    }
+
+    #[tokio::test]
+    async fn rotation_rejects_old_token_and_keeps_backup_ownership() {
+        let (_dir, pool) = open_temp().await;
+        let (old_token, hash) = generate_api_key();
+        let id = insert_key(&pool, &hash, None).await;
         let snapshot = Uuid::new_v4();
-        sqlx::query("INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, state) VALUES ($1, $2, 'cave', 'existing/path.grnt', 1234, $3, 'complete')")
-            .bind(snapshot).bind(id).bind("ab".repeat(32)).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, state, created_at) VALUES ($1, $2, 'cave', 'existing/path.grnt', 1234, $3, 'complete', $4)")
+            .bind(snapshot).bind(id).bind("ab".repeat(32)).bind(Utc::now()).execute(&pool).await.unwrap();
 
         let (name, replacement) = rotate_key(&pool, id).await.unwrap();
         assert_eq!(name, "laptop");
@@ -164,11 +203,11 @@ mod tests {
         assert_eq!(download.status(), StatusCode::OK);
     }
 
-    #[sqlx::test]
-    async fn rotation_does_not_resurrect_revoked_or_unknown_keys(pool: PgPool) {
+    #[tokio::test]
+    async fn rotation_does_not_resurrect_revoked_or_unknown_keys() {
+        let (_dir, pool) = open_temp().await;
         let (_, hash) = generate_api_key();
-        let id: Uuid = sqlx::query_scalar("INSERT INTO api_keys (name, key_hash, revoked_at) VALUES ('revoked', $1, now()) RETURNING id")
-            .bind(&hash[..]).fetch_one(&pool).await.unwrap();
+        let id = insert_key(&pool, &hash, Some(Utc::now())).await;
         for id in [id, Uuid::new_v4()] {
             assert!(matches!(
                 rotate_key(&pool, id).await,

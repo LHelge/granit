@@ -1,0 +1,56 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, created_at)\n           VALUES ($1, $2, $3, $4, $5, $6, $7)\n           RETURNING id AS \"id: Uuid\", cave_name, size_bytes, sha256_hex, state,\n                     created_at AS \"created_at: DateTime<Utc>\",\n                     completed_at AS \"completed_at?: DateTime<Utc>\"",
+  "describe": {
+    "columns": [
+      {
+        "name": "id: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "cave_name",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "size_bytes",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "sha256_hex",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "state",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at: DateTime<Utc>",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "completed_at?: DateTime<Utc>",
+        "ordinal": 6,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 7
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "hash": "7b1e3a7be3310977dd160b1253b9c8074315cff99dea977c69185eb0d915fbed"
+}

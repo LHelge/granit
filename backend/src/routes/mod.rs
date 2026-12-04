@@ -7,14 +7,14 @@ use std::sync::Arc;
 
 use axum::routing::{delete, get, post};
 use axum::Router;
-use sqlx::PgPool;
+use sqlx::SqlitePool;
 
 use crate::storage::Storage;
 
 /// Shared state handed to every handler.
 #[derive(Clone)]
 pub struct AppCtx {
-    pub db: PgPool,
+    pub db: SqlitePool,
     pub storage: Arc<Storage>,
 }
 

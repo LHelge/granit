@@ -12,13 +12,12 @@ running.
 
 # What runs where
 
-The stack is four containers, with a single public entry point:
+The stack is three containers, with a single public entry point:
 
 | Service | Image | Role |
 |---|---|---|
 | `caddy` | `caddy:2-alpine` | The only host-published service. Terminates HTTPS and routes requests to the two services below. |
-| `backend` | `ghcr.io/lhelge/granit-server` | The REST API the app talks to: registers snapshots, hands out time-limited upload and download URLs, and checks API keys. |
-| `postgres` | `postgres:17-alpine` | The snapshot catalog: which snapshots exist, their size, checksum, and state, and which API key owns them. |
+| `backend` | `ghcr.io/lhelge/granit-server` | The REST API the app talks to: registers snapshots, hands out time-limited upload and download URLs, and checks API keys. It keeps the snapshot catalog (which snapshots exist, their size, checksum, and state, and which API key owns them) in a SQLite database on its `granit-data` volume. |
 | `rustfs` | `rustfs/rustfs` | S3-compatible object store holding the encrypted archives. The app uploads and downloads archives directly against it, through Caddy. |
 
 The `backend` image is published to the GitHub Container Registry with every Granit
@@ -62,8 +61,7 @@ variable has a default that suits a local trial only, so for a real deployment c
 the file with at least these:
 
 ```sh
-# Credentials for the two data stores. Pick long random values.
-POSTGRES_PASSWORD=change-me
+# Credentials for the object store. Pick long random values.
 S3_ACCESS_KEY=change-me
 S3_SECRET_KEY=change-me
 
@@ -93,8 +91,10 @@ listens on `http://localhost:8080` with the built-in defaults.
 docker compose up -d
 ```
 
-On first start the backend runs its database migrations and creates the object-store
-bucket by itself. It restarts a few times while RustFS is still coming up, which is
+On first start the backend creates its catalog database, runs its migrations, and
+creates the object-store bucket by itself. The catalog lives in the directory named by
+`DATA_DIR` (`/data` in the container, where compose mounts the `granit-data` volume); if
+that directory is missing or not writable, the backend stops with an error naming it. It restarts a few times while RustFS is still coming up, which is
 expected. Check that it is healthy:
 
 ```sh
@@ -151,13 +151,21 @@ docker compose up -d
 Database migrations run automatically on startup. Upgrading the desktop app and the
 server together is the safe default, since both come from the same release.
 
+> [!WARNING]
+> Servers from before the move to SQLite kept the catalog in a `postgres` container.
+> Nothing is carried over from it: after upgrading, the catalog starts empty. Create
+> new API keys, enter them in Granit, and back up each cave again. The old `pgdata`
+> volume can be removed once the new backups are in place.
+
 # Backing up the server
 
-All state lives in two Docker volumes: `pgdata` (the catalog) and `rustfs-data` (the
-archives). Back them up together, since a catalog without its archives, or the other
-way round, is useless. Snapshotting the host's disk or using `docker run --rm -v` with a
-`tar` of each volume both work. The `caddy-data` volume only holds certificates and can
-be regenerated.
+All state lives in two Docker volumes: `granit-data` (the catalog) and `rustfs-data`
+(the archives). Back them up together, since a catalog without its archives, or the
+other way round, is useless. The catalog is a SQLite database, `granit.db`, with its
+`granit.db-wal` and `granit.db-shm` files beside it; copy all three together, and stop
+the backend first (`docker compose stop backend`) so the copy is consistent.
+Snapshotting the host's disk or using `docker run --rm -v` with a `tar` of each volume
+both work. The `caddy-data` volume only holds certificates and can be regenerated.
 
 # Security notes
 
@@ -167,6 +175,6 @@ be regenerated.
   about on the client side.
 - An API key authorises deletion, so treat tokens as secrets even though they cannot
   decrypt anything.
-- Change the default postgres and object-store credentials before exposing the host to
+- Change the default object-store credentials before exposing the host to
   anything but yourself. The defaults exist to make a local trial a one-liner, nothing
   more.
