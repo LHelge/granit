@@ -70,7 +70,7 @@ pub enum BackupError {
     #[error("Cannot restore: a folder from an earlier restore is in the way at {}", .0.display())]
     StagingExists(PathBuf),
     #[error("I/O error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[source] std::io::Error),
     #[error("The backup task failed: {0}")]
     Task(#[from] tokio::task::JoinError),
     #[error("Encryption failed")]
@@ -81,6 +81,29 @@ pub enum BackupError {
     Http(#[from] HttpError),
     #[error("Backend error ({status}): {message}")]
     Api { status: u16, message: String },
+}
+
+/// An I/O error, or the backup error a backup step raised through
+/// `std::io::Read` or `Write` (the encrypting writer and decrypting reader
+/// do), unwrapped again, so that a tampered archive read through a reader
+/// still reports [`BackupError::Decrypt`].
+impl From<std::io::Error> for BackupError {
+    fn from(err: std::io::Error) -> Self {
+        err.downcast::<BackupError>()
+            .unwrap_or_else(BackupError::Io)
+    }
+}
+
+/// For a backup step behind `std::io::Read` or `Write`; [`From`] the other
+/// way unwraps it again. A corrupt archive reads as invalid data.
+impl From<BackupError> for std::io::Error {
+    fn from(err: BackupError) -> Self {
+        match err {
+            BackupError::Io(err) => err,
+            BackupError::Decrypt => std::io::Error::new(std::io::ErrorKind::InvalidData, err),
+            other => std::io::Error::other(other),
+        }
+    }
 }
 
 /// So that `?` works on reqwest's errors: the URL is dropped on the way
