@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::config::{ClientSecret, GitHubConfig};
+use crate::config::GitHubConfig;
+use crate::secret::Secret;
 
 /// Where browsers are sent to authorize, and where the code is exchanged.
 const GITHUB_WEB: &str = "https://github.com";
@@ -67,7 +68,7 @@ struct TokenResponse {
 pub struct GitHub {
     http: reqwest::Client,
     client_id: String,
-    client_secret: ClientSecret,
+    client_secret: Secret,
     web_base: String,
     api_base: String,
 }

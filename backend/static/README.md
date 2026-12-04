@@ -6,6 +6,8 @@ Embedded in the `granit-server` binary (`src/web/assets.rs`) and served under
 - `style.css`: the hand-written stylesheet; colours and type scale follow the
   docs site's pebble theme (`docs/theme/static/css/theme.css`).
 - `icon.svg`: the favicon and top-bar logo.
+- `copy.js`: the copy buttons (`<button data-copy="<id>" hidden>`), hand-written;
+  a file because the Content-Security-Policy allows no inline script.
 - `htmx-4.0.2.min.js`: htmx **4.0.2**, unmodified, downloaded from the
   release asset
   <https://github.com/bigskysoftware/htmx/releases/download/v4.0.2/htmx.min.js>

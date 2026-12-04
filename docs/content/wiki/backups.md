@@ -45,7 +45,8 @@ what to back up on the server side.
 In **Settings → Backup**:
 
 - **Backend URL** — the public origin of your server, e.g. `https://backup.example.com`.
-- **API key** — the token created above.
+- **API key** — a `grnt_…` token, created for this computer on the server's **Keys** page
+  (see [[backup-server#managing-api-keys]]).
 - **Encryption passphrase** — set once per cave (minimum 8 characters), typed twice.
   Pressing **Set** (**Change** once a key exists) derives the encryption key and caches
   it in `.granit/backup.key`, so routine backups never prompt for the passphrase.
@@ -111,8 +112,8 @@ derives everything else from the archive itself.
 
 ## Restoring on a fresh machine {#disaster-restore}
 
-If the machine is lost, everything needed for recovery is the backend URL, the API key,
-and the passphrase. With no cave open, as on a fresh install, the main area offers **Restore from backup…**: enter the backend URL and API key
+If the machine is lost, everything needed for recovery is the backend URL, an API key
+(the old one, or a new one created on the server's Keys page), and the passphrase. With no cave open, as on a fresh install, the main area offers **Restore from backup…**: enter the backend URL and API key
 (used for this restore only, never saved), press **List snapshots**, choose **Restore…**
 on a complete one, pick an empty target folder with **Choose folder…**, enter the
 passphrase, and press **Restore**. The restored cave opens when the restore finishes,

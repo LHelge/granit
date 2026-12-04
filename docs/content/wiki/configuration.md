@@ -216,8 +216,8 @@ page of the settings. See [[backups]] for the feature, including an important wa
 syncing the cave's key file.
 
 - `backup.backend_url` (string, default empty) — public origin of the backup server.
-- `backup.api_key` (string, default empty) — API key created with
-  `granit-server create-key`.
+- `backup.api_key` (string, default empty) — API key created on the **Keys** page of the
+  backup server (see [[backup-server#managing-api-keys]]).
 
 The encryption passphrase is deliberately **not** part of the configuration; only the derived
 key is cached, in `.granit/backup.key`.

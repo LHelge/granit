@@ -17,7 +17,7 @@ container), so one volume holds the whole server:
 
 | In `/data` | What |
 |---|---|
-| `granit.db` | The catalog: which snapshots exist, their size, checksum and state, which API key owns them, and who has signed in to the web page. A SQLite database; `granit.db-wal` and `granit.db-shm` sit beside it. |
+| `granit.db` | The catalog: who has signed in to the web page, their API keys (as hashes), and which snapshots each of them has, with size, checksum and state. A SQLite database; `granit.db-wal` and `granit.db-shm` sit beside it. |
 | `archives/` | The encrypted archives, one file per snapshot. |
 | `tmp/` | Uploads still arriving. Emptied whenever the server starts. |
 | `signing.key` | The key the server signs upload and download links with, created on first start. |
@@ -119,7 +119,7 @@ asks you to authorize the app, you land on the server's home page, with your nam
 HTTPS or on `localhost`, so reach the page through the HTTPS proxy anywhere else.
 
 Removing a login from `GITHUB_ALLOWED_USERS` and restarting the server signs that person
-out at their next click.
+out at their next click, and refuses their API keys too (see [[#managing-api-keys]]).
 
 ## Behind a reverse proxy
 
@@ -129,39 +129,48 @@ to finish.
 
 # Managing API keys
 
-Every request from Granit is authorised by an API key. Keys are created on the server,
-and the token is printed exactly once — only a SHA-256 hash of it is stored, so a lost
-token cannot be shown again, only replaced.
+Every request from Granit is authorised by an API key. You manage your keys in the
+browser: sign in and open **Keys** in the top bar. Create one key per computer.
 
-```sh
-# Create a key. The name is just a label; naming it after the machine helps later.
-docker exec granit-server granit-server create-key --name laptop
+To create a key, type a name in **New key** — the computer it is for, such as `laptop`;
+names need not be unique — and press **Create key**. The page shows the new `grnt_…`
+token with a **Copy** button. It is shown this once only: the server keeps only a SHA-256
+hash of it, so after you leave or reload the page it cannot be shown again. Copy it into
+Granit (see [[#connecting-granit]]) before you go on. A lost token cannot be recovered;
+create a new key and revoke the old one.
 
-# See what exists, and revoke one by id.
-docker exec granit-server granit-server list-keys
-docker exec granit-server granit-server revoke-key --id <uuid>
-```
+The list shows each key with its name, when it was created, when it was last used (to
+within a few minutes) and whether it is active or revoked. Times are in UTC.
 
-Snapshots belong to the key that uploaded them. Listing, restoring, and deleting all
-operate on that key's snapshots only, which has two practical consequences:
+Snapshots belong to you, not to a key: every active key of yours lists, restores and
+deletes all of your snapshots, whichever computer made them. That has two practical
+consequences:
 
-- **Keep the token with the passphrase.** A key is one of the three things needed for a
+- **Keep a token with the passphrase.** A key is one of the three things needed for a
   [[backups#disaster-restore|disaster restore]], next to the backend URL and the
-  encryption passphrase. A new key created after a machine is lost cannot see the old
-  machine's snapshots. Store the token in the same password manager entry as the
-  passphrase.
-- **Revoking a key replaces its token.** The command invalidates the old token and
-  prints a new one once, keeping the same ownership ID and access to all existing
-  snapshots. Save the replacement and update Granit's settings. Upload and download
-  links already handed out remain valid until they expire, within 15 minutes.
+  encryption passphrase. After a computer is lost, a new key created on the Keys page
+  reaches its snapshots too, as long as you can still sign in.
+- **Revoking stops one computer.** **Revoke** asks for confirmation, then the key's next
+  request is refused. Nothing else changes: your snapshots stay, and your other keys
+  still reach them. A revoked key stays in the list, marked revoked, and cannot be made
+  active again. Upload and download links that key was already handed out keep working
+  until they expire, within 15 minutes.
 
-One key per machine keeps the blast radius small: a leaked token can only list, upload,
-or delete that machine's snapshots, and it can never decrypt any of them.
+A leaked token can list, upload and delete your snapshots, but never decrypt any of
+them; revoke it, and the other computers carry on with their own keys.
+
+> [!IMPORTANT]
+> `GITHUB_ALLOWED_USERS` also governs API keys. Taking a login off the list (and
+> restarting the server) refuses all of that person's keys from their next request, as
+> if revoked, and signs them out of the web page. Nothing is deleted: put the login back
+> and their keys and snapshots work again. Links already handed out keep working until
+> they expire, within 15 minutes.
 
 # Connecting Granit
 
 In **Settings → Backup** enter the backend URL — the `PUBLIC_ORIGIN` from above — and
-the `grnt_…` token, then set an encryption passphrase.
+the `grnt_…` token of the key you created for this computer, then set an encryption
+passphrase.
 [[backups#configuring-a-cave|Configuring a cave]] walks through the rest.
 
 # Upgrading
@@ -181,7 +190,7 @@ server together is the safe default, since both come from the same release.
 > [!WARNING]
 > Earlier servers were a Docker Compose stack of several containers, with the catalog in
 > a `postgres` container and the archives in a `rustfs` object store. Nothing is carried
-> over from them: the new server starts empty. Create new API keys, enter them in
+> over from them: the new server starts empty. Create new API keys on the Keys page, enter them in
 > Granit, and back up each cave again. The old stack and its volumes can be removed once
 > the new backups are in place.
 

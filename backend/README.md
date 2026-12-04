@@ -28,18 +28,17 @@ docker run -d --name granit-server \
   -e GITHUB_ALLOWED_USERS=<your GitHub login> \
   -v granit-data:/data \
   granit-server
-
-# Mint an API key (the token is printed exactly once):
-docker exec granit-server granit-server create-key --name laptop
 ```
 
 `backend/docker-compose.yml` runs the same single service, for those who
 prefer `docker compose up --build -d`.
 
-In Granit, open **Settings → Backup** and enter:
+Open `http://localhost:8080`, sign in with GitHub, and create an API key on
+the **Keys** page (the token is shown exactly once). In Granit, open
+**Settings → Backup** and enter:
 
 - **Backend URL**: `http://localhost:8080` (the `PUBLIC_ORIGIN`)
-- **API key**: the `grnt_…` token printed above
+- **API key**: the `grnt_…` token from the Keys page
 
 ## Prebuilt image
 
@@ -53,20 +52,27 @@ ghcr.io/lhelge/granit-server:latest
 
 ## Key management
 
-```sh
-docker exec granit-server granit-server list-keys
-docker exec granit-server granit-server revoke-key --id <uuid>
-```
+API keys and backups belong to a user, the GitHub account that signed in.
+Each user manages their own keys on the web UI's **Keys** page (`/keys`):
+create one key per computer, with a name (trimmed, 1 to 64 characters,
+duplicates allowed), and revoke keys that are no longer needed. The server has
+no command for keys.
 
-Only SHA-256 hashes of keys are stored; a lost token cannot be recovered,
-only replaced.
+A new key's token is shown once, on the answer to the form that created it;
+only its SHA-256 is stored, so a lost token cannot be recovered, only
+replaced by a new key. Every unrevoked key of a user reaches all of that
+user's backups, whichever key created them. Revoking a key (after a
+confirmation) refuses its next API request and changes nothing else: the
+backups stay, the user's other keys still reach them, and the revoked key
+stays listed as revoked. Upload and download URLs already handed out remain
+valid until they expire, within 15 minutes. A key's last use is recorded at
+most once every 5 minutes, so API requests rarely write to the catalog.
 
-`revoke-key` invalidates the current token and prints a newly generated
-replacement once. Update the API key in each desktop using that credential.
-The key's ID and name remain the same, so all existing snapshots and pending
-uploads remain accessible with the replacement. Upload and download URLs
-already handed out remain valid for up to 15 minutes. Already-revoked legacy
-keys are not reactivated by this command.
+`GITHUB_ALLOWED_USERS` is the one gate for the API too: a key whose owner's
+login is not on the list is refused (401, as a revoked key), checked on every
+request. Taking a login off the list therefore stops its keys and ends its
+web sessions; putting it back makes the keys work again, since nothing is
+deleted. URLs already handed out stay valid until they expire.
 
 ## Signing in with GitHub
 
@@ -85,7 +91,7 @@ permission beyond reading the public profile. Users are identified by their
 GitHub account's numeric id, so a renamed account keeps its data, and a login
 that passes to someone else does not pass the data with it. Taking a login
 off the list ends its sessions at their next request (after a restart with
-the new list).
+the new list), and refuses its API keys (see [Key management](#key-management)).
 
 Sessions last 30 days and live in a cookie marked `Secure`, which browsers
 keep only over HTTPS or on `http://localhost`: serve the UI over HTTPS
@@ -128,7 +134,8 @@ minutes; a new one is generated at the next start.
 
 Earlier versions kept the catalog in Postgres and the archives in an
 S3-compatible store. Nothing is migrated from them: a new server starts
-with an empty catalog, so keys are created again and caves back up anew.
+with an empty catalog, so keys are created again (on the Keys page) and
+caves back up anew.
 
 ## Behind a reverse proxy
 
@@ -191,6 +198,6 @@ DATA_DIR=target/granit-data PUBLIC_ORIGIN=http://localhost:8080 \
 ```
 
 The web UI's templates are in `templates/` (Askama, compiled into the
-binary) and its stylesheet, icon and vendored htmx in `static/` (embedded;
-`static/README.md` says where htmx came from). Tests sign in against a fake
+binary) and its stylesheet, icon, copy-button script and vendored htmx in
+`static/` (embedded; `static/README.md` says where htmx came from). Tests sign in against a fake
 GitHub on the loopback, so they need no GitHub app.

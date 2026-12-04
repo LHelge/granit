@@ -1,16 +1,17 @@
 ---
 id: xmt.cr
 title: "feat(server): create and revoke API keys in the web UI"
-status: open
+status: done
 priority: P1
 created: "2026-12-04T17:39:46.603182177Z"
-updated: "2026-12-04T17:39:46.603182177Z"
+updated: "2026-12-04T18:54:36.139940094Z"
 tags:
   - backend
   - frontend
   - docs
 depends_on:
   - xmt.59
+attempts: 1
 ---
 
 ## Summary

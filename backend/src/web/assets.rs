@@ -22,10 +22,12 @@ pub enum Asset {
     Style,
     Htmx,
     Icon,
+    /// The copy buttons' script (`copy.js`).
+    CopyScript,
 }
 
 impl Asset {
-    const ALL: [Asset; 3] = [Asset::Style, Asset::Htmx, Asset::Icon];
+    const ALL: [Asset; 4] = [Asset::Style, Asset::Htmx, Asset::Icon, Asset::CopyScript];
 
     /// The file's name in `backend/static/`, its media type and contents.
     fn file(self) -> (&'static str, &'static str, &'static [u8]) {
@@ -44,6 +46,11 @@ impl Asset {
                 "icon.svg",
                 "image/svg+xml",
                 include_bytes!("../../static/icon.svg"),
+            ),
+            Asset::CopyScript => (
+                "copy.js",
+                "text/javascript; charset=utf-8",
+                include_bytes!("../../static/copy.js"),
             ),
         }
     }
@@ -64,7 +71,7 @@ impl Asset {
 }
 
 /// The URL of each asset, in the order of [`Asset::ALL`].
-static URLS: LazyLock<[String; 3]> = LazyLock::new(|| Asset::ALL.map(Asset::versioned_url));
+static URLS: LazyLock<[String; 4]> = LazyLock::new(|| Asset::ALL.map(Asset::versioned_url));
 
 /// `GET /static/{file}`.
 pub async fn serve(Path(file): Path<String>) -> Response {

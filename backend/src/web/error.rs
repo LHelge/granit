@@ -5,9 +5,16 @@
 //! show their message; GitHub failures and internal ones are logged in full
 //! and shown as a generic page, so no database or GitHub detail reaches the
 //! browser. No message holds the client secret, an OAuth code or a token.
+//!
+//! A request htmx sent swaps its answer into part of a page, and `fetch`
+//! follows a redirect without telling it, which would put the sign-in page
+//! inside the keys table. So an error answer is marked, and [`for_htmx`]
+//! turns a marked answer to an htmx request into what htmx acts on: the
+//! redirect to sign in becomes an `HX-Redirect`, a full navigation, and an
+//! error page replaces the page's `<main>` with its own.
 
 use askama::Template;
-use axum::http::StatusCode;
+use axum::http::{HeaderName, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 
 use super::pages::{ErrorPage, NotAllowedPage};
@@ -28,6 +35,9 @@ pub enum WebError {
     BadState,
     #[error("{0}")]
     BadRequest(&'static str),
+    /// The page names something the signed-in user does not have.
+    #[error("{0}")]
+    NotFound(&'static str),
     /// A GitHub account that is not on the allowlist.
     #[error("the GitHub account {login} is not allowed to use this server")]
     NotAllowed { login: String },
@@ -39,12 +49,20 @@ pub enum WebError {
     Render(#[from] askama::Error),
 }
 
+/// Marks a response as a [`WebError`]'s, for [`for_htmx`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Marked {
+    SignedOut,
+    ErrorPage,
+}
+
 impl WebError {
     fn status(&self) -> StatusCode {
         match self {
             WebError::SignedOut => StatusCode::SEE_OTHER,
             WebError::CrossSite | WebError::NotAllowed { .. } => StatusCode::FORBIDDEN,
             WebError::BadState | WebError::BadRequest(_) => StatusCode::BAD_REQUEST,
+            WebError::NotFound(_) => StatusCode::NOT_FOUND,
             WebError::GitHub(_) => StatusCode::BAD_GATEWAY,
             WebError::Db(_) | WebError::Render(_) => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -62,6 +80,7 @@ impl WebError {
                 "The server could not handle this request.".to_string(),
             ),
             WebError::CrossSite => ("Request refused", self.to_string()),
+            WebError::NotFound(_) => ("Not found", self.to_string()),
             _ => ("Cannot sign in", self.to_string()),
         }
     }
@@ -71,7 +90,11 @@ impl IntoResponse for WebError {
     fn into_response(self) -> Response {
         let status = self.status();
         match &self {
-            WebError::SignedOut => return Redirect::to("/").into_response(),
+            WebError::SignedOut => {
+                let mut response = Redirect::to("/").into_response();
+                response.extensions_mut().insert(Marked::SignedOut);
+                return response;
+            }
             WebError::GitHub(err) => tracing::warn!("GitHub sign-in failed: {err}"),
             WebError::Db(_) | WebError::Render(_) => tracing::error!("web page failed: {self}"),
             _ => {}
@@ -83,12 +106,76 @@ impl IntoResponse for WebError {
                 ErrorPage::new(title, message).render()
             }
         };
-        match rendered {
+        let mut response = match rendered {
             Ok(html) => (status, Html(html)).into_response(),
             Err(err) => {
                 tracing::error!("cannot render the error page: {err}");
                 (status, "Something went wrong").into_response()
             }
+        };
+        response.extensions_mut().insert(Marked::ErrorPage);
+        response
+    }
+}
+
+/// Make the answer to an htmx request act on the whole page when it is a
+/// [`WebError`]'s: a redirect to sign in becomes a full navigation there, and
+/// an error page takes the place of the page's `<main>`. Other answers pass
+/// unchanged.
+pub(super) fn for_htmx(response: Response) -> Response {
+    match response.extensions().get::<Marked>() {
+        Some(Marked::SignedOut) => (
+            [(
+                HeaderName::from_static("hx-redirect"),
+                HeaderValue::from_static("/"),
+            )],
+            StatusCode::OK,
+        )
+            .into_response(),
+        Some(Marked::ErrorPage) => {
+            let mut response = response;
+            let headers = response.headers_mut();
+            for (name, value) in [
+                ("hx-retarget", "main"),
+                ("hx-reselect", "main"),
+                ("hx-reswap", "outerHTML"),
+            ] {
+                headers.insert(
+                    HeaderName::from_static(name),
+                    HeaderValue::from_static(value),
+                );
+            }
+            response
         }
+        None => response,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_signed_out_htmx_request_navigates_to_sign_in() {
+        let response = for_htmx(WebError::SignedOut.into_response());
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["hx-redirect"], "/");
+        assert!(response.headers().get("location").is_none());
+    }
+
+    #[test]
+    fn an_error_page_for_htmx_replaces_the_main_element() {
+        let response = for_htmx(WebError::NotFound("No such key.").into_response());
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        assert_eq!(response.headers()["hx-retarget"], "main");
+        assert_eq!(response.headers()["hx-reselect"], "main");
+        assert_eq!(response.headers()["hx-reswap"], "outerHTML");
+    }
+
+    #[test]
+    fn another_answer_to_htmx_passes_unchanged() {
+        let response = for_htmx(Redirect::to("/keys").into_response());
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert!(response.headers().get("hx-redirect").is_none());
     }
 }

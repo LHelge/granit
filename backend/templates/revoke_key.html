@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+
+{% block title %}Revoke key{% endblock %}
+
+{% block content %}
+<section class="panel centered">
+    <h1>Revoke the key “{{ key.name }}”?</h1>
+    {%- if key.is_revoked() %}
+    <p>This key is already revoked.</p>
+    <a class="btn btn-ghost" href="/keys">Back to the keys</a>
+    {%- else %}
+    <p>
+        Granit on the computer that uses this key can no longer back up or
+        restore with it, from its next request on. Your backups stay, and
+        your other keys still reach them. A revoked key cannot be restored.
+    </p>
+    <form class="button-row" method="post" action="/keys/{{ key.id }}/revoke">
+        <button type="submit" class="btn btn-danger">Revoke key</button>
+        <a class="btn btn-ghost" href="/keys">Cancel</a>
+    </form>
+    {%- endif %}
+</section>
+{% endblock %}

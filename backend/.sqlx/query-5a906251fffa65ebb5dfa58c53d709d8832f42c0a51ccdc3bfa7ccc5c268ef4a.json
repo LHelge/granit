@@ -1,10 +1,10 @@
 {
   "db_name": "SQLite",
-  "query": "UPDATE api_keys SET key_hash = $2 WHERE id = $1 AND revoked_at IS NULL RETURNING name",
+  "query": "SELECT state FROM backups WHERE id = $1 AND user_id = $2",
   "describe": {
     "columns": [
       {
-        "name": "name",
+        "name": "state",
         "ordinal": 0,
         "type_info": "Text"
       }
@@ -16,5 +16,5 @@
       false
     ]
   },
-  "hash": "21f189cc6b39f2091c7e15de8087d390a7f654f490a7a20954f095523faf70c1"
+  "hash": "5a906251fffa65ebb5dfa58c53d709d8832f42c0a51ccdc3bfa7ccc5c268ef4a"
 }

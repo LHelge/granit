@@ -1,23 +1,26 @@
 //! The `/api/v1/backups` handlers: create, complete, download, delete, list.
 //!
-//! A backup is a catalog row owned by one API key plus an encrypted archive in
+//! A backup is a catalog row owned by one user plus an encrypted archive in
 //! the data directory. Creating one records a pending row, with the announced
-//! size and SHA-256, and returns a signed upload URL (served by
-//! `super::archive`, which stores only a body of exactly that size and
-//! digest); completing it checks that the archive is stored before marking the
-//! row complete. Every query is scoped to the caller's key, so another key's
-//! backup is "not found".
+//! size and SHA-256, the caller's user and the key that created it, and
+//! returns a signed upload URL (served by `super::archive`, which stores only
+//! a body of exactly that size and digest); completing it checks that the
+//! archive is stored before marking the row complete. Every query is scoped
+//! to the user of the caller's key, so any key of that user reaches the
+//! backup and another user's backup is "not found". Listing and deleting go
+//! through [`UserBackups`], which the web UI shares.
 
 use axum::extract::{Path, State};
 use axum::Json;
 use chrono::{DateTime, Utc};
 use granit_api::{
-    BackupInfo, BackupState, CreateBackupRequest, CreateBackupResponse, DownloadBackupResponse,
+    BackupInfo, CreateBackupRequest, CreateBackupResponse, DownloadBackupResponse,
     ListBackupsResponse,
 };
 use uuid::Uuid;
 
 use crate::auth::AuthedKey;
+use crate::backups::{BackupRow, UserBackups};
 use crate::error::ServerError;
 use crate::routes::AppCtx;
 
@@ -31,35 +34,6 @@ fn is_sha256_hex(digest: &str) -> bool {
         && digest
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-struct BackupRow {
-    id: Uuid,
-    cave_name: String,
-    size_bytes: i64,
-    sha256_hex: String,
-    state: String,
-    created_at: DateTime<Utc>,
-    completed_at: Option<DateTime<Utc>>,
-}
-
-impl From<BackupRow> for BackupInfo {
-    fn from(row: BackupRow) -> Self {
-        BackupInfo {
-            id: row.id,
-            cave_name: row.cave_name,
-            size_bytes: row.size_bytes.max(0) as u64,
-            sha256_hex: row.sha256_hex,
-            // States are only ever written by this server; anything else is
-            // an unfinished upload.
-            state: match row.state.as_str() {
-                "complete" => BackupState::Complete,
-                _ => BackupState::Pending,
-            },
-            created_at: row.created_at,
-            completed_at: row.completed_at,
-        }
-    }
 }
 
 /// `POST /api/v1/backups` — create a pending record and sign its upload URL.
@@ -91,12 +65,14 @@ pub async fn create(
     let now = Utc::now();
     let row = sqlx::query_as!(
         BackupRow,
-        r#"INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6)
+        r#"INSERT INTO backups
+               (id, user_id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
            RETURNING id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
                      created_at AS "created_at: DateTime<Utc>",
                      completed_at AS "completed_at?: DateTime<Utc>""#,
         id,
+        auth.user_id,
         auth.api_key_id,
         req.cave_name,
         size_bytes,
@@ -124,9 +100,9 @@ pub async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<BackupInfo>, ServerError> {
     let row = sqlx::query!(
-        "SELECT size_bytes, state FROM backups WHERE id = $1 AND api_key_id = $2",
+        "SELECT size_bytes, state FROM backups WHERE id = $1 AND user_id = $2",
         id,
-        auth.api_key_id,
+        auth.user_id,
     )
     .fetch_optional(&ctx.db)
     .await?
@@ -170,9 +146,9 @@ pub async fn download(
     Path(id): Path<Uuid>,
 ) -> Result<Json<DownloadBackupResponse>, ServerError> {
     let state = sqlx::query_scalar!(
-        "SELECT state FROM backups WHERE id = $1 AND api_key_id = $2",
+        "SELECT state FROM backups WHERE id = $1 AND user_id = $2",
         id,
-        auth.api_key_id,
+        auth.user_id,
     )
     .fetch_optional(&ctx.db)
     .await?
@@ -199,43 +175,19 @@ pub async fn delete(
     auth: AuthedKey,
     Path(id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, ServerError> {
-    let deleted = sqlx::query!(
-        "DELETE FROM backups WHERE id = $1 AND api_key_id = $2",
-        id,
-        auth.api_key_id,
-    )
-    .execute(&ctx.db)
-    .await?;
-    if deleted.rows_affected() == 0 {
-        return Err(ServerError::NotFound);
-    }
-
-    // Row first, archive second: an upload that lands meanwhile finds its
-    // row gone and removes its archive itself, so no interleaving leaves an
-    // archive without a row (`super::archive::upload`).
-    ctx.storage.delete(id).await?;
+    UserBackups::of(auth.user_id)
+        .delete(&ctx.db, &ctx.storage, id)
+        .await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
-/// `GET /api/v1/backups` — all snapshots for this key, newest first.
+/// `GET /api/v1/backups` — all snapshots of the key's user, newest first.
 pub async fn list(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
 ) -> Result<Json<ListBackupsResponse>, ServerError> {
-    let rows = sqlx::query_as!(
-        BackupRow,
-        r#"SELECT id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
-                  created_at AS "created_at: DateTime<Utc>",
-                  completed_at AS "completed_at?: DateTime<Utc>"
-           FROM backups WHERE api_key_id = $1 ORDER BY created_at DESC, id"#,
-        auth.api_key_id,
-    )
-    .fetch_all(&ctx.db)
-    .await?;
-
-    Ok(Json(ListBackupsResponse {
-        backups: rows.into_iter().map(Into::into).collect(),
-    }))
+    let backups = UserBackups::of(auth.user_id).list(&ctx.db).await?;
+    Ok(Json(ListBackupsResponse { backups }))
 }
 
 #[cfg(test)]
@@ -243,13 +195,41 @@ mod tests {
     use axum::body::Body;
     use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
     use axum::http::{Request, StatusCode};
+    use granit_api::BackupState;
     use tower::ServiceExt;
 
     use super::*;
     use crate::routes::router;
     use crate::routes::testing::{
-        authed, create, create_request, insert_key, json_body, test_ctx, upload, ARCHIVE, ORIGIN,
+        authed, create, create_request, insert_key, insert_key_for, json_body, test_ctx, upload,
+        with_allowed_users, ARCHIVE, MONALISA_ID, MONALISA_LOGIN, ORIGIN,
     };
+
+    /// A key of another user than [`insert_key`]'s.
+    async fn foreign_key(ctx: &AppCtx) -> String {
+        insert_key_for(&ctx.db, MONALISA_ID, MONALISA_LOGIN, "desktop")
+            .await
+            .0
+    }
+
+    async fn complete_backup(ctx: &AppCtx, token: &str, cave: &str) -> Uuid {
+        let created = create(ctx, token, cave).await;
+        assert_eq!(upload(ctx, &created, ARCHIVE).await, StatusCode::NO_CONTENT);
+        let response = router(ctx.clone())
+            .oneshot(complete_request(token, created.backup.id))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        created.backup.id
+    }
+
+    async fn last_used_at(ctx: &AppCtx, id: Uuid) -> Option<DateTime<Utc>> {
+        sqlx::query_scalar("SELECT last_used_at FROM api_keys WHERE id = $1")
+            .bind(id)
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap()
+    }
 
     fn list_request(token: &str) -> Request<Body> {
         authed("GET", "/api/v1/backups", token)
@@ -435,8 +415,8 @@ mod tests {
         assert!(downloaded.download_url.starts_with(&expected));
         assert!(downloaded.download_expires_at > Utc::now());
 
-        // Another key's backup → not found.
-        let (foreign_token, _) = insert_key(&ctx.db, "desktop").await;
+        // Another user's backup → not found.
+        let foreign_token = foreign_key(&ctx).await;
         let response = router(ctx.clone())
             .oneshot(download_request(&foreign_token))
             .await
@@ -472,8 +452,8 @@ mod tests {
         let delete_request =
             |token: &str, id: Uuid| authed("DELETE", &format!("/api/v1/backups/{id}"), token);
 
-        // Another key cannot delete it.
-        let (foreign_token, _) = insert_key(&pool, "desktop").await;
+        // Another user's key cannot delete it.
+        let foreign_token = foreign_key(&ctx).await;
         let response = router(ctx.clone())
             .oneshot(delete_request(&foreign_token, complete.backup.id))
             .await
@@ -509,11 +489,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_is_scoped_to_the_authenticated_key() {
+    async fn list_is_scoped_to_the_user_of_the_key() {
         let (_dir, ctx) = test_ctx().await;
-        let pool = ctx.db.clone();
-        let (token_a, _) = insert_key(&pool, "laptop").await;
-        let (token_b, _) = insert_key(&pool, "desktop").await;
+        let (token_a, _) = insert_key(&ctx.db, "laptop").await;
+        let token_b = foreign_key(&ctx).await;
 
         for (token, cave) in [(&token_a, "cave-a"), (&token_b, "cave-b")] {
             let response = router(ctx.clone())
@@ -523,11 +502,198 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
         }
 
-        let response = router(ctx).oneshot(list_request(&token_a)).await.unwrap();
+        for (token, cave) in [(&token_a, "cave-a"), (&token_b, "cave-b")] {
+            let response = router(ctx.clone())
+                .oneshot(list_request(token))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let listed: ListBackupsResponse = json_body(response).await;
+            assert_eq!(listed.backups.len(), 1);
+            assert_eq!(listed.backups[0].cave_name, cave);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_second_key_of_the_same_user_reaches_the_first_keys_backups() {
+        let (_dir, ctx) = test_ctx().await;
+        let (laptop, _) = insert_key(&ctx.db, "laptop").await;
+        let (desktop, _) = insert_key(&ctx.db, "desktop").await;
+        let pending = create(&ctx, &laptop, "my-cave").await.backup.id;
+        let complete = complete_backup(&ctx, &laptop, "my-cave").await;
+
+        let response = router(ctx.clone())
+            .oneshot(list_request(&desktop))
+            .await
+            .unwrap();
+        let listed: ListBackupsResponse = json_body(response).await;
+        let mut ids: Vec<_> = listed.backups.iter().map(|b| b.id).collect();
+        ids.sort();
+        let mut expected = vec![pending, complete];
+        expected.sort();
+        assert_eq!(ids, expected);
+
+        let download = authed(
+            "GET",
+            &format!("/api/v1/backups/{complete}/download"),
+            &desktop,
+        );
+        let response = router(ctx.clone()).oneshot(download).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let delete = authed("DELETE", &format!("/api/v1/backups/{pending}"), &desktop);
+        let response = router(ctx).oneshot(delete).await.unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    }
+
+    #[tokio::test]
+    async fn a_new_backup_records_the_key_that_created_it() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, key_id) = insert_key(&ctx.db, "laptop").await;
+        let created = create(&ctx, &token, "my-cave").await;
+        let stored: Uuid = sqlx::query_scalar("SELECT api_key_id FROM backups WHERE id = $1")
+            .bind(created.backup.id)
+            .fetch_one(&ctx.db)
+            .await
+            .unwrap();
+        assert_eq!(stored, key_id);
+    }
+
+    #[tokio::test]
+    async fn revoking_a_key_refuses_it_and_keeps_its_backups_for_the_other_keys() {
+        let (dir, ctx) = test_ctx().await;
+        let (laptop, laptop_id) = insert_key(&ctx.db, "laptop").await;
+        let (desktop, _) = insert_key(&ctx.db, "desktop").await;
+        let id = complete_backup(&ctx, &laptop, "my-cave").await;
+
+        let revoked = crate::auth::UserKeys::of(crate::routes::testing::OCTOCAT_ID)
+            .revoke(&ctx.db, laptop_id)
+            .await
+            .unwrap();
+        assert!(revoked);
+
+        let response = router(ctx.clone())
+            .oneshot(list_request(&laptop))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let response = router(ctx).oneshot(list_request(&desktop)).await.unwrap();
+        let listed: ListBackupsResponse = json_body(response).await;
+        assert_eq!(listed.backups.len(), 1);
+        assert_eq!(listed.backups[0].id, id);
+        assert!(dir.path().join(format!("archives/{id}.grnt")).is_file());
+    }
+
+    #[tokio::test]
+    async fn a_request_records_the_keys_last_use_at_most_once_per_resolution() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, id) = insert_key(&ctx.db, "laptop").await;
+        assert!(last_used_at(&ctx, id).await.is_none());
+
+        let response = router(ctx.clone())
+            .oneshot(list_request(&token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let first = last_used_at(&ctx, id).await.unwrap();
+        assert!(first <= Utc::now());
+
+        // A second request soon after leaves the recorded time alone.
+        router(ctx.clone())
+            .oneshot(list_request(&token))
+            .await
+            .unwrap();
+        assert_eq!(last_used_at(&ctx, id).await, Some(first));
+
+        // Once the recorded time is older than the resolution, it moves.
+        let stale = Utc::now() - crate::auth::LAST_USED_RESOLUTION - chrono::Duration::seconds(1);
+        sqlx::query("UPDATE api_keys SET last_used_at = $2 WHERE id = $1")
+            .bind(id)
+            .bind(stale)
+            .execute(&ctx.db)
+            .await
+            .unwrap();
+        router(ctx.clone())
+            .oneshot(list_request(&token))
+            .await
+            .unwrap();
+        assert!(last_used_at(&ctx, id).await.unwrap() > stale + chrono::Duration::seconds(1));
+    }
+
+    #[tokio::test]
+    async fn a_failed_last_use_write_does_not_fail_the_request() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, id) = insert_key(&ctx.db, "laptop").await;
+        // Make the bookkeeping write fail, as a catalog locked past the
+        // busy timeout would.
+        sqlx::query(
+            "CREATE TRIGGER refuse_last_use BEFORE UPDATE OF last_used_at ON api_keys
+             BEGIN SELECT RAISE(ABORT, 'catalog busy'); END",
+        )
+        .execute(&ctx.db)
+        .await
+        .unwrap();
+
+        let response = router(ctx.clone())
+            .oneshot(list_request(&token))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert!(last_used_at(&ctx, id).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_key_of_a_user_off_the_allowlist_is_refused_until_they_are_back() {
+        let (_dir, ctx) = test_ctx().await;
+        let (former, _) = insert_key_for(&ctx.db, 4242, "former-member", "laptop").await;
+        let (octocat, _) = insert_key(&ctx.db, "laptop").await;
+        let id = complete_backup(
+            &with_allowed_users(&ctx, "octocat,former-member"),
+            &former,
+            "cave",
+        )
+        .await;
+
+        let response = router(ctx.clone())
+            .oneshot(list_request(&former))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let response = router(ctx.clone())
+            .oneshot(authed(
+                "GET",
+                &format!("/api/v1/backups/{id}/download"),
+                &former,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+
+        // Another user's key is unaffected.
+        let response = router(ctx.clone())
+            .oneshot(list_request(&octocat))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        // Back on the list, the key and its backup are there again.
+        let back = with_allowed_users(&ctx, "octocat,former-member");
+        let response = router(back).oneshot(list_request(&former)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let listed: ListBackupsResponse = json_body(response).await;
         assert_eq!(listed.backups.len(), 1);
-        assert_eq!(listed.backups[0].cave_name, "cave-a");
+        assert_eq!(listed.backups[0].id, id);
+    }
+
+    #[tokio::test]
+    async fn a_failed_request_records_no_use() {
+        let (_dir, ctx) = test_ctx().await;
+        let (_token, id) = insert_key(&ctx.db, "laptop").await;
+        router(ctx.clone())
+            .oneshot(list_request("grnt_not-a-real-token"))
+            .await
+            .unwrap();
+        assert!(last_used_at(&ctx, id).await.is_none());
     }
 
     #[tokio::test]

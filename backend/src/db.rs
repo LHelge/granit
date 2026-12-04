@@ -88,14 +88,38 @@ mod tests {
         assert_eq!(foreign_keys, 1);
     }
 
+    async fn add_user(pool: &SqlitePool) {
+        sqlx::query(
+            "INSERT INTO users (github_id, login, created_at, updated_at)
+             VALUES (1, 'octocat', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     #[tokio::test]
     async fn a_backup_of_an_unknown_key_is_refused() {
         let (_dir, pool) = open_temp().await;
+        add_user(&pool).await;
         let inserted = sqlx::query(
-            "INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
-             VALUES ($1, $2, 'cave', 1, 'x', '2026-01-01T00:00:00+00:00')",
+            "INSERT INTO backups (id, user_id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
+             VALUES ($1, 1, $2, 'cave', 1, 'x', '2026-01-01T00:00:00+00:00')",
         )
         .bind(uuid::Uuid::new_v4())
+        .bind(uuid::Uuid::new_v4())
+        .execute(&pool)
+        .await;
+        assert!(inserted.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_key_of_an_unknown_user_is_refused() {
+        let (_dir, pool) = open_temp().await;
+        let inserted = sqlx::query(
+            "INSERT INTO api_keys (id, user_id, name, key_hash, created_at)
+             VALUES ($1, 1, 'laptop', zeroblob(32), '2026-01-01T00:00:00+00:00')",
+        )
         .bind(uuid::Uuid::new_v4())
         .execute(&pool)
         .await;
@@ -107,15 +131,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data_dir = DataDir::from(dir.path().to_path_buf());
         let pool = open(&data_dir).await.unwrap();
-        sqlx::query("INSERT INTO api_keys (id, name, key_hash, created_at) VALUES ($1, 'laptop', x'00', '2026-01-01T00:00:00+00:00')")
-            .bind(uuid::Uuid::new_v4())
-            .execute(&pool)
-            .await
-            .unwrap();
+        add_user(&pool).await;
         pool.close().await;
 
         let pool = open(&data_dir).await.unwrap();
-        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM api_keys")
+        let count: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
             .fetch_one(&pool)
             .await
             .unwrap();
