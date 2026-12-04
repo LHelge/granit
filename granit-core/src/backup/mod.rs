@@ -10,9 +10,10 @@
 //!
 //! A host sees only the flows, as [`CoreState`](crate::CoreState) methods
 //! (`backup_now`, `restore_backup`, `list_backups`, `delete_backup`,
-//! `set_backup_passphrase`, `has_backup_key`), the [`OperationGuard`] that
-//! keeps backups and restores from overlapping, and the request and result
-//! types. Packing (`archive`), encryption (`crypto`), unpacking
+//! `set_backup_passphrase`, `has_backup_key`, `backup_cave_name`), the
+//! [`OperationGuard`] that keeps backups and restores from overlapping, the
+//! request and result types, and [`BackupCaveName`], which tells the open
+//! cave's snapshots from other caves' on the same backend. Packing (`archive`), encryption (`crypto`), unpacking
 //! (`restore`), the backend client (`client`) and the flows themselves
 //! (`run`) are private steps behind them.
 
@@ -25,7 +26,9 @@ mod run;
 use std::path::{Path, PathBuf};
 
 pub use granit_api::{BackupInfo, BackupState};
-pub use run::{OperationGuard, OperationTicket, RestoreFailure, RestoreRequest, Restored};
+pub use run::{
+    BackupCaveName, OperationGuard, OperationTicket, RestoreFailure, RestoreRequest, Restored,
+};
 
 /// The cave's own folder, relative to its root.
 const GRANIT_DIR: &str = ".granit";

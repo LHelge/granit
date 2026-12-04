@@ -1,13 +1,14 @@
 ---
 id: xmt.29
 title: "feat(backup): warn before restoring another cave's snapshot over the open cave"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:40:07.595830747Z"
-updated: "2026-12-04T17:40:07.595830747Z"
+updated: "2026-12-04T17:59:12.030724773Z"
 tags:
   - frontend
   - docs
+attempts: 1
 ---
 
 ## Summary

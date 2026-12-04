@@ -49,11 +49,17 @@ impl HangingBackend {
     }
 }
 
-/// A complete snapshot record, as the backend lists it.
+/// A complete snapshot record, as the backend lists it, of a cave named
+/// `cave` (not the fixture cave, whose folder has a temporary name).
 fn snapshot() -> BackupInfo {
+    snapshot_of("cave")
+}
+
+/// A complete snapshot record of the cave named `cave_name`.
+fn snapshot_of(cave_name: &str) -> BackupInfo {
     serde_json::from_value(serde_json::json!({
         "id": "00000000-0000-0000-0000-000000000001",
-        "cave_name": "cave",
+        "cave_name": cave_name,
         "size_bytes": 2048,
         "sha256_hex": "ab",
         "state": "complete",
@@ -132,8 +138,18 @@ fn backup_page(dir: &tempfile::TempDir, cx: &mut TestAppContext) -> (App, Entity
 
 /// Open the restore flow of [`snapshot`], as its Restore… button does.
 fn choose_restore(app: &App, panel: &Entity<BackupPanel>, cx: &mut TestAppContext) {
+    choose_restore_of(snapshot(), app, panel, cx);
+}
+
+/// Open the restore flow of `info`, as its Restore… button does.
+fn choose_restore_of(
+    info: BackupInfo,
+    app: &App,
+    panel: &Entity<BackupPanel>,
+    cx: &mut TestAppContext,
+) {
     cx.update_window(app.window, |_, window, cx| {
-        panel.update(cx, |panel, cx| panel.choose_restore(snapshot(), window, cx))
+        panel.update(cx, |panel, cx| panel.choose_restore(info, window, cx))
     })
     .unwrap();
     cx.run_until_parked();
@@ -402,6 +418,91 @@ fn replacing_the_cave_asks_first_and_a_failed_restore_keeps_it(cx: &mut TestAppC
     );
     assert!(dir.path().join("a.md").is_file(), "and untouched");
     app.draw(cx);
+}
+
+/// Ask to replace the open cave with the chosen snapshot, and read the
+/// dialog's message and detail, then cancel it.
+fn replace_dialog(
+    app: &App,
+    panel: &Entity<BackupPanel>,
+    cx: &mut TestAppContext,
+) -> (String, String) {
+    cx.update_window(app.window, |_, window, cx| {
+        panel.update(cx, |panel, cx| panel.request_replace(window, cx))
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let prompt = cx.pending_prompt().expect("replacing the cave asks first");
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    prompt
+}
+
+#[gpui::test]
+fn replacing_the_cave_with_its_own_snapshot_asks_as_before(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (app, panel) = backup_page(&dir, cx);
+    let name = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let own = snapshot_of(&name);
+    panel.update(cx, |panel, cx| panel.set_snapshots(vec![own.clone()], cx));
+    app.draw(cx);
+    choose_restore_of(own, &app, &panel, cx);
+
+    let (message, detail) = replace_dialog(&app, &panel, cx);
+    assert_eq!(message, "Replace the current cave with this snapshot?");
+    assert_eq!(
+        detail,
+        format!(
+            "This replaces everything in the current cave with the snapshot from \
+             2026-11-27 10:00 ({name}, 2.0 KiB). The current contents are kept beside the \
+             cave folder as a \"<cave>.pre-restore-<timestamp>\" copy until you delete it."
+        )
+    );
+}
+
+#[gpui::test]
+fn replacing_the_cave_with_another_caves_snapshot_names_both(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let (app, panel) = backup_page(&dir, cx);
+    let open = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    // The list shows it (dimmed) beside a snapshot of the open cave.
+    panel.update(cx, |panel, cx| {
+        panel.set_snapshots(vec![snapshot(), snapshot_of(&open)], cx)
+    });
+    app.draw(cx);
+    choose_restore(&app, &panel, cx);
+
+    let (message, detail) = replace_dialog(&app, &panel, cx);
+    assert_eq!(
+        message,
+        "Replace the current cave with a snapshot of another cave?"
+    );
+    assert!(
+        detail.contains(&format!(
+            "This snapshot is of the cave \"cave\", but the open cave is \"{open}\"."
+        )),
+        "{detail}"
+    );
+    assert!(
+        detail.contains(&format!(
+            "replaces everything in \"{open}\" with a different cave's content"
+        )),
+        "{detail}"
+    );
+    assert!(detail.contains(".pre-restore-"), "{detail}");
+    assert_eq!(cx.update(|cx| BackupOps::running(cx)), None);
+    // Confirming it still restores: `replacing_the_cave_asks_first_and_a_
+    // failed_restore_keeps_it` does, with this same snapshot of another cave.
 }
 
 /// Replace the open note's text in its editor, as typing does.
