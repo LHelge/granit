@@ -31,8 +31,8 @@ impl BackupConfig {
 /// Coarse progress stage of a running backup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BackupStage {
+    /// Packing, compressing and encrypting the cave, in one pass.
     Packing,
-    Encrypting,
     Uploading,
 }
 

@@ -1,15 +1,16 @@
 ---
 id: 4ty.w6
 title: "feat(backup): back up a large cave without holding it in memory"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:51:40.696617221Z"
-updated: "2026-12-04T17:51:40.696617221Z"
+updated: "2026-12-04T18:46:06.275179347Z"
 tags:
   - backend
   - docs
 depends_on:
   - 4ty.mp
+attempts: 1
 ---
 
 ## Summary

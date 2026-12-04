@@ -21,17 +21,53 @@ When you press **Back up now** (in **Settings → Backup**), Granit:
    into a `tar` + `zstd` archive. Three things are excluded: the local key file
    (`.granit/backup.key`), the regenerable embeddings cache (`.granit/embeddings.bin`),
    and any `.git` directory.
-2. Encrypts the archive with XChaCha20-Poly1305 using a key derived from your
-   passphrase with Argon2id. The salt and derivation parameters are stored in the
-   archive header, so a future restore needs only the passphrase and the archive —
+2. Encrypts the archive as it is packed, with XChaCha20-Poly1305 using a key derived
+   from your passphrase with Argon2id. The salt and derivation parameters are stored in
+   the archive header, so a future restore needs only the passphrase and the archive —
    nothing from the original machine.
 3. Registers the snapshot with the backup server and uploads the encrypted archive
    to it through a time-limited upload link.
 
-While it runs, the current stage is shown next to the button. Existing snapshots are listed in the
+While it runs, the current stage is shown next to the button: **Packing and encrypting
+cave…**, then **Uploading…**. Existing snapshots are listed in the
 **Snapshots** group at the bottom of the Backup page, newest first, with their size and
 state; the list is fetched when the settings open and after each backup, and **Refresh**
 fetches it again.
+
+## Large caves {#large-caves}
+
+A backup does not load the cave into memory, so caves with many images or other large
+attachments back up with the app's memory use staying flat. The encrypted archive is
+written to a temporary file first, because the server needs its size and checksum
+before the upload starts; the upload then sends that file. The file goes in Granit's
+cache folder, which is on disk:
+
+| System | Folder |
+| --- | --- |
+| Linux | `~/.cache/se.lhelge.granit/backup` (or under `$XDG_CACHE_HOME`) |
+| macOS | `~/Library/Caches/se.lhelge.granit/backup` |
+| Windows | `%LOCALAPPDATA%\se.lhelge.granit\backup` |
+
+If that folder cannot be created, the system's temporary folder is used instead. The
+temporary file holds only the encrypted archive, never your notes in plain text, is
+readable only by you, and has no name in the folder, so the folder looks empty: the
+file disappears as soon as the backup finishes, fails, or the app quits. The folder's
+disk needs free space for the encrypted archive (about the size of the cave after
+compression); when it runs out, the backup stops with a message saying so.
+
+The upload has no time limit, so a large archive on a slow connection can take as long
+as it needs. If it makes no progress for two minutes, it stops with a message asking
+you to check the connection to the backup server.
+
+The backup server takes archives of at most **1 GiB**. A cave whose encrypted archive
+would be larger is refused before anything is uploaded, with a message giving its
+size. Excluding a large `.git` directory is automatic; for other bulky files, move them
+out of the cave.
+
+You can keep working while a backup runs. A file deleted before packing reaches it is
+left out, and a file added to a folder packing has already listed goes into the next
+backup. If a file changes while it is being read, the backup fails and names the file;
+run it again.
 
 # Setting up a server
 
