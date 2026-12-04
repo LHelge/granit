@@ -81,12 +81,41 @@ The web UI's **Backups** page (`/backups`) lists the signed-in user's
 snapshots, grouped by cave (the cave with the newest snapshot first, each
 cave's snapshots newest first), with date (UTC), size, the name of the key
 that created each one and whether it is complete or still pending, and above
-them the number of snapshots and their total size. A snapshot can be deleted
+them the number of snapshots and their total size, followed by the retention
+policy in one sentence ("The newest N backups of each cave are kept." with
+`RETENTION_KEEP`, "Only the newest backup of each cave is kept." when it is
+1, "Backups are kept until you delete them." without). With a policy set,
+each cave's heading counts its complete snapshots against it, e.g. "2 of 12
+kept"; a cave over a lowered limit shows its real count, e.g. "15 of 12
+kept", until its next backup prunes it, and after the server's clock was set
+back a cave can show one over (see [Retention](#retention)). A snapshot can be deleted
 there, after a confirmation, pending ones included: this removes its record
 and its archive exactly as `DELETE /api/v1/backups/{id}` does, so it frees
 the space on the server. There is no download or restore in the browser;
 restoring stays in the desktop app. The home page (`/`) sums up the backups
 and the active keys and links to both pages.
+
+## Retention
+
+With `RETENTION_KEEP` set to N, the server keeps the newest N complete
+snapshots of each cave. Each time `POST /api/v1/backups/{id}/complete`
+succeeds, the server deletes the complete snapshots of the same user and the
+same cave name beyond the newest N (by completion time, then id): record and
+archive, exactly as `DELETE /api/v1/backups/{id}` does, each deletion logged
+with the cave name and snapshot id. A pruned snapshot can no longer be
+restored, from any machine. Pending snapshots, other caves and other
+users' snapshots are never touched, and the snapshot that just completed is
+never deleted, even when a clock set back ranks it beyond the newest N. After
+the server's clock is set back, a cave stays one snapshot over the limit (never
+more) until the clock passes the completion times recorded before it was set
+back; the snapshots from before the jump are kept meanwhile.
+
+Without `RETENTION_KEEP` nothing is ever pruned, so an upgrade never deletes
+data by itself. Pruning happens per cave, when a backup of that cave
+completes, not at start: lowering the count takes effect for a cave at its next
+completed backup, and a cave that is no longer backed up keeps its snapshots
+until they are deleted by hand. A failure while pruning is logged and does not
+fail the completion; the cave's next completed backup prunes again.
 
 ## Signing in with GitHub
 
@@ -123,13 +152,15 @@ server's own pages (their `Origin` must be `PUBLIC_ORIGIN`).
 | `GITHUB_CLIENT_ID` | **Required.** The client id of the GitHub OAuth app. |
 | `GITHUB_CLIENT_SECRET` | **Required.** A client secret of that app. Never logged. |
 | `GITHUB_ALLOWED_USERS` | The GitHub logins that may sign in, comma-separated, compared without regard to case, e.g. `octocat,monalisa`. Empty or unset allows no one. |
+| `RETENTION_KEEP` | How many complete snapshots of each cave to keep, a positive whole number, e.g. `10` (see [Retention](#retention)). Empty or unset keeps every snapshot. |
 | `DATA_DIR` | The data directory (`/data`). |
 | `BIND_ADDR` | The address the server listens on (`0.0.0.0:8080`). |
 | `RUST_LOG` | Log filter (`granit_server=info`). |
 
 The server refuses to start, naming the problem, when `PUBLIC_ORIGIN`,
-`GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` is missing, or when
-`PUBLIC_ORIGIN` is not an origin.
+`GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` is missing, when
+`PUBLIC_ORIGIN` is not an origin, or when `RETENTION_KEEP` is `0`, negative
+or not a number.
 
 ### `DATA_DIR` — all state
 
@@ -190,7 +221,8 @@ The project's own server, `https://backup.granit.lhelge.se`, runs on the
 [hoster](https://docs.hoster.lhelge.se) instance at `https://hoster.lhelge.se`
 as the stack `granit-backup`, described by
 [`backup.stack.toml`](backup.stack.toml): one service on the image, one
-volume at `/data`, a route to port 8080, `update = "stop-first"`, since
+volume at `/data`, a route to port 8080, `RETENTION_KEEP = "12"` (about
+three months of weekly backups per cave), `update = "stop-first"`, since
 the SQLite catalog takes one writer, and a `stop_timeout` above the
 server's grace period ([Stopping the server](#stopping-the-server)), so a
 deploy is an outage of at most a few seconds when no transfer is running.

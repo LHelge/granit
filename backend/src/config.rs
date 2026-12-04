@@ -1,5 +1,7 @@
 //! The server's configuration, read once from environment variables at start.
 
+use std::fmt;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
@@ -13,6 +15,42 @@ pub struct ServerConfig {
     pub data_dir: DataDir,
     pub public_origin: PublicOrigin,
     pub github: GitHubConfig,
+    /// `RETENTION_KEEP`; `None` keeps every snapshot.
+    pub retention: Option<RetentionKeep>,
+}
+
+/// How many complete snapshots of each cave the server keeps,
+/// `RETENTION_KEEP`: when a backup completes, the cave's older complete
+/// snapshots beyond this count are deleted (`backups::UserBackups::prune`).
+///
+/// Only built by parsing, which accepts a positive whole number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionKeep(NonZeroU32);
+
+impl RetentionKeep {
+    /// The number of snapshots kept per cave, at least 1.
+    pub fn get(self) -> u32 {
+        self.0.get()
+    }
+}
+
+impl fmt::Display for RetentionKeep {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl FromStr for RetentionKeep {
+    type Err = ServerError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value.trim().parse::<NonZeroU32>().map(Self).map_err(|_| {
+            ServerError::Config(format!(
+                "RETENTION_KEEP must be a positive whole number of snapshots, not {:?}",
+                value.trim()
+            ))
+        })
+    }
 }
 
 /// The GitHub OAuth app the web UI signs in with, and who may sign in.
@@ -158,11 +196,25 @@ impl ServerConfig {
     /// `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are required, and the
     /// origin must be valid (else [`ServerError::Config`]);
     /// `GITHUB_ALLOWED_USERS` may be missing, which allows no one;
-    /// `BIND_ADDR` defaults to `0.0.0.0:8080` and `DATA_DIR` to `/data`.
+    /// `BIND_ADDR` defaults to `0.0.0.0:8080` and `DATA_DIR` to `/data`;
+    /// `RETENTION_KEEP` may be missing or empty, which prunes nothing, and
+    /// is otherwise a positive whole number (else [`ServerError::Config`]).
     pub fn from_env() -> Result<Self, ServerError> {
         let allowed_users = match std::env::var("GITHUB_ALLOWED_USERS") {
             Ok(list) => list.parse().unwrap_or_default(),
             Err(_) => AllowedUsers::default(),
+        };
+        // Empty counts as not set, so that a compose file can pass the
+        // variable through unconditionally.
+        let retention = match std::env::var("RETENTION_KEEP") {
+            Ok(count) if count.trim().is_empty() => None,
+            Ok(count) => Some(count.parse()?),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => {
+                return Err(ServerError::Config(
+                    "RETENTION_KEEP must be a positive whole number of snapshots".to_string(),
+                ))
+            }
         };
         Ok(Self {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
@@ -173,6 +225,7 @@ impl ServerConfig {
                 client_secret: Secret::new(require("GITHUB_CLIENT_SECRET")?),
                 allowed_users,
             },
+            retention,
         })
     }
 }
@@ -231,6 +284,25 @@ mod tests {
     #[test]
     fn an_origin_with_credentials_is_refused() {
         assert!(parse("https://user:pass@example.com").is_err());
+    }
+
+    #[test]
+    fn a_positive_retention_count_is_accepted() {
+        let keep: RetentionKeep = " 7 ".parse().unwrap();
+        assert_eq!(keep.get(), 7);
+        assert_eq!(keep.to_string(), "7");
+    }
+
+    #[test]
+    fn a_retention_count_that_is_not_positive_names_the_variable() {
+        for value in ["0", "-3", "three", "2.5", ""] {
+            match value.parse::<RetentionKeep>() {
+                Err(ServerError::Config(message)) => {
+                    assert!(message.contains("RETENTION_KEEP"), "{message}")
+                }
+                other => panic!("{value:?} was accepted: {other:?}"),
+            }
+        }
     }
 
     #[test]

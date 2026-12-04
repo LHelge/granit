@@ -2,10 +2,10 @@
 id: 9sx
 title: "Epic: The backup server keeps a bounded number of snapshots per cave"
 type: epic
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:50:41.996012299Z"
-updated: "2026-12-04T17:50:41.996012299Z"
+updated: "2026-12-04T19:45:25.314764749Z"
 tags:
   - backend
   - docs

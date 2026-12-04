@@ -84,6 +84,11 @@ The server refuses to start when `PUBLIC_ORIGIN`, `GITHUB_CLIENT_ID` or
 above, and says why. `BIND_ADDR` (default `0.0.0.0:8080`) and `DATA_DIR` (default
 `/data`) rarely need changing.
 
+To bound the disk the snapshots use, set `RETENTION_KEEP` to the number of snapshots to
+keep per cave, for example `RETENTION_KEEP=10`; see [[#keeping-only-the-newest-snapshots]].
+Unset or empty keeps every snapshot. The server refuses to start when it is `0`, negative
+or not a number.
+
 ## Start it
 
 ```sh
@@ -184,8 +189,11 @@ by cave, the cave with the newest snapshot first, and within a cave the newest s
 comes first. Each row shows when the snapshot was taken (in UTC), its size, the key that
 uploaded it, and its state: **Complete**, or **Pending** for an upload that never
 finished and cannot be restored. A line above the table gives the number of snapshots
-and their total size. Until Granit has backed up a cave, the page says how to start:
-create a key, then enter it in Granit.
+and their total size, and says what the server keeps: "Backups are kept until you delete
+them." or, with [[#keeping-only-the-newest-snapshots|a limit]] set, "The newest 12 backups
+of each cave are kept." (with your server's number; "Only the newest backup of each cave
+is kept." for a limit of 1). Until Granit has backed up a cave,
+the page says how to start: create a key, then enter it in Granit.
 
 **Delete** removes a snapshot to free space on the server. It asks for confirmation
 first; the snapshot's record and its encrypted archive are then gone for good, exactly as
@@ -194,6 +202,37 @@ in the meantime simply drops out of the list.
 
 The browser cannot download or restore a snapshot: restoring is done in Granit (see
 [[backups]]).
+
+## Keeping only the newest snapshots
+
+Every snapshot is a full copy of the cave, images included, so the server's disk fills up
+over time. With `RETENTION_KEEP` set to a number N, the server keeps the newest N
+complete snapshots of each cave and deletes the older ones, record and encrypted archive,
+exactly as **Delete** would. It does so each time a backup of that cave completes, and
+only then:
+
+- The snapshot that just completed is never deleted. "Newest" goes by when each
+  snapshot completed. If the server's clock is set back, a cave keeps one snapshot
+  more than the limit, never more, until the clock passes the times recorded before it
+  was set back; the snapshots from before then are kept meanwhile.
+- Only that cave's complete snapshots count. Pending uploads, your other caves and other
+  users' snapshots are left alone. A cave is told apart by its folder name.
+- Lowering the number takes effect for a cave at its next backup, not when the server
+  restarts. A cave you no longer back up keeps its snapshots until you delete them on the
+  **Backups** page.
+- If deleting fails, the backup still completes in Granit; the server logs the failure
+  and tries again after the cave's next backup.
+
+On the **Backups** page each cave's heading then also counts its complete snapshots
+against the limit, for example "2 of 12 kept"; hover it for an explanation. Pending
+uploads are listed but not counted. After the number is lowered, a cave may show more
+than the limit, for example "15 of 12 kept", until its next backup removes the extra ones;
+after the server's clock was set back, it may show one over for a while (see above).
+
+Without `RETENTION_KEEP` the server never deletes a snapshot by itself. Each deletion is
+logged with the cave name and the snapshot's id (`docker logs granit-server`). A deleted
+snapshot cannot be restored, so choose N with the oldest state you may want to go back to
+in mind.
 
 # Connecting Granit
 
