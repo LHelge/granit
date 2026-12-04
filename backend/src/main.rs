@@ -3,7 +3,9 @@
 //! Without a subcommand (or with `serve`) it reads its configuration from the
 //! environment, opens the SQLite catalog in `DATA_DIR` and applies pending
 //! migrations, opens the archive store beside it and serves the HTTP API and
-//! the web UI. API keys are managed by their owners in the web UI. Logging
+//! the web UI, until SIGTERM or SIGINT stops it (see [`shutdown`]); a stop
+//! closes the catalog and exits with status 0. API keys are managed by
+//! their owners in the web UI. Logging
 //! goes through `tracing`, filtered by `RUST_LOG` (default
 //! `granit_server=info`).
 
@@ -15,6 +17,7 @@ mod error;
 mod github;
 mod routes;
 mod secret;
+mod shutdown;
 mod storage;
 mod web;
 
@@ -26,6 +29,7 @@ use crate::config::ServerConfig;
 use crate::error::ServerError;
 use crate::github::GitHub;
 use crate::routes::AppCtx;
+use crate::shutdown::{Shutdown, GRACE_PERIOD};
 use crate::storage::Storage;
 use crate::web::WebConfig;
 
@@ -44,6 +48,8 @@ enum Command {
 }
 
 async fn serve() -> Result<(), ServerError> {
+    // First, so that a stop requested while the server starts is not lost.
+    let mut shutdown = Shutdown::on_signals().map_err(ServerError::Signals)?;
     let config = ServerConfig::from_env()?;
     let pool = db::open(&config.data_dir).await?;
 
@@ -61,10 +67,15 @@ async fn serve() -> Result<(), ServerError> {
     });
 
     let router = routes::router(AppCtx {
-        db: pool,
+        db: pool.clone(),
         storage,
         web,
     });
+    if let Some(signal) = shutdown.requested() {
+        tracing::info!("{signal} received while starting: stopping before serving");
+        pool.close().await;
+        return Ok(());
+    }
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
         .map_err(|source| ServerError::Bind {
@@ -76,9 +87,12 @@ async fn serve() -> Result<(), ServerError> {
         config.bind_addr,
         config.public_origin.as_str()
     );
-    axum::serve(listener, router)
-        .await
-        .map_err(ServerError::Serve)?;
+    let served = shutdown.serve(listener, router, GRACE_PERIOD).await;
+    // Closing the last connection checkpoints the WAL into the catalog. It
+    // waits for connections still checked out, which no handler holds for
+    // longer than a query.
+    pool.close().await;
+    served.map_err(ServerError::Serve)?;
     Ok(())
 }
 

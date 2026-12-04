@@ -39,6 +39,9 @@ pub enum ServerError {
         addr: String,
         source: std::io::Error,
     },
+    /// The handlers of the stop signals could not be installed.
+    #[error("cannot listen for stop signals: {0}")]
+    Signals(#[source] std::io::Error),
     /// The HTTP server stopped with an I/O error after it started.
     #[error("server failed: {0}")]
     Serve(#[source] std::io::Error),
@@ -66,6 +69,7 @@ impl IntoResponse for ServerError {
             ServerError::Config(_)
             | ServerError::Migrate(_)
             | ServerError::Bind { .. }
+            | ServerError::Signals(_)
             | ServerError::Serve(_)
             | ServerError::Db(_)
             | ServerError::Storage(StorageError::SigningKey { .. } | StorageError::Io(_)) => {

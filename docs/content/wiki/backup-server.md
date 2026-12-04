@@ -209,9 +209,14 @@ container on the same volume:
 
 ```sh
 docker pull ghcr.io/lhelge/granit-server:latest
-docker rm -f granit-server
+docker stop granit-server && docker rm granit-server
 docker run -d --name granit-server ...   # as above
 ```
+
+On `docker stop` the server refuses new connections, gives requests in flight up to 8
+seconds to finish, closes its catalog and exits, within Docker's default stop timeout of
+10 seconds. An upload or restore still running then fails in Granit; back up (or restore)
+again once the server is back. A cut upload never leaves a partial archive behind.
 
 Database migrations run automatically on startup. Upgrading the desktop app and the
 server together is the safe default, since both come from the same release.

@@ -12,6 +12,10 @@ track = "latest"                         # poller fallback if the release's webh
 # The catalog is a SQLite database on the volume, which takes one writer: the old container
 # stops before the new one starts, so a deploy is a short outage.
 update = "stop-first"
+# On SIGTERM the server waits up to its grace period (GRACE_PERIOD in backend/src/shutdown.rs,
+# 8 s) for requests in flight, then closes the catalog and exits 0. This must stay above that
+# grace period, or hoster kills the server before it has closed the catalog.
+stop_timeout = "15s"
 
 [services.server.env]
 PUBLIC_ORIGIN = "https://backup.granit.lhelge.se"
