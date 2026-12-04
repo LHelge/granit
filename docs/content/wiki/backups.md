@@ -10,7 +10,8 @@ uploaded to the server. The server only ever sees ciphertext — the
 encryption passphrase and key never leave your machine. Any snapshot can be
 [[#restoring-a-snapshot|restored]] from the app, into a new folder or over the current
 cave, including onto a machine that has never seen the cave before. Snapshots are kept
-until you [[#deleting-snapshots|delete them]].
+until you [[#deleting-snapshots|delete them]], unless the server is set to
+[[#old-snapshots-removed-by-the-server|keep only the newest ones]].
 
 # How it works
 
@@ -182,6 +183,20 @@ completed — can be deleted too, which is how abandoned uploads are cleaned up.
 Deletion is also the only way snapshots actually disappear after a passphrase change:
 old snapshots encrypted under a retired passphrase are kept (and restorable with that
 passphrase) until you delete them.
+
+## Old snapshots removed by the server {#old-snapshots-removed-by-the-server}
+
+A server may be set to keep only the newest few complete snapshots of each cave (see
+[[backup-server#keeping-only-the-newest-snapshots]]). Each time a backup of a cave
+completes, such a server deletes that cave's older snapshots beyond the limit, and they
+drop out of the snapshot list here. A snapshot removed this way is gone for good: the
+state of the cave it held can no longer be restored, from this or any other machine. If
+you may need to go back further than the server keeps, restore that snapshot to a new
+folder before the next backup, or ask whoever runs the server for a higher limit.
+
+The server's **Backups** page in the browser says which policy it follows: "Backups are
+kept until you delete them.", "The newest N backups of each cave are kept.", or, when it
+keeps one, "Only the newest backup of each cave is kept."
 
 # The key file and cave syncing {#key-file-warning}
 
