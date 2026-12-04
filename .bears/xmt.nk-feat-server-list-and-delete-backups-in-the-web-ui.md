@@ -1,16 +1,17 @@
 ---
 id: xmt.nk
 title: "feat(server): list and delete backups in the web UI"
-status: open
+status: done
 priority: P2
 created: "2026-12-04T17:39:54.814360833Z"
-updated: "2026-12-04T17:39:54.814360833Z"
+updated: "2026-12-04T19:05:43.328966125Z"
 tags:
   - backend
   - frontend
   - docs
 depends_on:
   - xmt.cr
+attempts: 1
 ---
 
 ## Summary

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+
+{% block title %}Backups{% endblock %}
+
+{% block content %}
+<h1>Backups</h1>
+<p class="muted">
+    The snapshots Granit has backed up to this server, grouped by cave. They
+    are encrypted on your computer; restore one in Granit under
+    <strong>Settings → Backup</strong>. Deleting a snapshot frees its space
+    on the server and cannot be undone.
+</p>
+
+{#- htmx takes this section out of the page a deletion gets back. -#}
+<section id="backups" class="backups">
+    {%- if caves.is_empty() %}
+    <p class="empty-state">
+        You have no backups yet. To make the first one, create an API key for
+        your computer on the <a href="/keys">Keys</a> page, then enter it,
+        with this server's address, in Granit under
+        <strong>Settings → Backup</strong>.
+    </p>
+    {%- else %}
+    <p class="muted small summary">{{ totals }}</p>
+    <div class="table-wrap">
+        <table class="table">
+            <thead>
+                <tr>
+                    <th scope="col">Date (UTC)</th>
+                    <th scope="col">Size</th>
+                    <th scope="col">Key</th>
+                    <th scope="col">State</th>
+                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                </tr>
+            </thead>
+            {%- for cave in caves %}
+            <tbody>
+                <tr class="cave">
+                    <th scope="rowgroup" colspan="5">
+                        {{ cave.name }} <span class="muted">· {{ cave.totals }}</span>
+                    </th>
+                </tr>
+                {%- for snapshot in cave.snapshots %}
+                <tr>
+                    <td><time datetime="{{ snapshot.created_at.to_rfc3339() }}">{{ snapshot.created_at.format("%Y-%m-%d %H:%M") }}</time></td>
+                    <td>{{ snapshot.size }}</td>
+                    <td>{{ snapshot.key_name }}</td>
+                    <td>
+                        {%- if snapshot.complete -%}
+                        <span class="badge badge-complete">Complete</span>
+                        {%- else -%}
+                        <span class="badge badge-pending" title="The upload never finished; this snapshot cannot be restored.">Pending</span>
+                        {%- endif -%}
+                    </td>
+                    <td class="actions">
+                        <form method="get" action="/backups/{{ snapshot.id }}/delete"
+                              hx-post="/backups/{{ snapshot.id }}/delete"
+                              hx-confirm="Delete the snapshot of “{{ snapshot.cave_name }}” from {{ snapshot.created_at.format("%Y-%m-%d %H:%M") }} UTC? Its archive is removed from the server and cannot be restored."
+                              hx-target="#backups" hx-select="#backups" hx-swap="outerHTML">
+                            <button type="submit" class="btn btn-ghost btn-small">Delete</button>
+                        </form>
+                    </td>
+                </tr>
+                {%- endfor %}
+            </tbody>
+            {%- endfor %}
+        </table>
+    </div>
+    {%- endif %}
+</section>
+{% endblock %}

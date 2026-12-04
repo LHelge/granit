@@ -34,7 +34,8 @@ docker run -d --name granit-server \
 prefer `docker compose up --build -d`.
 
 Open `http://localhost:8080`, sign in with GitHub, and create an API key on
-the **Keys** page (the token is shown exactly once). In Granit, open
+the **Keys** page (the token is shown exactly once). Snapshots show up on the
+**Backups** page, where they can be deleted. In Granit, open
 **Settings → Backup** and enter:
 
 - **Backend URL**: `http://localhost:8080` (the `PUBLIC_ORIGIN`)
@@ -74,6 +75,19 @@ request. Taking a login off the list therefore stops its keys and ends its
 web sessions; putting it back makes the keys work again, since nothing is
 deleted. URLs already handed out stay valid until they expire.
 
+## Backups page
+
+The web UI's **Backups** page (`/backups`) lists the signed-in user's
+snapshots, grouped by cave (the cave with the newest snapshot first, each
+cave's snapshots newest first), with date (UTC), size, the name of the key
+that created each one and whether it is complete or still pending, and above
+them the number of snapshots and their total size. A snapshot can be deleted
+there, after a confirmation, pending ones included: this removes its record
+and its archive exactly as `DELETE /api/v1/backups/{id}` does, so it frees
+the space on the server. There is no download or restore in the browser;
+restoring stays in the desktop app. The home page (`/`) sums up the backups
+and the active keys and links to both pages.
+
 ## Signing in with GitHub
 
 The web UI at `PUBLIC_ORIGIN` is signed in to with a GitHub account. Register
@@ -89,7 +103,10 @@ Give the server its client id and a client secret generated there
 that may sign in in `GITHUB_ALLOWED_USERS`. The sign-in asks GitHub for no
 permission beyond reading the public profile. Users are identified by their
 GitHub account's numeric id, so a renamed account keeps its data, and a login
-that passes to someone else does not pass the data with it. Taking a login
+that passes to someone else does not pass the data with it. The allowlist is
+matched against the login stored at the user's last sign-in: after renaming
+their GitHub account (and the list getting the new login), a user signs in on
+the web page once before their API keys work under the new login. Taking a login
 off the list ends its sessions at their next request (after a restart with
 the new list), and refuses its API keys (see [Key management](#key-management)).
 

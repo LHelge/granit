@@ -1,0 +1,62 @@
+{
+  "db_name": "SQLite",
+  "query": "SELECT b.id AS \"id!: Uuid\", b.cave_name AS \"cave_name!\",\n                      b.size_bytes AS \"size_bytes!\", b.sha256_hex AS \"sha256_hex!\",\n                      b.state AS \"state!\",\n                      b.created_at AS \"created_at!: DateTime<Utc>\",\n                      b.completed_at AS \"completed_at?: DateTime<Utc>\",\n                      k.name AS \"key_name!\"\n               FROM backups b JOIN api_keys k ON k.id = b.api_key_id\n               WHERE b.id = $1 AND b.user_id = $2",
+  "describe": {
+    "columns": [
+      {
+        "name": "id!: Uuid",
+        "ordinal": 0,
+        "type_info": "Blob"
+      },
+      {
+        "name": "cave_name!",
+        "ordinal": 1,
+        "type_info": "Text"
+      },
+      {
+        "name": "size_bytes!",
+        "ordinal": 2,
+        "type_info": "Integer"
+      },
+      {
+        "name": "sha256_hex!",
+        "ordinal": 3,
+        "type_info": "Text"
+      },
+      {
+        "name": "state!",
+        "ordinal": 4,
+        "type_info": "Text"
+      },
+      {
+        "name": "created_at!: DateTime<Utc>",
+        "ordinal": 5,
+        "type_info": "Text"
+      },
+      {
+        "name": "completed_at?: DateTime<Utc>",
+        "ordinal": 6,
+        "type_info": "Text"
+      },
+      {
+        "name": "key_name!",
+        "ordinal": 7,
+        "type_info": "Text"
+      }
+    ],
+    "parameters": {
+      "Right": 2
+    },
+    "nullable": [
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "hash": "9d35906663bf78555f5ef2b7a6c1514db366abf954469b2f1a47daca2518cd67"
+}

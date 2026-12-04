@@ -18,6 +18,8 @@ API keys and backups belong to a user (`user_id`, the GitHub id), and the API sc
 
 Every form works as a plain form post, and htmx only spares the reload: an htmx form sends the same request and picks its section out of the full page it gets back (`hx-select`), so the server renders one page for both and has no fragment templates. Where a plain form needs a JavaScript dialog, it gets a page instead (revoking a key without htmx goes through a confirmation page). The exception is errors: `fetch` follows a redirect silently, so a signed-out htmx request would swap the sign-in page into a table. `WebError` responses are therefore marked, and a layer turns a marked answer to an htmx request into `HX-Redirect` (sign-in) or an error page that replaces `<main>`. A new key's token is shown on the answer to the creating post only, marked `no-store`, since nothing could render it again.
 
+The backups page lists through `UserBackups::list`, the API's own query, which joins the creating key's name; the API drops it, so its wire shape is unchanged. The page groups the newest-first list by cave name (caves in the order of their newest snapshot) so one cave's snapshots read together, and computes the totals from the same rows rather than a second query. Deleting goes through `UserBackups::delete`, the API's path (row, then archive). In the web UI a "not found" deletion is not an error but a redirect to the list: a snapshot Granit deleted meanwhile should just drop out, and another user's snapshot is untouched either way. Dates are rendered server-side in UTC with the zone named, so no script is needed under the CSP.
+
 ## Backups in the app
 
 - **`backup_ops.rs`**: backups for the UI on top of the core's backup flows (`CoreState::backup_now` and the rest).

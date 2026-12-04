@@ -186,7 +186,12 @@ pub async fn list(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
 ) -> Result<Json<ListBackupsResponse>, ServerError> {
-    let backups = UserBackups::of(auth.user_id).list(&ctx.db).await?;
+    let backups = UserBackups::of(auth.user_id)
+        .list(&ctx.db)
+        .await?
+        .into_iter()
+        .map(|backup| backup.info)
+        .collect();
     Ok(Json(ListBackupsResponse { backups }))
 }
 

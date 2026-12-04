@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+
+{% block title %}Delete snapshot{% endblock %}
+
+{% block content %}
+<section class="panel centered">
+    <h1>Delete this snapshot of “{{ snapshot.cave_name }}”?</h1>
+    <p>
+        Taken {{ snapshot.created_at.format("%Y-%m-%d %H:%M") }} UTC with the
+        key “{{ snapshot.key_name }}”, {{ snapshot.size }}{% if !snapshot.complete %}, never finished uploading{% endif %}.
+    </p>
+    <p>
+        Its archive is removed from the server and cannot be restored
+        afterwards. Your other snapshots stay.
+    </p>
+    <form class="button-row" method="post" action="/backups/{{ snapshot.id }}/delete">
+        <button type="submit" class="btn btn-danger">Delete snapshot</button>
+        <a class="btn btn-ghost" href="/backups">Cancel</a>
+    </form>
+</section>
+{% endblock %}
