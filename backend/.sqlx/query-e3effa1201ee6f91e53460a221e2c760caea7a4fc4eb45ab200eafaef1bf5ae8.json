@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT size_bytes, state FROM backups WHERE id = $1 AND api_key_id = $2",
+  "query": "SELECT size_bytes, state FROM backups WHERE id = $1 AND user_id = $2",
   "describe": {
     "columns": [
       {
@@ -22,5 +22,5 @@
       false
     ]
   },
-  "hash": "07a302b992adc3875a3640bc19e59f94aada828157c66faeafc3f80811142097"
+  "hash": "e3effa1201ee6f91e53460a221e2c760caea7a4fc4eb45ab200eafaef1bf5ae8"
 }

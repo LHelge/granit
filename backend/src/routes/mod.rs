@@ -66,9 +66,10 @@ pub(crate) mod testing {
     use uuid::Uuid;
 
     use super::{router, AppCtx};
-    use crate::auth::generate_api_key;
-    use crate::config::{ClientSecret, DataDir, GitHubConfig};
+    use crate::auth::UserKeys;
+    use crate::config::{DataDir, GitHubConfig};
     use crate::github::{GitHub, GitHubUser};
+    use crate::secret::Secret;
     use crate::storage::Storage;
     use crate::web::session::SessionToken;
     use crate::web::WebConfig;
@@ -88,6 +89,10 @@ pub(crate) mod testing {
     pub const OCTOCAT_ID: i64 = 583231;
     pub const OCTOCAT_LOGIN: &str = "octocat";
 
+    /// Another GitHub account on [`ALLOWED_USERS`].
+    pub const MONALISA_ID: i64 = 2;
+    pub const MONALISA_LOGIN: &str = "monalisa";
+
     /// A catalog and an archive store in one fresh temporary data directory,
     /// which goes when the guard drops. GitHub is out of reach: a sign-in
     /// that gets as far as asking it fails.
@@ -105,22 +110,34 @@ pub(crate) mod testing {
         )
         .await
         .unwrap();
-        let github = GitHubConfig {
-            client_id: "test-client-id".to_string(),
-            client_secret: ClientSecret::new(TEST_CLIENT_SECRET.to_string()),
-            allowed_users: ALLOWED_USERS.parse().unwrap(),
-        };
-        let web = WebConfig {
-            github: GitHub::with_base_urls(&github, github_base, github_base),
-            allowed_users: github.allowed_users,
-            origin: ORIGIN.parse().unwrap(),
-        };
         let ctx = AppCtx {
             db,
             storage: Arc::new(storage),
-            web: Arc::new(web),
+            web: Arc::new(web_config(github_base, ALLOWED_USERS)),
         };
         (dir, ctx)
+    }
+
+    /// `ctx` with `allowed_users` (comma-separated) as the allowlist: the
+    /// same catalog and archives, as after a restart with a new list.
+    pub fn with_allowed_users(ctx: &AppCtx, allowed_users: &str) -> AppCtx {
+        AppCtx {
+            web: Arc::new(web_config("http://127.0.0.1:1", allowed_users)),
+            ..ctx.clone()
+        }
+    }
+
+    fn web_config(github_base: &str, allowed_users: &str) -> WebConfig {
+        let github = GitHubConfig {
+            client_id: "test-client-id".to_string(),
+            client_secret: Secret::new(TEST_CLIENT_SECRET.to_string()),
+            allowed_users: allowed_users.parse().unwrap(),
+        };
+        WebConfig {
+            github: GitHub::with_base_urls(&github, github_base, github_base),
+            allowed_users: github.allowed_users,
+            origin: ORIGIN.parse().unwrap(),
+        }
     }
 
     /// Sign the GitHub account `github_id` with `login` in, without GitHub,
@@ -151,22 +168,42 @@ pub(crate) mod testing {
         request.body(body).unwrap()
     }
 
-    pub async fn insert_key(pool: &SqlitePool, name: &str) -> (String, Uuid) {
-        let (token, hash) = generate_api_key();
-        let id = Uuid::new_v4();
-        let key_hash = hash.as_slice();
+    /// Record the GitHub account `github_id` as a user, as a sign-in does,
+    /// unless it is one already.
+    pub async fn add_user(pool: &SqlitePool, github_id: i64, login: &str) {
         let now = Utc::now();
         sqlx::query!(
-            "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES ($1, $2, $3, $4)",
-            id,
-            name,
-            key_hash,
+            "INSERT INTO users (github_id, login, created_at, updated_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (github_id) DO NOTHING",
+            github_id,
+            login,
+            now,
             now,
         )
         .execute(pool)
         .await
         .unwrap();
-        (token, id)
+    }
+
+    /// A new API key of the octocat user named `name`: its token and id.
+    pub async fn insert_key(pool: &SqlitePool, name: &str) -> (String, Uuid) {
+        insert_key_for(pool, OCTOCAT_ID, OCTOCAT_LOGIN, name).await
+    }
+
+    /// A new API key named `name` of the user `github_id` (recorded as a
+    /// user first when it is not one yet): its token and id.
+    pub async fn insert_key_for(
+        pool: &SqlitePool,
+        github_id: i64,
+        login: &str,
+        name: &str,
+    ) -> (String, Uuid) {
+        add_user(pool, github_id, login).await;
+        let (key, token) = UserKeys::of(github_id)
+            .create(pool, &name.parse().unwrap())
+            .await
+            .unwrap();
+        (token.expose().to_string(), key.id)
     }
 
     pub fn sha256_hex(bytes: &[u8]) -> String {

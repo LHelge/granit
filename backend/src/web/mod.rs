@@ -15,6 +15,11 @@
 //! request is refused with 403 before the handler runs. The session cookie is
 //! `SameSite=Lax` as well; the check guards against what that leaves open.
 //!
+//! htmx enhances the forms (see [`keys`]): every form works as a plain form
+//! post, and htmx only spares the full reload. An htmx request is answered
+//! as the plain one would be, except that an error is reshaped for htmx by
+//! [`error::for_htmx`], since `fetch` follows redirects silently.
+//!
 //! Every web response carries [`CONTENT_SECURITY_POLICY`]: scripts, styles,
 //! images and requests from this origin only, so no inline script or style,
 //! no `style` attribute, and no htmx feature that evaluates JavaScript
@@ -26,6 +31,7 @@ mod assets;
 mod auth;
 mod cookie;
 mod error;
+mod keys;
 mod pages;
 pub mod session;
 
@@ -78,10 +84,27 @@ pub fn router(ctx: AppCtx) -> Router<AppCtx> {
         .route("/auth/github", get(auth::start))
         .route("/auth/github/callback", get(auth::callback))
         .route("/logout", post(auth::logout))
+        .route("/keys", get(keys::page).post(keys::create))
+        .route(
+            "/keys/{id}/revoke",
+            get(keys::confirm_revoke).post(keys::revoke),
+        )
         .route("/static/{file}", get(assets::serve))
         .fallback(pages::not_found)
         .layer(middleware::from_fn_with_state(ctx, same_origin_only))
+        .layer(middleware::from_fn(htmx_errors))
         .layer(middleware::map_response(security_headers))
+}
+
+/// Reshape an error answer to an htmx request with [`error::for_htmx`].
+async fn htmx_errors(request: Request, next: Next) -> Response {
+    let htmx = request.headers().contains_key("hx-request");
+    let response = next.run(request).await;
+    if htmx {
+        error::for_htmx(response)
+    } else {
+        response
+    }
 }
 
 /// Refuse a request that may change state (anything but `GET` and `HEAD`)

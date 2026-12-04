@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)\n           VALUES ($1, $2, $3, $4, $5, $6)\n           RETURNING id AS \"id: Uuid\", cave_name, size_bytes, sha256_hex, state,\n                     created_at AS \"created_at: DateTime<Utc>\",\n                     completed_at AS \"completed_at?: DateTime<Utc>\"",
+  "query": "INSERT INTO backups\n               (id, user_id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)\n           VALUES ($1, $2, $3, $4, $5, $6, $7)\n           RETURNING id AS \"id: Uuid\", cave_name, size_bytes, sha256_hex, state,\n                     created_at AS \"created_at: DateTime<Utc>\",\n                     completed_at AS \"completed_at?: DateTime<Utc>\"",
   "describe": {
     "columns": [
       {
@@ -40,7 +40,7 @@
       }
     ],
     "parameters": {
-      "Right": 6
+      "Right": 7
     },
     "nullable": [
       false,
@@ -52,5 +52,5 @@
       true
     ]
   },
-  "hash": "9d1d38143de5aa0798e0760100f0f9e4202b014bd0a51b1b808ef9f06e644d68"
+  "hash": "4fde56b15359220f0737b52154348bb9ca26246ea5b6671457f4328ad3f85009"
 }

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use crate::error::ServerError;
+use crate::secret::Secret;
 
 /// Server configuration, read from environment variables.
 #[derive(Debug, Clone)]
@@ -19,33 +20,11 @@ pub struct ServerConfig {
 pub struct GitHubConfig {
     /// `GITHUB_CLIENT_ID`, the OAuth app's public client id.
     pub client_id: String,
-    /// `GITHUB_CLIENT_SECRET`.
-    pub client_secret: ClientSecret,
+    /// `GITHUB_CLIENT_SECRET`, held so that the configuration can be
+    /// debug-printed and logged without it.
+    pub client_secret: Secret,
     /// `GITHUB_ALLOWED_USERS`.
     pub allowed_users: AllowedUsers,
-}
-
-/// The OAuth app's client secret. Its `Debug` prints `[redacted]` and it has
-/// no `Display`, so the configuration can be debug-printed and logged
-/// without it.
-#[derive(Clone)]
-pub struct ClientSecret(String);
-
-impl ClientSecret {
-    pub fn new(secret: String) -> Self {
-        Self(secret)
-    }
-
-    /// The secret itself, for the one request that sends it to GitHub.
-    pub fn expose(&self) -> &str {
-        &self.0
-    }
-}
-
-impl std::fmt::Debug for ClientSecret {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("ClientSecret([redacted])")
-    }
 }
 
 /// The GitHub logins allowed to sign in, `GITHUB_ALLOWED_USERS`: a
@@ -83,9 +62,6 @@ impl FromStr for AllowedUsers {
 /// The directory that holds the server's state, `DATA_DIR` (default `/data`):
 /// the catalog database `granit.db`, the encrypted archives in `archives/`,
 /// unfinished uploads in `tmp/` and the URL-signing key `signing.key`.
-///
-/// The CLI subcommands read it on its own, since they need nothing else of
-/// the configuration.
 #[derive(Debug, Clone)]
 pub struct DataDir(PathBuf);
 
@@ -194,7 +170,7 @@ impl ServerConfig {
             public_origin: require("PUBLIC_ORIGIN")?.parse()?,
             github: GitHubConfig {
                 client_id: require("GITHUB_CLIENT_ID")?,
-                client_secret: ClientSecret::new(require("GITHUB_CLIENT_SECRET")?),
+                client_secret: Secret::new(require("GITHUB_CLIENT_SECRET")?),
                 allowed_users,
             },
         })
@@ -277,7 +253,7 @@ mod tests {
     fn the_client_secret_is_not_in_the_debug_output() {
         let config = GitHubConfig {
             client_id: "Iv1.abc".into(),
-            client_secret: ClientSecret::new("s3cr3t-value".into()),
+            client_secret: Secret::new("s3cr3t-value".into()),
             allowed_users: AllowedUsers::default(),
         };
         let printed = format!("{config:?}");

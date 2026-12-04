@@ -89,7 +89,9 @@ pub fn page(ctx: &SettingsCtx, panel: &Entity<BackupPanel>) -> SettingPage {
                             }),
                         ),
                     )
-                    .description("Created with: granit-server create-key --name <name>"),
+                    .description(
+                        "Create one on the Keys page of the backup server's web page, one per computer",
+                    ),
                 ),
         )
         .group(

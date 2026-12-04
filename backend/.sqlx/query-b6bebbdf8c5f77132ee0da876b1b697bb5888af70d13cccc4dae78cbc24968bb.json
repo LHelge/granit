@@ -1,6 +1,6 @@
 {
   "db_name": "SQLite",
-  "query": "SELECT id AS \"id: Uuid\", cave_name, size_bytes, sha256_hex, state,\n                  created_at AS \"created_at: DateTime<Utc>\",\n                  completed_at AS \"completed_at?: DateTime<Utc>\"\n           FROM backups WHERE api_key_id = $1 ORDER BY created_at DESC, id",
+  "query": "SELECT id AS \"id: Uuid\", cave_name, size_bytes, sha256_hex, state,\n                      created_at AS \"created_at: DateTime<Utc>\",\n                      completed_at AS \"completed_at?: DateTime<Utc>\"\n               FROM backups WHERE user_id = $1 ORDER BY created_at DESC, id",
   "describe": {
     "columns": [
       {
@@ -52,5 +52,5 @@
       true
     ]
   },
-  "hash": "fbafa8d7b0790e127bd52eb7cfbcd258898107b851f1112afb56eea2895c67f4"
+  "hash": "b6bebbdf8c5f77132ee0da876b1b697bb5888af70d13cccc4dae78cbc24968bb"
 }

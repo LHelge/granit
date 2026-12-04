@@ -15,11 +15,62 @@ pub struct Chrome {
     /// The signed-in user; `None` on pages for signed-out visitors, which
     /// then show neither navigation nor a sign-out button.
     pub user: Option<User>,
+    /// The navigation entry of the page, marked as the current one.
+    pub current: Option<Nav>,
+}
+
+/// An entry of the signed-in user's navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Nav {
+    Keys,
+}
+
+/// A navigation link as `base.html` renders it.
+pub struct NavLink {
+    pub href: &'static str,
+    pub label: &'static str,
+    pub current: bool,
+}
+
+impl Nav {
+    const ALL: [Nav; 1] = [Nav::Keys];
+
+    fn href_and_label(self) -> (&'static str, &'static str) {
+        match self {
+            Nav::Keys => ("/keys", "Keys"),
+        }
+    }
 }
 
 impl Chrome {
     pub fn signed_out() -> Self {
-        Self { user: None }
+        Self {
+            user: None,
+            current: None,
+        }
+    }
+
+    /// The chrome of the signed-in user's page that `current` links to.
+    pub fn at(signed_in: SignedIn, current: Nav) -> Self {
+        Self {
+            user: Some(signed_in.user),
+            current: Some(current),
+        }
+    }
+
+    /// The navigation links, in order, with the current page's marked.
+    pub fn nav(&self) -> Vec<NavLink> {
+        Nav::ALL
+            .into_iter()
+            .map(|nav| {
+                let (href, label) = nav.href_and_label();
+                NavLink {
+                    href,
+                    label,
+                    current: self.current == Some(nav),
+                }
+            })
+            .collect()
     }
 
     pub fn style_url(&self) -> &'static str {
@@ -28,6 +79,10 @@ impl Chrome {
 
     pub fn htmx_url(&self) -> &'static str {
         Asset::Htmx.url()
+    }
+
+    pub fn copy_script_url(&self) -> &'static str {
+        Asset::CopyScript.url()
     }
 
     pub fn icon_url(&self) -> &'static str {
@@ -39,6 +94,7 @@ impl From<SignedIn> for Chrome {
     fn from(signed_in: SignedIn) -> Self {
         Self {
             user: Some(signed_in.user),
+            current: None,
         }
     }
 }
@@ -157,6 +213,7 @@ mod tests {
                     login: "octocat".into(),
                     name: Some(HOSTILE.into()),
                 }),
+                current: None,
             },
         };
         assert_escaped(&page.render().unwrap());
@@ -171,9 +228,23 @@ mod tests {
                     login: HOSTILE.into(),
                     name: None,
                 }),
+                current: None,
             },
         };
         assert_escaped(&page.render().unwrap());
+    }
+
+    #[test]
+    fn only_the_current_page_is_marked_in_the_navigation() {
+        let user = User {
+            github_id: 1,
+            login: "octocat".into(),
+            name: None,
+        };
+        let at_keys = Chrome::at(SignedIn { user: user.clone() }, Nav::Keys);
+        assert!(at_keys.nav().iter().any(|link| link.current));
+        let home = Chrome::from(SignedIn { user });
+        assert!(home.nav().iter().all(|link| !link.current));
     }
 
     #[test]

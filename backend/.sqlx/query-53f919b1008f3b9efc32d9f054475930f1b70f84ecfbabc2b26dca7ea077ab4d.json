@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO users (github_id, login, created_at, updated_at) VALUES ($1, $2, $3, $4)\n             ON CONFLICT (github_id) DO NOTHING",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 4
+    },
+    "nullable": []
+  },
+  "hash": "53f919b1008f3b9efc32d9f054475930f1b70f84ecfbabc2b26dca7ea077ab4d"
+}
