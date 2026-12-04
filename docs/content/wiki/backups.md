@@ -6,7 +6,7 @@ tags: [backup, encryption, server, reference]
 
 Granit can back up a whole cave to a self-hosted backup server. Each backup is a full
 snapshot: the cave is packed into a compressed archive, encrypted on your machine, and
-uploaded to the server's object store. The server only ever sees ciphertext — the
+uploaded to the server. The server only ever sees ciphertext — the
 encryption passphrase and key never leave your machine. Any snapshot can be
 [[#restoring-a-snapshot|restored]] from the app, into a new folder or over the current
 cave, including onto a machine that has never seen the cave before. Snapshots are kept
@@ -26,7 +26,7 @@ When you press **Back up now** (in **Settings → Backup**), Granit:
    archive header, so a future restore needs only the passphrase and the archive —
    nothing from the original machine.
 3. Registers the snapshot with the backup server and uploads the encrypted archive
-   directly to its object store via a time-limited upload URL.
+   to it through a time-limited upload link.
 
 While it runs, the current stage is shown next to the button. Existing snapshots are listed in the
 **Snapshots** group at the bottom of the Backup page, newest first, with their size and
@@ -35,10 +35,9 @@ fetches it again.
 
 # Setting up a server
 
-The server is designed to be self-hosted: a small Docker Compose stack — the
-`granit-server` API with its SQLite snapshot catalog, an S3-compatible object store, and a
-Caddy reverse proxy as the single public entry point — that runs on a home server, a
-NAS, or a VPS. [[backup-server]] covers deploying it, creating API keys, upgrading, and
+The server is designed to be self-hosted: a single `granit-server` container that keeps
+its snapshot catalog and the encrypted archives in one data volume, and runs on a home
+server, a NAS, or a VPS. [[backup-server]] covers deploying it, creating API keys, upgrading, and
 what to back up on the server side.
 
 # Configuring a cave {#configuring-a-cave}

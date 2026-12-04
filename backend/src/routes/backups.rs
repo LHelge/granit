@@ -1,10 +1,12 @@
 //! The `/api/v1/backups` handlers: create, complete, download, delete, list.
 //!
 //! A backup is a catalog row owned by one API key plus an encrypted archive in
-//! object storage. Creating one records a pending row and returns a presigned
-//! upload bound to the announced size and SHA-256; completing it checks that
-//! the store holds exactly that object before marking the row complete. Every
-//! query is scoped to the caller's key, so another key's backup is "not found".
+//! the data directory. Creating one records a pending row, with the announced
+//! size and SHA-256, and returns a signed upload URL (served by
+//! `super::archive`, which stores only a body of exactly that size and
+//! digest); completing it checks that the archive is stored before marking the
+//! row complete. Every query is scoped to the caller's key, so another key's
+//! backup is "not found".
 
 use axum::extract::{Path, State};
 use axum::Json;
@@ -19,8 +21,17 @@ use crate::auth::AuthedKey;
 use crate::error::ServerError;
 use crate::routes::AppCtx;
 
-/// The desktop packs archives in memory; reject oversized uploads up front.
+/// The largest archive a backup may announce. An upload never stores more
+/// than was announced, so this bounds every stored archive too.
 const MAX_BACKUP_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Whether `digest` is a SHA-256 as the API writes it: 64 lowercase hex digits.
+fn is_sha256_hex(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
 
 struct BackupRow {
     id: Uuid,
@@ -51,7 +62,7 @@ impl From<BackupRow> for BackupInfo {
     }
 }
 
-/// `POST /api/v1/backups` — create a pending record and presign its upload.
+/// `POST /api/v1/backups` — create a pending record and sign its upload URL.
 pub async fn create(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
@@ -65,30 +76,29 @@ pub async fn create(
     let size_bytes = i64::try_from(req.size_bytes)
         .map_err(|_| ServerError::BadRequest("size_bytes out of range".to_string()))?;
 
-    let id = Uuid::new_v4();
-    let object_key = format!("backups/{}/{}.grnt", auth.api_key_id, id);
-    // Signing only computes; it refuses a malformed digest before the cave
-    // name is checked, as the API always has.
-    let upload = ctx
-        .storage
-        .presign_put(&object_key, size_bytes, &req.sha256_hex)
-        .await?;
+    // A malformed digest is refused before the cave name is checked, as the
+    // API always has.
+    if !is_sha256_hex(&req.sha256_hex) {
+        return Err(ServerError::BadRequest(
+            "sha256_hex must be 64 lowercase hexadecimal characters".to_string(),
+        ));
+    }
     if req.cave_name.is_empty() {
         return Err(ServerError::BadRequest("cave_name is empty".to_string()));
     }
 
+    let id = Uuid::new_v4();
     let now = Utc::now();
     let row = sqlx::query_as!(
         BackupRow,
-        r#"INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, created_at)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)
+        r#"INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6)
            RETURNING id AS "id: Uuid", cave_name, size_bytes, sha256_hex, state,
                      created_at AS "created_at: DateTime<Utc>",
                      completed_at AS "completed_at?: DateTime<Utc>""#,
         id,
         auth.api_key_id,
         req.cave_name,
-        object_key,
         size_bytes,
         req.sha256_hex,
         now,
@@ -96,10 +106,12 @@ pub async fn create(
     .fetch_one(&ctx.db)
     .await?;
 
+    let upload = ctx.storage.upload_url(id);
     Ok(Json(CreateBackupResponse {
         backup: row.into(),
         upload_url: upload.url,
-        upload_headers: upload.headers,
+        // The URL is the whole credential; the upload needs no header.
+        upload_headers: Default::default(),
         upload_expires_at: upload.expires_at,
     }))
 }
@@ -112,7 +124,7 @@ pub async fn complete(
     Path(id): Path<Uuid>,
 ) -> Result<Json<BackupInfo>, ServerError> {
     let row = sqlx::query!(
-        "SELECT object_key, size_bytes, state, sha256_hex FROM backups WHERE id = $1 AND api_key_id = $2",
+        "SELECT size_bytes, state FROM backups WHERE id = $1 AND api_key_id = $2",
         id,
         auth.api_key_id,
     )
@@ -121,13 +133,10 @@ pub async fn complete(
     .ok_or(ServerError::NotFound)?;
 
     if row.state != "complete" {
-        let uploaded = ctx
-            .storage
-            .holds(&row.object_key, row.size_bytes, &row.sha256_hex)
-            .await?;
-        if !uploaded {
+        let size_bytes = u64::try_from(row.size_bytes).unwrap_or(0);
+        if !ctx.storage.holds(id, size_bytes).await? {
             return Err(ServerError::Conflict(
-                "uploaded object is missing or its size or checksum does not match".to_string(),
+                "the archive has not been uploaded".to_string(),
             ));
         }
         let now = Utc::now();
@@ -153,14 +162,15 @@ pub async fn complete(
     Ok(Json(row.into()))
 }
 
-/// `GET /api/v1/backups/{id}/download` — presign a GET for a complete snapshot.
+/// `GET /api/v1/backups/{id}/download` — sign a download URL for a complete
+/// snapshot.
 pub async fn download(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
     Path(id): Path<Uuid>,
 ) -> Result<Json<DownloadBackupResponse>, ServerError> {
-    let row = sqlx::query!(
-        "SELECT object_key, state FROM backups WHERE id = $1 AND api_key_id = $2",
+    let state = sqlx::query_scalar!(
+        "SELECT state FROM backups WHERE id = $1 AND api_key_id = $2",
         id,
         auth.api_key_id,
     )
@@ -168,13 +178,13 @@ pub async fn download(
     .await?
     .ok_or(ServerError::NotFound)?;
 
-    if row.state != "complete" {
+    if state != "complete" {
         return Err(ServerError::Conflict(
             "backup upload has not been completed".to_string(),
         ));
     }
 
-    let download = ctx.storage.presign_get(&row.object_key).await?;
+    let download = ctx.storage.download_url(id);
 
     Ok(Json(DownloadBackupResponse {
         download_url: download.url,
@@ -182,28 +192,28 @@ pub async fn download(
     }))
 }
 
-/// `DELETE /api/v1/backups/{id}` — remove the stored object and the record.
+/// `DELETE /api/v1/backups/{id}` — remove the record and the stored archive.
 /// Pending records may be deleted too (cleanup of abandoned uploads).
 pub async fn delete(
     State(ctx): State<AppCtx>,
     auth: AuthedKey,
     Path(id): Path<Uuid>,
 ) -> Result<axum::http::StatusCode, ServerError> {
-    let row = sqlx::query!(
-        "SELECT object_key FROM backups WHERE id = $1 AND api_key_id = $2",
+    let deleted = sqlx::query!(
+        "DELETE FROM backups WHERE id = $1 AND api_key_id = $2",
         id,
         auth.api_key_id,
     )
-    .fetch_optional(&ctx.db)
-    .await?
-    .ok_or(ServerError::NotFound)?;
+    .execute(&ctx.db)
+    .await?;
+    if deleted.rows_affected() == 0 {
+        return Err(ServerError::NotFound);
+    }
 
-    // Object first, row second: a failure in between leaves a row whose
-    // object is gone, which a retried delete still removes.
-    ctx.storage.delete_object(&row.object_key).await?;
-    sqlx::query!("DELETE FROM backups WHERE id = $1", id)
-        .execute(&ctx.db)
-        .await?;
+    // Row first, archive second: an upload that lands meanwhile finds its
+    // row gone and removes its archive itself, so no interleaving leaves an
+    // archive without a row (`super::archive::upload`).
+    ctx.storage.delete(id).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
@@ -230,92 +240,41 @@ pub async fn list(
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
     use axum::body::Body;
     use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
     use axum::http::{Request, StatusCode};
-    use http_body_util::BodyExt;
-    use sqlx::SqlitePool;
     use tower::ServiceExt;
 
     use super::*;
-    use crate::auth::generate_api_key;
-    use crate::db::open_temp;
     use crate::routes::router;
-    use crate::storage::Storage;
-
-    fn test_ctx(pool: SqlitePool) -> AppCtx {
-        AppCtx {
-            db: pool,
-            storage: Arc::new(Storage::stub()),
-        }
-    }
-
-    async fn insert_key(pool: &SqlitePool, name: &str) -> (String, Uuid) {
-        let (token, hash) = generate_api_key();
-        let id = Uuid::new_v4();
-        let key_hash = hash.as_slice();
-        let now = Utc::now();
-        sqlx::query!(
-            "INSERT INTO api_keys (id, name, key_hash, created_at) VALUES ($1, $2, $3, $4)",
-            id,
-            name,
-            key_hash,
-            now,
-        )
-        .execute(pool)
-        .await
-        .unwrap();
-        (token, id)
-    }
-
-    fn create_request(token: &str, cave_name: &str) -> Request<Body> {
-        let body = serde_json::to_string(&CreateBackupRequest {
-            cave_name: cave_name.to_string(),
-            size_bytes: 1234,
-            sha256_hex: "ab".repeat(32),
-        })
-        .unwrap();
-        Request::builder()
-            .method("POST")
-            .uri("/api/v1/backups")
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .header(CONTENT_TYPE, "application/json")
-            .body(Body::from(body))
-            .unwrap()
-    }
-
-    async fn json_body<T: serde::de::DeserializeOwned>(response: axum::response::Response) -> T {
-        let bytes = response.into_body().collect().await.unwrap().to_bytes();
-        serde_json::from_slice(&bytes).unwrap()
-    }
+    use crate::routes::testing::{
+        authed, create, create_request, insert_key, json_body, test_ctx, upload, ARCHIVE, ORIGIN,
+    };
 
     fn list_request(token: &str) -> Request<Body> {
-        Request::builder()
-            .method("GET")
-            .uri("/api/v1/backups")
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap()
+        authed("GET", "/api/v1/backups", token)
+    }
+
+    fn complete_request(token: &str, id: Uuid) -> Request<Body> {
+        authed("POST", &format!("/api/v1/backups/{id}/complete"), token)
     }
 
     #[tokio::test]
     async fn a_request_without_a_key_is_unauthorized() {
-        let (_dir, pool) = open_temp().await;
+        let (_dir, ctx) = test_ctx().await;
         let no_auth = Request::builder()
             .method("GET")
             .uri("/api/v1/backups")
             .body(Body::empty())
             .unwrap();
-        let response = router(test_ctx(pool)).oneshot(no_auth).await.unwrap();
+        let response = router(ctx).oneshot(no_auth).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
     async fn an_unknown_key_is_unauthorized() {
-        let (_dir, pool) = open_temp().await;
-        let response = router(test_ctx(pool))
+        let (_dir, ctx) = test_ctx().await;
+        let response = router(ctx)
             .oneshot(list_request("grnt_not-a-real-token"))
             .await
             .unwrap();
@@ -324,91 +283,53 @@ mod tests {
 
     #[tokio::test]
     async fn a_revoked_key_is_unauthorized() {
-        let (_dir, pool) = open_temp().await;
-        let (token, id) = insert_key(&pool, "revoked").await;
+        let (_dir, ctx) = test_ctx().await;
+        let (token, id) = insert_key(&ctx.db, "revoked").await;
         let now = Utc::now();
         sqlx::query!("UPDATE api_keys SET revoked_at = $2 WHERE id = $1", id, now)
-            .execute(&pool)
+            .execute(&ctx.db)
             .await
             .unwrap();
-        let response = router(test_ctx(pool))
-            .oneshot(list_request(&token))
-            .await
-            .unwrap();
+        let response = router(ctx).oneshot(list_request(&token)).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     }
 
     #[tokio::test]
     async fn create_returns_pending_record_with_upload_url() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
-        let (token, key_id) = insert_key(&pool, "laptop").await;
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
 
-        let response = router(ctx)
-            .oneshot(create_request(&token, "my-cave"))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let created: CreateBackupResponse = json_body(response).await;
+        let created = create(&ctx, &token, "my-cave").await;
 
         assert_eq!(created.backup.state, BackupState::Pending);
         assert_eq!(created.backup.cave_name, "my-cave");
-        assert_eq!(created.backup.size_bytes, 1234);
-        let expected_key = format!("backups/{key_id}/{}.grnt", created.backup.id);
-        assert!(created.upload_url.contains(&expected_key));
-        assert_eq!(created.upload_headers["if-none-match"], "*");
-        assert_eq!(created.upload_headers["content-length"], "1234");
+        assert_eq!(created.backup.size_bytes, ARCHIVE.len() as u64);
+        let expected = format!("{ORIGIN}/api/v1/backups/{}/archive?", created.backup.id);
+        assert!(created.upload_url.starts_with(&expected));
+        assert!(created.upload_headers.is_empty());
         assert!(created.upload_expires_at > Utc::now());
     }
 
     #[tokio::test]
-    async fn complete_verifies_size_and_is_idempotent() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
-        let (token, _) = insert_key(&pool, "laptop").await;
+    async fn complete_requires_the_uploaded_archive_and_is_idempotent() {
+        let (dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let created = create(&ctx, &token, "my-cave").await;
+        let id = created.backup.id;
 
+        // Archive missing → conflict, record stays pending.
         let response = router(ctx.clone())
-            .oneshot(create_request(&token, "my-cave"))
-            .await
-            .unwrap();
-        let created: CreateBackupResponse = json_body(response).await;
-        let complete_uri = format!("/api/v1/backups/{}/complete", created.backup.id);
-        let complete_request = || {
-            Request::builder()
-                .method("POST")
-                .uri(&complete_uri)
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::empty())
-                .unwrap()
-        };
-
-        // Object missing → conflict, record stays pending.
-        let response = router(ctx.clone())
-            .oneshot(complete_request())
+            .oneshot(complete_request(&token, id))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
-        // Wrong size → conflict.
-        ctx.storage.stub_store(999, Some(&"ab".repeat(32)));
+        assert_eq!(
+            upload(&ctx, &created, ARCHIVE).await,
+            StatusCode::NO_CONTENT
+        );
         let response = router(ctx.clone())
-            .oneshot(complete_request())
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::CONFLICT);
-
-        // Matching size alone must not accept missing or incorrect checksums.
-        for checksum in [None, Some("cd".repeat(32))] {
-            ctx.storage.stub_store(1234, checksum.as_deref());
-            let response = router(ctx.clone())
-                .oneshot(complete_request())
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::CONFLICT);
-        }
-        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
-        let response = router(ctx.clone())
-            .oneshot(complete_request())
+            .oneshot(complete_request(&token, id))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -416,10 +337,10 @@ mod tests {
         assert_eq!(info.state, BackupState::Complete);
         assert!(info.completed_at.is_some());
 
-        // Second complete is idempotent even if the object vanished.
-        ctx.storage.stub_clear();
+        // Second complete is idempotent even if the archive vanished.
+        std::fs::remove_file(dir.path().join(format!("archives/{id}.grnt"))).unwrap();
         let response = router(ctx.clone())
-            .oneshot(complete_request())
+            .oneshot(complete_request(&token, id))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -428,9 +349,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn complete_refuses_an_archive_of_another_size() {
+        let (dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let created = create(&ctx, &token, "my-cave").await;
+        let id = created.backup.id;
+        // Only a damaged disk could put it there; complete must notice.
+        std::fs::write(dir.path().join(format!("archives/{id}.grnt")), b"short").unwrap();
+        let response = router(ctx)
+            .oneshot(complete_request(&token, id))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
     async fn create_rejects_invalid_upload_constraints() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
+        let (_dir, ctx) = test_ctx().await;
+        let pool = ctx.db.clone();
         let (token, _) = insert_key(&pool, "laptop").await;
         for (size, digest) in [
             (0, "ab".repeat(32)),
@@ -463,24 +399,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn download_presigns_complete_backups_only() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
-        let (token, key_id) = insert_key(&pool, "laptop").await;
-
-        let response = router(ctx.clone())
-            .oneshot(create_request(&token, "my-cave"))
-            .await
-            .unwrap();
-        let created: CreateBackupResponse = json_body(response).await;
-        let download_request = |token: &str| {
-            Request::builder()
-                .method("GET")
-                .uri(format!("/api/v1/backups/{}/download", created.backup.id))
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::empty())
-                .unwrap()
-        };
+    async fn download_signs_urls_for_complete_backups_only() {
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
+        let created = create(&ctx, &token, "my-cave").await;
+        let id = created.backup.id;
+        let download_request =
+            |token: &str| authed("GET", &format!("/api/v1/backups/{id}/download"), token);
 
         // Still pending → conflict.
         let response = router(ctx.clone())
@@ -489,29 +414,29 @@ mod tests {
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
 
-        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
-        let complete = Request::builder()
-            .method("POST")
-            .uri(format!("/api/v1/backups/{}/complete", created.backup.id))
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
+        assert_eq!(
+            upload(&ctx, &created, ARCHIVE).await,
+            StatusCode::NO_CONTENT
+        );
+        let response = router(ctx.clone())
+            .oneshot(complete_request(&token, id))
+            .await
             .unwrap();
-        let response = router(ctx.clone()).oneshot(complete).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
 
-        // Complete → presigned URL for the snapshot's object.
+        // Complete → a signed URL for the snapshot's archive on the server.
         let response = router(ctx.clone())
             .oneshot(download_request(&token))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let downloaded: DownloadBackupResponse = json_body(response).await;
-        let expected_key = format!("backups/{key_id}/{}.grnt", created.backup.id);
-        assert!(downloaded.download_url.contains(&expected_key));
+        let expected = format!("{ORIGIN}/api/v1/backups/{id}/archive?");
+        assert!(downloaded.download_url.starts_with(&expected));
         assert!(downloaded.download_expires_at > Utc::now());
 
         // Another key's backup → not found.
-        let (foreign_token, _) = insert_key(&pool, "desktop").await;
+        let (foreign_token, _) = insert_key(&ctx.db, "desktop").await;
         let response = router(ctx.clone())
             .oneshot(download_request(&foreign_token))
             .await
@@ -519,60 +444,65 @@ mod tests {
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
         // Unknown id → not found.
-        let unknown = Request::builder()
-            .method("GET")
-            .uri(format!("/api/v1/backups/{}/download", Uuid::new_v4()))
-            .header(AUTHORIZATION, format!("Bearer {token}"))
-            .body(Body::empty())
-            .unwrap();
+        let unknown = authed(
+            "GET",
+            &format!("/api/v1/backups/{}/download", Uuid::new_v4()),
+            &token,
+        );
         let response = router(ctx).oneshot(unknown).await.unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
-    async fn delete_removes_pending_and_complete_rows_but_not_foreign_ones() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
+    async fn delete_removes_pending_and_complete_backups_but_not_foreign_ones() {
+        let (dir, ctx) = test_ctx().await;
+        let pool = ctx.db.clone();
         let (token, _) = insert_key(&pool, "laptop").await;
-
+        let pending = create(&ctx, &token, "my-cave").await;
+        let complete = create(&ctx, &token, "my-cave").await;
+        assert_eq!(
+            upload(&ctx, &complete, ARCHIVE).await,
+            StatusCode::NO_CONTENT
+        );
         let response = router(ctx.clone())
-            .oneshot(create_request(&token, "my-cave"))
+            .oneshot(complete_request(&token, complete.backup.id))
             .await
             .unwrap();
-        let created: CreateBackupResponse = json_body(response).await;
-        let delete_request = |token: &str, id: Uuid| {
-            Request::builder()
-                .method("DELETE")
-                .uri(format!("/api/v1/backups/{id}"))
-                .header(AUTHORIZATION, format!("Bearer {token}"))
-                .body(Body::empty())
-                .unwrap()
-        };
+        assert_eq!(response.status(), StatusCode::OK);
+        let delete_request =
+            |token: &str, id: Uuid| authed("DELETE", &format!("/api/v1/backups/{id}"), token);
 
         // Another key cannot delete it.
         let (foreign_token, _) = insert_key(&pool, "desktop").await;
         let response = router(ctx.clone())
-            .oneshot(delete_request(&foreign_token, created.backup.id))
+            .oneshot(delete_request(&foreign_token, complete.backup.id))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        let archive = dir
+            .path()
+            .join(format!("archives/{}.grnt", complete.backup.id));
+        assert!(archive.is_file());
 
         // Deleting the still-pending record is allowed (abandoned upload
-        // cleanup) even though its object was never stored.
-        let response = router(ctx.clone())
-            .oneshot(delete_request(&token, created.backup.id))
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        // cleanup) even though its archive was never stored.
+        for id in [pending.backup.id, complete.backup.id] {
+            let response = router(ctx.clone())
+                .oneshot(delete_request(&token, id))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
         let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM backups")
             .fetch_one(&pool)
             .await
             .unwrap();
         assert_eq!(remaining, 0);
+        assert!(!archive.exists());
 
         // Deleting it again → 404 (row already gone).
         let response = router(ctx)
-            .oneshot(delete_request(&token, created.backup.id))
+            .oneshot(delete_request(&token, pending.backup.id))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -580,8 +510,8 @@ mod tests {
 
     #[tokio::test]
     async fn list_is_scoped_to_the_authenticated_key() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
+        let (_dir, ctx) = test_ctx().await;
+        let pool = ctx.db.clone();
         let (token_a, _) = insert_key(&pool, "laptop").await;
         let (token_b, _) = insert_key(&pool, "desktop").await;
 
@@ -593,13 +523,7 @@ mod tests {
             assert_eq!(response.status(), StatusCode::OK);
         }
 
-        let list_request = Request::builder()
-            .method("GET")
-            .uri("/api/v1/backups")
-            .header(AUTHORIZATION, format!("Bearer {token_a}"))
-            .body(Body::empty())
-            .unwrap();
-        let response = router(ctx).oneshot(list_request).await.unwrap();
+        let response = router(ctx).oneshot(list_request(&token_a)).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let listed: ListBackupsResponse = json_body(response).await;
         assert_eq!(listed.backups.len(), 1);
@@ -608,9 +532,8 @@ mod tests {
 
     #[tokio::test]
     async fn list_returns_the_newest_backup_first_with_utc_timestamps() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
-        let (token, _) = insert_key(&pool, "laptop").await;
+        let (_dir, ctx) = test_ctx().await;
+        let (token, _) = insert_key(&ctx.db, "laptop").await;
         for cave in ["older", "newer"] {
             let response = router(ctx.clone())
                 .oneshot(create_request(&token, cave))
@@ -632,30 +555,26 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn concurrent_creates_and_completes_all_succeed() {
-        let (_dir, pool) = open_temp().await;
-        let ctx = test_ctx(pool.clone());
+    async fn concurrent_creates_uploads_and_completes_all_succeed() {
+        let (_dir, ctx) = test_ctx().await;
+        let pool = ctx.db.clone();
         let (token, _) = insert_key(&pool, "laptop").await;
-        ctx.storage.stub_store(1234, Some(&"ab".repeat(32)));
 
         let tasks: Vec<_> = (0..16)
             .map(|n| {
                 let ctx = ctx.clone();
                 let token = token.clone();
                 tokio::spawn(async move {
-                    let response = router(ctx.clone())
-                        .oneshot(create_request(&token, &format!("cave-{n}")))
+                    let created = create(&ctx, &token, &format!("cave-{n}")).await;
+                    assert_eq!(
+                        upload(&ctx, &created, ARCHIVE).await,
+                        StatusCode::NO_CONTENT
+                    );
+                    router(ctx)
+                        .oneshot(complete_request(&token, created.backup.id))
                         .await
-                        .unwrap();
-                    assert_eq!(response.status(), StatusCode::OK);
-                    let created: CreateBackupResponse = json_body(response).await;
-                    let complete = Request::builder()
-                        .method("POST")
-                        .uri(format!("/api/v1/backups/{}/complete", created.backup.id))
-                        .header(AUTHORIZATION, format!("Bearer {token}"))
-                        .body(Body::empty())
-                        .unwrap();
-                    router(ctx).oneshot(complete).await.unwrap().status()
+                        .unwrap()
+                        .status()
                 })
             })
             .collect();

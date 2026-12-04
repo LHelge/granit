@@ -1,10 +1,11 @@
 //! The server's one error type and how it becomes an HTTP response.
 //!
 //! Each failure a handler can meet is a variant; [`ServerError::into_response`]
-//! maps it onto a status code and an [`ApiErrorBody`]. Client errors (401, 404,
-//! 409, 400) carry their message to the client; every internal failure is
-//! logged in full and answered with a generic "internal server error", so no
-//! database, storage or configuration detail reaches the client.
+//! maps it onto a status code and an [`ApiErrorBody`]. Client errors (400, 401,
+//! 403, 404, 409, 413) carry their message to the client; every internal
+//! failure is logged in full and answered with a generic "internal server
+//! error", so no database, storage or configuration detail reaches the client.
+//! No message holds a request's URL, whose signature is a credential.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -50,15 +51,23 @@ impl IntoResponse for ServerError {
             ServerError::Unauthorized => StatusCode::UNAUTHORIZED,
             ServerError::NotFound => StatusCode::NOT_FOUND,
             ServerError::Conflict(_) => StatusCode::CONFLICT,
-            ServerError::BadRequest(_) | ServerError::Storage(StorageError::InvalidDigest) => {
+            ServerError::BadRequest(_)
+            | ServerError::Storage(StorageError::Mismatch | StorageError::Interrupted) => {
                 StatusCode::BAD_REQUEST
             }
+            ServerError::Storage(StorageError::BadSignature | StorageError::Expired) => {
+                StatusCode::FORBIDDEN
+            }
+            ServerError::Storage(StorageError::AlreadyStored) => StatusCode::CONFLICT,
+            ServerError::Storage(StorageError::TooLarge) => StatusCode::PAYLOAD_TOO_LARGE,
             ServerError::Config(_)
             | ServerError::Migrate(_)
             | ServerError::Bind { .. }
             | ServerError::Serve(_)
             | ServerError::Db(_)
-            | ServerError::Storage(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            | ServerError::Storage(StorageError::SigningKey { .. } | StorageError::Io(_)) => {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
         };
         // Internal failure details go to the log, not to the client.
         let message = if status == StatusCode::INTERNAL_SERVER_ERROR {
@@ -86,14 +95,21 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_invalid_digest_is_a_bad_request_with_its_message() {
+    async fn a_bad_signature_is_forbidden_with_its_message() {
         let (status, message) =
-            status_and_message(ServerError::Storage(StorageError::InvalidDigest)).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(
-            message,
-            "sha256_hex must be 64 lowercase hexadecimal characters"
-        );
+            status_and_message(ServerError::Storage(StorageError::BadSignature)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(message, "the link is not valid");
+    }
+
+    #[tokio::test]
+    async fn a_storage_failure_answers_with_a_generic_message() {
+        let error = ServerError::Storage(StorageError::Io(std::io::Error::from(
+            std::io::ErrorKind::StorageFull,
+        )));
+        let (status, message) = status_and_message(error).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(message, "internal server error");
     }
 
     #[tokio::test]

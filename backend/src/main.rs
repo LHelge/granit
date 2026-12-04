@@ -2,7 +2,7 @@
 //!
 //! Without a subcommand (or with `serve`) it reads its configuration from the
 //! environment, opens the SQLite catalog in `DATA_DIR` and applies pending
-//! migrations, makes sure the bucket exists and serves the HTTP API. The
+//! migrations, opens the archive store beside it and serves the HTTP API. The
 //! other subcommands manage API keys in the same catalog and exit. Logging goes through
 //! `tracing`, filtered by `RUST_LOG` (default `granit_server=info`).
 
@@ -61,8 +61,7 @@ async fn serve() -> Result<(), ServerError> {
     let config = ServerConfig::from_env()?;
     let pool = db::open(&config.data_dir).await?;
 
-    let storage = Arc::new(Storage::new(&config.s3));
-    storage.ensure_bucket().await?;
+    let storage = Arc::new(Storage::open(&config.data_dir, config.public_origin.clone()).await?);
 
     let router = routes::router(AppCtx { db: pool, storage });
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
@@ -71,7 +70,11 @@ async fn serve() -> Result<(), ServerError> {
             addr: config.bind_addr.clone(),
             source,
         })?;
-    tracing::info!("listening on {}", config.bind_addr);
+    tracing::info!(
+        "listening on {}, public origin {}",
+        config.bind_addr,
+        config.public_origin.as_str()
+    );
     axum::serve(listener, router)
         .await
         .map_err(ServerError::Serve)?;

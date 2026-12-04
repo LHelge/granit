@@ -108,13 +108,12 @@ mod tests {
     use super::*;
     use crate::auth::hash_token;
     use crate::db::open_temp;
-    use crate::routes::{router, AppCtx};
-    use crate::storage::Storage;
+    use crate::routes::router;
+    use crate::routes::testing::test_ctx;
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use granit_api::ListBackupsResponse;
     use http_body_util::BodyExt;
-    use std::sync::Arc;
     use tower::ServiceExt;
 
     async fn insert_key(pool: &SqlitePool, hash: &[u8], revoked_at: Option<DateTime<Utc>>) -> Uuid {
@@ -152,11 +151,12 @@ mod tests {
 
     #[tokio::test]
     async fn rotation_rejects_old_token_and_keeps_backup_ownership() {
-        let (_dir, pool) = open_temp().await;
+        let (_dir, ctx) = test_ctx().await;
+        let pool = ctx.db.clone();
         let (old_token, hash) = generate_api_key();
         let id = insert_key(&pool, &hash, None).await;
         let snapshot = Uuid::new_v4();
-        sqlx::query("INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, state, created_at) VALUES ($1, $2, 'cave', 'existing/path.grnt', 1234, $3, 'complete', $4)")
+        sqlx::query("INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, state, created_at) VALUES ($1, $2, 'cave', 1234, $3, 'complete', $4)")
             .bind(snapshot).bind(id).bind("ab".repeat(32)).bind(Utc::now()).execute(&pool).await.unwrap();
 
         let (name, replacement) = rotate_key(&pool, id).await.unwrap();
@@ -168,10 +168,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(stored, hash_token(&replacement));
-        let ctx = AppCtx {
-            db: pool.clone(),
-            storage: Arc::new(Storage::stub()),
-        };
         let request = |token: &str, path: &str| {
             Request::builder()
                 .uri(path)

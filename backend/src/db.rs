@@ -92,8 +92,8 @@ mod tests {
     async fn a_backup_of_an_unknown_key_is_refused() {
         let (_dir, pool) = open_temp().await;
         let inserted = sqlx::query(
-            "INSERT INTO backups (id, api_key_id, cave_name, object_key, size_bytes, sha256_hex, created_at)
-             VALUES ($1, $2, 'cave', 'k', 1, 'x', '2026-01-01T00:00:00+00:00')",
+            "INSERT INTO backups (id, api_key_id, cave_name, size_bytes, sha256_hex, created_at)
+             VALUES ($1, $2, 'cave', 1, 'x', '2026-01-01T00:00:00+00:00')",
         )
         .bind(uuid::Uuid::new_v4())
         .bind(uuid::Uuid::new_v4())
