@@ -36,19 +36,27 @@ jobs:
             echo 'CHANGELOG_EOF'
           } >> "$GITHUB_OUTPUT"
 
-  # Publish the backup backend as a container image. Runs alongside the
-  # desktop builds (both gate on the same CI check) but is independent of
-  # them: a failed image push must not hold back the desktop release and
-  # vice versa. The Dockerfile expects the repository root as build
-  # context because granit-server depends on the granit-api path crate.
+  # Publish the backup server as a container image and deploy it to hoster
+  # (stack file: backend/backup.stack.toml). Runs alongside the desktop
+  # builds (both gate on the same CI check) but is independent of them:
+  # nothing needs this job, so a failed image push or deploy does not hold
+  # back the desktop release, and vice versa. The Dockerfile expects the
+  # repository root as build context because granit-server depends on the
+  # granit-api path crate. Only on a tag push, and the stack's [deploy] rule
+  # allows only this repository's v* tags from the `production` environment,
+  # so a manual run from a branch neither pushes nor deploys.
   backend-image:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment:
+      name: production
+      url: https://backup.granit.lhelge.se
     permissions:
       contents: read
-      packages: write
+      packages: write   # push to ghcr with GITHUB_TOKEN
+      id-token: write   # request an OIDC token for hoster
 
     steps:
       - uses: actions/checkout@v6
@@ -60,27 +68,45 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      # v0.8.0 -> 0.8.0, 0.8, latest
+      # v0.8.0 -> 0.8.0, 0.8, latest; a pre-release (v0.8.0-rc.1) gets only
+      # its own version. `latest` is what the stack tracks, so hoster's
+      # poller deploys the server even if the webhook below never arrives.
       - name: Image metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/lhelge/granit-server
+          flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
       - name: Build and push
+        id: push
         uses: docker/build-push-action@v6
         with:
           context: .
           file: backend/Dockerfile
           push: true
+          platforms: linux/amd64   # the VPS's architecture
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # No attestation manifest: it shows up as a confusing extra
           # "unknown/unknown" entry on the GHCR package page.
           provenance: false
+
+      # A pre-release is pushed but not deployed, as its desktop release
+      # stays a draft and the docs stay as they are. 202: deployment
+      # accepted; 200: already running this digest. Anything else (a stack
+      # not yet applied on hoster, say) fails the job with hoster's reason.
+      - name: Deploy to hoster
+        if: ${{ !contains(github.ref_name, '-') }}
+        uses: ./.github/actions/hoster-deploy
+        with:
+          stack: granit-backup
+          service: server
+          digest: ${{ steps.push.outputs.digest }}
 
   # Create the draft release for v<version> before anything is built, so a
   # run that would replace the files of a published release (a manual run
@@ -498,10 +524,6 @@ jobs:
       id-token: write   # request an OIDC token for hoster
     env:
       DOCS_IMAGE: ghcr.io/lhelge/granit-docs
-      DOCS_STACK: granit
-      DOCS_SERVICE: docs
-      DEPLOY_URL: https://hoster.lhelge.se/hooks/deploy
-      DEPLOY_AUDIENCE: https://hoster.lhelge.se
 
     steps:
       - uses: actions/checkout@v6
@@ -541,30 +563,14 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
 
-      # A fresh, single-use OIDC token for hoster's audience, then the digest
-      # to the deploy webhook. 202: deployment accepted; 200: already running
-      # this digest. Anything else fails the job with hoster's reason.
+      # 202: deployment accepted; 200: already running this digest. Anything
+      # else fails the job with hoster's reason.
       - name: Deploy to hoster
-        env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: |
-          set -euo pipefail
-          audience=$(jq -rn --arg a "$DEPLOY_AUDIENCE" '$a|@uri')
-          token=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$audience" | jq -r .value)
-          echo "::add-mask::$token"
-
-          body=$(jq -nc --arg s "$DOCS_STACK" --arg svc "$DOCS_SERVICE" --arg d "$DIGEST" \
-            --arg t "$GITHUB_REF_NAME" '{stack:$s, images:{($svc):$d}, tag:$t}')
-          status=$(curl -sS -o response.json -w '%{http_code}' -X POST "$DEPLOY_URL" \
-            -H 'Content-Type: application/json' \
-            -H "Authorization: Bearer $token" \
-            --data "$body")
-          echo "response ($status): $(cat response.json)"
-          case "$status" in
-            200|202) ;;
-            *) echo "::error::hoster refused the deploy ($status): $(cat response.json)"; exit 1 ;;
-          esac
+        uses: ./.github/actions/hoster-deploy
+        with:
+          stack: granit
+          service: docs
+          digest: ${{ steps.push.outputs.digest }}
 
   # Update the Homebrew tap (LHelge/homebrew-tap) cask to point at the
   # release just published: download the macOS dmg, compute its sha256,

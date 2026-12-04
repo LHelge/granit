@@ -1,16 +1,17 @@
 ---
 id: xmt.6n
 title: "ci: deploy the backup server to hoster on each release"
-status: open
+status: done
 priority: P1
 created: "2026-12-04T17:40:20.847801934Z"
-updated: "2026-12-04T17:40:20.847801934Z"
+updated: "2026-12-04T19:15:23.684253886Z"
 tags:
   - ci
   - backend
   - docs
 depends_on:
   - xmt.nk
+attempts: 1
 ---
 
 ## Summary

@@ -1,0 +1,41 @@
+#:schema https://docs.hoster.lhelge.se/stack.schema.json
+# The backup server, https://backup.granit.lhelge.se, as a hoster stack. Apply it in the admin UI
+# at https://hoster.lhelge.se (Stacks -> New stack) and set its two secrets there; the
+# `backend-image` job of .github/workflows/release.yml deploys every release to it. The
+# "Deploying to hoster" section of backend/README.md has the steps.
+version = 1
+name = "granit-backup"
+
+[services.server]
+image = "ghcr.io/lhelge/granit-server"   # pushed by release.yml, no tag
+track = "latest"                         # poller fallback if the release's webhook never arrives
+# The catalog is a SQLite database on the volume, which takes one writer: the old container
+# stops before the new one starts, so a deploy is a short outage.
+update = "stop-first"
+
+[services.server.env]
+PUBLIC_ORIGIN = "https://backup.granit.lhelge.se"
+GITHUB_ALLOWED_USERS = "LHelge"
+
+[services.server.secrets]
+GITHUB_CLIENT_ID = "granit-backup/github-client-id"
+GITHUB_CLIENT_SECRET = "granit-backup/github-client-secret"
+
+# All of the server's state: the catalog, the encrypted archives and the URL-signing key.
+[services.server.volumes]
+data = "/data"
+
+[[services.server.routes]]
+host = "backup.granit.lhelge.se"
+port = 8080                              # BIND_ADDR's default; the server answers /healthz there
+
+# Uploads and downloads are streamed between the socket and a file in fixed-size chunks, so
+# a 1 GiB archive needs no more memory than a small one.
+[services.server.limits]
+memory = "256MiB"
+
+# Only this repository's release tags, from jobs in the `production` environment, may deploy.
+[deploy]
+repository_id = 1192777163               # gh api repos/LHelge/granit --jq .id
+refs = ["refs/tags/v*"]
+environment = "production"
