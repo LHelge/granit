@@ -1,0 +1,12 @@
+{
+  "db_name": "SQLite",
+  "query": "INSERT INTO users (github_id, login, name, created_at, updated_at)\n             VALUES ($1, $2, $3, $4, $5)\n             ON CONFLICT (github_id) DO UPDATE\n             SET login = excluded.login, name = excluded.name, updated_at = excluded.updated_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Right": 5
+    },
+    "nullable": []
+  },
+  "hash": "cf2cc97076163ed523bc4a5bcd8246ccc7330d36f71b0aaad8817a0fcb9646f7"
+}

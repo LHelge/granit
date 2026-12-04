@@ -11,6 +11,73 @@ pub struct ServerConfig {
     pub bind_addr: String,
     pub data_dir: DataDir,
     pub public_origin: PublicOrigin,
+    pub github: GitHubConfig,
+}
+
+/// The GitHub OAuth app the web UI signs in with, and who may sign in.
+#[derive(Debug, Clone)]
+pub struct GitHubConfig {
+    /// `GITHUB_CLIENT_ID`, the OAuth app's public client id.
+    pub client_id: String,
+    /// `GITHUB_CLIENT_SECRET`.
+    pub client_secret: ClientSecret,
+    /// `GITHUB_ALLOWED_USERS`.
+    pub allowed_users: AllowedUsers,
+}
+
+/// The OAuth app's client secret. Its `Debug` prints `[redacted]` and it has
+/// no `Display`, so the configuration can be debug-printed and logged
+/// without it.
+#[derive(Clone)]
+pub struct ClientSecret(String);
+
+impl ClientSecret {
+    pub fn new(secret: String) -> Self {
+        Self(secret)
+    }
+
+    /// The secret itself, for the one request that sends it to GitHub.
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Debug for ClientSecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ClientSecret([redacted])")
+    }
+}
+
+/// The GitHub logins allowed to sign in, `GITHUB_ALLOWED_USERS`: a
+/// comma-separated list, compared without regard to case. An empty list
+/// allows no one.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AllowedUsers(Vec<String>);
+
+impl AllowedUsers {
+    /// Whether `login` is on the list.
+    pub fn allows(&self, login: &str) -> bool {
+        let login = login.to_lowercase();
+        self.0.contains(&login)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromStr for AllowedUsers {
+    type Err = std::convert::Infallible;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        Ok(Self(
+            value
+                .split(',')
+                .map(|login| login.trim().to_lowercase())
+                .filter(|login| !login.is_empty())
+                .collect(),
+        ))
+    }
 }
 
 /// The directory that holds the server's state, `DATA_DIR` (default `/data`):
@@ -111,14 +178,25 @@ fn require(name: &str) -> Result<String, ServerError> {
 }
 
 impl ServerConfig {
-    /// Read the configuration from the environment: `PUBLIC_ORIGIN` is
-    /// required and must be a valid origin (else [`ServerError::Config`]);
+    /// Read the configuration from the environment: `PUBLIC_ORIGIN`,
+    /// `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` are required, and the
+    /// origin must be valid (else [`ServerError::Config`]);
+    /// `GITHUB_ALLOWED_USERS` may be missing, which allows no one;
     /// `BIND_ADDR` defaults to `0.0.0.0:8080` and `DATA_DIR` to `/data`.
     pub fn from_env() -> Result<Self, ServerError> {
+        let allowed_users = match std::env::var("GITHUB_ALLOWED_USERS") {
+            Ok(list) => list.parse().unwrap_or_default(),
+            Err(_) => AllowedUsers::default(),
+        };
         Ok(Self {
             bind_addr: std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8080".to_string()),
             data_dir: DataDir::from_env(),
             public_origin: require("PUBLIC_ORIGIN")?.parse()?,
+            github: GitHubConfig {
+                client_id: require("GITHUB_CLIENT_ID")?,
+                client_secret: ClientSecret::new(require("GITHUB_CLIENT_SECRET")?),
+                allowed_users,
+            },
         })
     }
 }
@@ -177,5 +255,33 @@ mod tests {
     #[test]
     fn an_origin_with_credentials_is_refused() {
         assert!(parse("https://user:pass@example.com").is_err());
+    }
+
+    #[test]
+    fn allowed_users_are_compared_without_case_and_spaces() {
+        let allowed: AllowedUsers = " OctoCat , monalisa,,".parse().unwrap();
+        assert!(allowed.allows("octocat"));
+        assert!(allowed.allows("MonaLisa"));
+        assert!(!allowed.allows("hubot"));
+    }
+
+    #[test]
+    fn an_empty_allowlist_allows_no_one() {
+        let allowed: AllowedUsers = " , ".parse().unwrap();
+        assert!(allowed.is_empty());
+        assert!(!allowed.allows(""));
+        assert!(!AllowedUsers::default().allows("octocat"));
+    }
+
+    #[test]
+    fn the_client_secret_is_not_in_the_debug_output() {
+        let config = GitHubConfig {
+            client_id: "Iv1.abc".into(),
+            client_secret: ClientSecret::new("s3cr3t-value".into()),
+            allowed_users: AllowedUsers::default(),
+        };
+        let printed = format!("{config:?}");
+        assert!(!printed.contains("s3cr3t-value"));
+        assert!(printed.contains("[redacted]"));
     }
 }

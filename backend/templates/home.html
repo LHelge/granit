@@ -1,0 +1,13 @@
+{% extends "base.html" %}
+
+{% block title %}Home{% endblock %}
+
+{% block content %}
+{% if let Some(user) = chrome.user %}
+<h1>Hello, {{ user.display_name() }}</h1>
+{% endif %}
+<p class="muted">
+    You are signed in to this Granit backup server. Your API keys and backups
+    will be managed from here.
+</p>
+{% endblock %}

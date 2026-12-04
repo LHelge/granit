@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block title %}Sign in{% endblock %}
+
+{% block content %}
+<section class="panel centered">
+    <h1>Sign in</h1>
+    <p class="muted">
+        This server keeps encrypted backups of Granit caves. Sign in with your
+        GitHub account to manage your API keys and backups.
+    </p>
+    {% if let Some(notice) = notice %}
+    <p class="notice" role="status">{{ notice }}</p>
+    {% endif %}
+    <a class="btn btn-primary" href="/auth/github">Sign in with GitHub</a>
+</section>
+{% endblock %}

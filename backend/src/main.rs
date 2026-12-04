@@ -2,17 +2,20 @@
 //!
 //! Without a subcommand (or with `serve`) it reads its configuration from the
 //! environment, opens the SQLite catalog in `DATA_DIR` and applies pending
-//! migrations, opens the archive store beside it and serves the HTTP API. The
-//! other subcommands manage API keys in the same catalog and exit. Logging goes through
-//! `tracing`, filtered by `RUST_LOG` (default `granit_server=info`).
+//! migrations, opens the archive store beside it and serves the HTTP API and
+//! the web UI. The other subcommands manage API keys in the same catalog and
+//! exit. Logging goes through `tracing`, filtered by `RUST_LOG` (default
+//! `granit_server=info`).
 
 mod auth;
 mod cli;
 mod config;
 mod db;
 mod error;
+mod github;
 mod routes;
 mod storage;
+mod web;
 
 use std::sync::Arc;
 
@@ -22,8 +25,10 @@ use uuid::Uuid;
 
 use crate::config::{DataDir, ServerConfig};
 use crate::error::ServerError;
+use crate::github::GitHub;
 use crate::routes::AppCtx;
 use crate::storage::Storage;
+use crate::web::WebConfig;
 
 /// Granit cave backup server.
 #[derive(Parser)]
@@ -63,7 +68,22 @@ async fn serve() -> Result<(), ServerError> {
 
     let storage = Arc::new(Storage::open(&config.data_dir, config.public_origin.clone()).await?);
 
-    let router = routes::router(AppCtx { db: pool, storage });
+    let github = GitHub::new(&config.github)
+        .map_err(|err| ServerError::Config(format!("cannot set up sign-in: {err}")))?;
+    if config.github.allowed_users.is_empty() {
+        tracing::warn!("GITHUB_ALLOWED_USERS is empty or not set: no one can sign in");
+    }
+    let web = Arc::new(WebConfig {
+        github,
+        allowed_users: config.github.allowed_users.clone(),
+        origin: config.public_origin.clone(),
+    });
+
+    let router = routes::router(AppCtx {
+        db: pool,
+        storage,
+        web,
+    });
     let listener = tokio::net::TcpListener::bind(&config.bind_addr)
         .await
         .map_err(|source| ServerError::Bind {

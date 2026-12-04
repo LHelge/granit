@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <title>{% block title %}{% endblock %} · Granit backup</title>
+    <link rel="icon" href="{{ chrome.icon_url() }}" type="image/svg+xml">
+    <link rel="stylesheet" href="{{ chrome.style_url() }}">
+    <script src="{{ chrome.htmx_url() }}" defer></script>
+</head>
+<body>
+    <header class="top-bar">
+        <div class="top-bar-inner">
+            <a class="brand" href="/">
+                <img class="brand-logo" src="{{ chrome.icon_url() }}" width="24" height="24" alt="">
+                Granit backup
+            </a>
+            {% if let Some(user) = chrome.user %}
+            <nav class="site-nav" aria-label="Main">
+                {#- The pages of a signed-in user ("Keys", "Backups") are linked here. -#}
+                {% block nav %}{% endblock %}
+            </nav>
+            <div class="account">
+                <span class="user-name">{{ user.display_name() }}</span>
+                <form method="post" action="/logout">
+                    <button type="submit" class="btn btn-ghost">Sign out</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+    </header>
+    <main class="content">
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

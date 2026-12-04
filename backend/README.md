@@ -9,13 +9,23 @@ short-lived signed URLs on the server itself.
 Granit encrypts every archive locally with a key derived from a passphrase
 that never leaves the machine — the server only ever sees ciphertext.
 
+The server also has a small web UI, signed in to with GitHub and open only
+to the GitHub accounts you list.
+
 ## Quick start
+
+First register a GitHub OAuth app (see [Signing in with
+GitHub](#signing-in-with-github)) with the callback URL
+`http://localhost:8080/auth/github/callback`.
 
 ```sh
 docker build -f backend/Dockerfile -t granit-server .   # from the repository root
 docker run -d --name granit-server \
   -p 8080:8080 \
   -e PUBLIC_ORIGIN=http://localhost:8080 \
+  -e GITHUB_CLIENT_ID=<client id> \
+  -e GITHUB_CLIENT_SECRET=<client secret> \
+  -e GITHUB_ALLOWED_USERS=<your GitHub login> \
   -v granit-data:/data \
   granit-server
 
@@ -58,17 +68,45 @@ uploads remain accessible with the replacement. Upload and download URLs
 already handed out remain valid for up to 15 minutes. Already-revoked legacy
 keys are not reactivated by this command.
 
+## Signing in with GitHub
+
+The web UI at `PUBLIC_ORIGIN` is signed in to with a GitHub account. Register
+an OAuth app for it under GitHub → Settings → Developer settings → OAuth Apps
+→ New OAuth App:
+
+- **Homepage URL**: the `PUBLIC_ORIGIN`, e.g. `https://backup.example.com`
+- **Authorization callback URL**: `<PUBLIC_ORIGIN>/auth/github/callback`,
+  e.g. `https://backup.example.com/auth/github/callback`
+
+Give the server its client id and a client secret generated there
+(`GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`), and list the GitHub logins
+that may sign in in `GITHUB_ALLOWED_USERS`. The sign-in asks GitHub for no
+permission beyond reading the public profile. Users are identified by their
+GitHub account's numeric id, so a renamed account keeps its data, and a login
+that passes to someone else does not pass the data with it. Taking a login
+off the list ends its sessions at their next request (after a restart with
+the new list).
+
+Sessions last 30 days and live in a cookie marked `Secure`, which browsers
+keep only over HTTPS or on `http://localhost`: serve the UI over HTTPS
+anywhere else. Forms and other non-`GET` requests are accepted only from the
+server's own pages (their `Origin` must be `PUBLIC_ORIGIN`).
+
 ## Environment variables
 
 | Variable | Meaning |
 |---|---|
-| `PUBLIC_ORIGIN` | **Required.** The origin the desktop app reaches the server on, e.g. `https://backup.example.com`: scheme, host and optional port, nothing after it. The upload and download URLs are built on it. |
+| `PUBLIC_ORIGIN` | **Required.** The origin the desktop app and browsers reach the server on, e.g. `https://backup.example.com`: scheme, host and optional port, nothing after it. The upload and download URLs and the GitHub callback URL are built on it. |
+| `GITHUB_CLIENT_ID` | **Required.** The client id of the GitHub OAuth app. |
+| `GITHUB_CLIENT_SECRET` | **Required.** A client secret of that app. Never logged. |
+| `GITHUB_ALLOWED_USERS` | The GitHub logins that may sign in, comma-separated, compared without regard to case, e.g. `octocat,monalisa`. Empty or unset allows no one. |
 | `DATA_DIR` | The data directory (`/data`). |
 | `BIND_ADDR` | The address the server listens on (`0.0.0.0:8080`). |
 | `RUST_LOG` | Log filter (`granit_server=info`). |
 
-The server refuses to start, naming the problem, when `PUBLIC_ORIGIN` is
-missing or is not an origin.
+The server refuses to start, naming the problem, when `PUBLIC_ORIGIN`,
+`GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` is missing, or when
+`PUBLIC_ORIGIN` is not an origin.
 
 ### `DATA_DIR` — all state
 
@@ -76,7 +114,7 @@ Everything the server keeps is in `DATA_DIR`, default `/data`:
 
 | Path | What |
 |---|---|
-| `granit.db` (with `granit.db-wal`, `granit.db-shm`) | The snapshot catalog, a SQLite database in WAL mode |
+| `granit.db` (with `granit.db-wal`, `granit.db-shm`) | The catalog, a SQLite database in WAL mode: snapshots, API keys, web users and sessions |
 | `archives/<backup id>.grnt` | The encrypted archives |
 | `tmp/` | Uploads still arriving; emptied at every start |
 | `signing.key` | The key upload and download URLs are signed with, generated on first start |
@@ -142,9 +180,17 @@ moved from Postgres to SQLite; from there on a merged migration is never
 edited. After editing an unmerged migration, delete the development
 database and run `cargo sqlx database setup` again.
 
-To run the server locally without a container:
+To run the server locally without a container (with an OAuth app whose
+callback is `http://localhost:8080/auth/github/callback`):
 
 ```sh
 mkdir -p target/granit-data
-DATA_DIR=target/granit-data PUBLIC_ORIGIN=http://localhost:8080 cargo run -p granit-server
+DATA_DIR=target/granit-data PUBLIC_ORIGIN=http://localhost:8080 \
+  GITHUB_CLIENT_ID=<client id> GITHUB_CLIENT_SECRET=<client secret> \
+  GITHUB_ALLOWED_USERS=<your login> cargo run -p granit-server
 ```
+
+The web UI's templates are in `templates/` (Askama, compiled into the
+binary) and its stylesheet, icon and vendored htmx in `static/` (embedded;
+`static/README.md` says where htmx came from). Tests sign in against a fake
+GitHub on the loopback, so they need no GitHub app.

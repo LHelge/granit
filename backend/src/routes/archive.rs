@@ -158,17 +158,14 @@ mod tests {
     async fn a_backup_goes_through_create_upload_complete_download_and_delete() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
-        let (dir, db) = crate::db::open_temp().await;
+        let (dir, mut ctx) = test_ctx().await;
         let storage = crate::storage::Storage::open(
             &crate::config::DataDir::from(dir.path().to_path_buf()),
             origin.parse().unwrap(),
         )
         .await
         .unwrap();
-        let ctx = AppCtx {
-            db,
-            storage: std::sync::Arc::new(storage),
-        };
+        ctx.storage = std::sync::Arc::new(storage);
         let (token, _) = insert_key(&ctx.db, "laptop").await;
         tokio::spawn(async move { axum::serve(listener, router(ctx)).await });
 

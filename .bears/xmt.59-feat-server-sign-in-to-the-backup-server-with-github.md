@@ -1,16 +1,17 @@
 ---
 id: xmt.59
 title: "feat(server): sign in to the backup server with GitHub"
-status: open
+status: done
 priority: P1
 created: "2026-12-04T17:39:34.589390592Z"
-updated: "2026-12-04T17:39:34.589390592Z"
+updated: "2026-12-04T18:35:15.898414340Z"
 tags:
   - backend
   - frontend
   - docs
 depends_on:
   - xmt.g6
+attempts: 1
 ---
 
 ## Summary

@@ -1,0 +1,256 @@
+/* The backup server's web UI. Colours, radii and type scale are the docs
+   site's (pebble theme: Catppuccin Latte in light, Mocha in dark), copied
+   here so the server loads nothing from elsewhere. One accent: --primary. */
+
+:root {
+    color-scheme: light dark;
+
+    --base-100: #eff1f5;
+    --base-200: #e6e9ef;
+    --base-content: #4c4f69;
+    --content-muted: #6c6f85;
+    --content-faint: #9ca0b0;
+    --primary: #8839ef;
+    --primary-content: #eff1f5;
+    --neutral: #ccd0da;
+    --neutral-strong: #bcc0cc;
+    --error: #d20f39;
+
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+
+    --radius: 0.75rem;
+    --radius-sm: 0.4rem;
+    --column-width: 48rem;
+    --header-height: 3.5rem;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --base-100: #1e1e2e;
+        --base-200: #181825;
+        --base-content: #cdd6f4;
+        --content-muted: #a6adc8;
+        --content-faint: #6c7086;
+        --primary: #cba6f7;
+        --primary-content: #11111b;
+        --neutral: #313244;
+        --neutral-strong: #45475a;
+        --error: #f38ba8;
+    }
+}
+
+*,
+*::before,
+*::after {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.7;
+    color: var(--base-content);
+    background: var(--base-100);
+    -webkit-font-smoothing: antialiased;
+}
+
+h1, h2, h3 {
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    font-weight: 650;
+}
+
+h1 { font-size: 2rem; margin: 0 0 1rem; }
+h2 { font-size: 1.45rem; margin-top: 2.25rem; }
+h3 { font-size: 1.15rem; margin-top: 1.75rem; }
+
+a {
+    color: var(--primary);
+    text-decoration: none;
+}
+
+a:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+}
+
+code {
+    font-family: var(--font-mono);
+    font-size: 0.88em;
+    background: var(--neutral);
+    padding: 0.12em 0.4em;
+    border-radius: var(--radius-sm);
+}
+
+/* ---------- Top bar ---------- */
+
+.top-bar {
+    background: var(--base-200);
+    border-bottom: 1px solid var(--neutral);
+}
+
+.top-bar-inner {
+    max-width: var(--column-width);
+    min-height: var(--header-height);
+    margin: 0 auto;
+    padding: 0.5rem 1.5rem;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1rem;
+}
+
+.brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: var(--base-content);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: -0.01em;
+}
+
+.brand:hover {
+    text-decoration: none;
+}
+
+.brand-logo {
+    display: block;
+}
+
+.site-nav {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    flex: 1;
+}
+
+.site-nav a {
+    color: var(--content-muted);
+    font-size: 0.95rem;
+    font-weight: 500;
+    padding: 0.35rem 0.75rem;
+    border-radius: var(--radius-sm);
+}
+
+.site-nav a:hover,
+.site-nav a[aria-current="page"] {
+    color: var(--base-content);
+    background: var(--neutral);
+    text-decoration: none;
+}
+
+.account {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-left: auto;
+}
+
+.account form {
+    margin: 0;
+}
+
+.user-name {
+    color: var(--content-muted);
+    font-size: 0.95rem;
+}
+
+/* ---------- Main column ---------- */
+
+.content {
+    max-width: var(--column-width);
+    margin: 0 auto;
+    padding: 2.5rem 1.5rem 4rem;
+}
+
+.muted {
+    color: var(--content-muted);
+}
+
+.panel {
+    background: var(--base-200);
+    border: 1px solid var(--neutral);
+    border-radius: var(--radius);
+    padding: 1.4rem 1.6rem;
+}
+
+.centered {
+    max-width: 32rem;
+    margin: 2rem auto 0;
+    text-align: center;
+}
+
+.notice {
+    border-left: 3px solid var(--primary);
+    background: color-mix(in srgb, var(--primary) 9%, var(--base-200));
+    border-radius: var(--radius-sm);
+    padding: 0.6rem 1rem;
+    text-align: left;
+}
+
+/* ---------- Buttons ---------- */
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.95rem;
+    line-height: 1.4;
+    padding: 0.55rem 1.3rem;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    cursor: pointer;
+}
+
+.btn:hover {
+    text-decoration: none;
+}
+
+.btn-primary {
+    background: var(--primary);
+    color: var(--primary-content);
+}
+
+.btn-primary:hover {
+    background: color-mix(in srgb, var(--primary) 88%, white);
+}
+
+.btn-ghost {
+    background: transparent;
+    color: var(--base-content);
+    border-color: var(--neutral-strong);
+}
+
+.btn-ghost:hover {
+    border-color: var(--primary);
+    background: var(--neutral);
+}
+
+.top-bar .btn {
+    padding: 0.3rem 0.9rem;
+}
+
+.btn:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+
+/* ---------- Narrow screens ---------- */
+
+@media (max-width: 40rem) {
+    .top-bar-inner {
+        padding: 0.5rem 1rem;
+    }
+
+    .content {
+        padding: 1.5rem 1rem 3rem;
+    }
+
+    h1 { font-size: 1.7rem; }
+}

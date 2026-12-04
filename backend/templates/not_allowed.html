@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block title %}Not allowed{% endblock %}
+
+{% block content %}
+<section class="panel centered">
+    <h1>Not allowed</h1>
+    <p>
+        The GitHub account <strong>{{ login }}</strong> is not allowed to use
+        this server. Ask the server's operator to add it, or sign in with
+        another account.
+    </p>
+    <a class="btn btn-ghost" href="/">Back to sign-in</a>
+</section>
+{% endblock %}
