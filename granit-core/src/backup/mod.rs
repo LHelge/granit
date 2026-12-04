@@ -13,15 +13,17 @@
 //! `set_backup_passphrase`, `has_backup_key`, `backup_cave_name`), the
 //! [`OperationGuard`] that keeps backups and restores from overlapping, the
 //! request and result types, and [`BackupCaveName`], which tells the open
-//! cave's snapshots from other caves' on the same backend. Packing (`archive`), encryption (`crypto`), unpacking
-//! (`restore`), the backend client (`client`) and the flows themselves
-//! (`run`) are private steps behind them.
+//! cave's snapshots from other caves' on the same backend. Packing
+//! (`archive`), encryption (`crypto`), the encrypted archive in a temporary
+//! file (`sealed`), unpacking (`restore`), the backend client (`client`) and
+//! the flows themselves (`run`) are private steps behind them.
 
 mod archive;
 mod client;
 mod crypto;
 mod restore;
 mod run;
+mod sealed;
 
 use std::path::{Path, PathBuf};
 
@@ -69,6 +71,18 @@ pub enum BackupError {
     NoStagingDir(PathBuf),
     #[error("Cannot restore: a folder from an earlier restore is in the way at {}", .0.display())]
     StagingExists(PathBuf),
+    #[error("{} changed while the cave was being backed up — try again", .0.display())]
+    ChangedDuringBackup(PathBuf),
+    #[error(
+        "The cave is too large to back up: its encrypted archive is {:.2} GiB, and the backup server takes at most {} GiB",
+        *.size as f64 / sealed::GIB as f64,
+        sealed::MAX_ARCHIVE_BYTES / sealed::GIB
+    )]
+    TooLarge { size: u64 },
+    #[error("Not enough free space in the temporary folder for the backup archive")]
+    NoTempSpace,
+    #[error("The upload stopped making progress — check the connection to the backup server and try again")]
+    UploadStalled,
     #[error("I/O error: {0}")]
     Io(#[source] std::io::Error),
     #[error("The backup task failed: {0}")]
