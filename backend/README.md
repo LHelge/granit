@@ -154,6 +154,23 @@ S3-compatible store. Nothing is migrated from them: a new server starts
 with an empty catalog, so keys are created again (on the Keys page) and
 caves back up anew.
 
+## Stopping the server
+
+On SIGTERM (`docker stop`, `podman stop`, a hoster deploy) or SIGINT
+(Ctrl-C) the server stops accepting connections, closes idle ones, and
+gives the requests in flight up to 8 seconds to finish. Then it closes the
+catalog and exits with status 0, and the log says how the stop went. A
+second signal ends the wait at once. The container's stop timeout must be
+longer than those 8 seconds, so it is not killed before the catalog is
+closed: Docker's and Podman's default of 10 seconds is, and the hoster
+stack sets 15.
+
+An upload or a download still running when the wait ends is cut: the
+desktop app reports the backup or restore as failed, and backing up again
+(or restoring again) once the server is back sends it anew. A cut upload
+never leaves a partial archive; what it had written in `tmp/` is removed
+when the server exits, or at the next start if it was killed.
+
 ## Behind a reverse proxy
 
 The server speaks plain HTTP. Whenever it is reachable from outside your
@@ -173,8 +190,11 @@ The project's own server, `https://backup.granit.lhelge.se`, runs on the
 [hoster](https://docs.hoster.lhelge.se) instance at `https://hoster.lhelge.se`
 as the stack `granit-backup`, described by
 [`backup.stack.toml`](backup.stack.toml): one service on the image, one
-volume at `/data`, a route to port 8080, and `update = "stop-first"`, since
-the SQLite catalog takes one writer. Setting it up is done once, by hand:
+volume at `/data`, a route to port 8080, `update = "stop-first"`, since
+the SQLite catalog takes one writer, and a `stop_timeout` above the
+server's grace period ([Stopping the server](#stopping-the-server)), so a
+deploy is an outage of at most a few seconds when no transfer is running.
+Setting it up is done once, by hand:
 
 1. **DNS**: point `backup.granit.lhelge.se` at the hoster host; hoster
    serves routed hosts over HTTPS only.
