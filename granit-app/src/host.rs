@@ -61,8 +61,10 @@ pub struct HostOptions {
     /// Whether presenting a note opens its slides in the system browser
     /// ([`crate::present_ops`]). `false` still presents and returns the URL.
     pub open_browser: bool,
-    /// The disk-backed folder a backup stages its encrypted archive in
-    /// (`CoreState::backup_now`). `None` uses the system temp folder.
+    /// The disk-backed folder a backup stages its encrypted archive in, and
+    /// a restore (the disaster restore too) downloads it into
+    /// (`CoreState::backup_now`, `CoreState::restore_backup`). `None` uses
+    /// the system temp folder.
     pub backup_spool: Option<PathBuf>,
 }
 
@@ -197,7 +199,7 @@ impl Host {
         Self::get(cx).options.open_browser
     }
 
-    /// Where a backup stages its encrypted archive
+    /// Where a backup stages, and a restore downloads, the encrypted archive
     /// ([`HostOptions::backup_spool`]).
     pub fn backup_spool(cx: &App) -> Option<PathBuf> {
         Self::get(cx).options.backup_spool.clone()

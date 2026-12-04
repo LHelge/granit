@@ -45,8 +45,8 @@ impl Running {
             Running::Backup(BackupStage::Packing) => "Packing and encrypting cave…",
             Running::Backup(BackupStage::Uploading) => "Uploading…",
             Running::Restore(RestoreStage::Downloading) => "Downloading…",
-            Running::Restore(RestoreStage::Decrypting) => "Decrypting…",
-            Running::Restore(RestoreStage::Unpacking) => "Unpacking…",
+            Running::Restore(RestoreStage::Decrypting) => "Unlocking archive…",
+            Running::Restore(RestoreStage::Unpacking) => "Decrypting and unpacking…",
         }
     }
 }
@@ -261,6 +261,7 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
         return fail(err, cx);
     }
     let core = Host::core(cx);
+    let spool = Host::backup_spool(cx);
     let ticket = match core.backup_guard().start() {
         Ok(ticket) => ticket,
         Err(err) => return fail(err.into(), cx),
@@ -269,7 +270,7 @@ pub fn restore(request: RestoreRequest, cx: &mut App) -> Task<RestoreOutcome> {
         Running::Restore(RestoreStage::Downloading),
         Running::Restore,
         move |progress| async move {
-            let result = core.restore_backup(&ticket, request, progress).await;
+            let result = core.restore_backup(&ticket, request, spool, progress).await;
             drop(ticket);
             result
         },

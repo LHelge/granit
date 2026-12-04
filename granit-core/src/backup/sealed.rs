@@ -8,17 +8,9 @@
 //! ciphertext as it is written, so memory holds the compressor's window and
 //! one chunk whatever the size of the cave.
 //!
-//! The temporary file holds ciphertext only and lives in a spool folder the
-//! host names (the app's cache folder, created if missing), never in the
-//! cave, where the next backup would pack it and anything syncing the cave
-//! would copy it. The host's folder is on disk; the system temp folder,
-//! the fallback when the host names none or the folder cannot be created,
-//! is a RAM-backed tmpfs on many Linux systems, which would put the whole
-//! archive back in memory. The file has no name: it is created already
-//! unlinked (on Windows, deleted when closed) and, on Unix, readable by its
-//! owner only. It is gone once its last handle closes: when the upload is
-//! done, when the backup fails or is dropped, and when the app quits
-//! mid-way.
+//! The temporary file holds ciphertext only, has no name, and lives in the
+//! host's spool folder (`super::spool`, which says why); it is gone once the
+//! upload is done, the backup fails or is dropped, or the app quits.
 //!
 //! An archive over [`MAX_ARCHIVE_BYTES`] is refused with its size, before
 //! the server is told about it. Past the limit, the rest of the ciphertext
@@ -27,13 +19,13 @@
 
 use std::fs::File;
 use std::io::{self, Seek, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use sha2::{Digest, Sha256};
 
-use super::archive;
 use super::crypto::{CachedKey, EncryptingWriter};
-use super::BackupError;
+use super::spool::{self, out_of_space};
+use super::{archive, BackupError};
 
 /// One gibibyte.
 pub(crate) const GIB: u64 = 1024 * 1024 * 1024;
@@ -70,7 +62,7 @@ impl SealedArchive {
         spool: Option<&Path>,
         limit: u64,
     ) -> Result<Self, BackupError> {
-        let file = private_temp_file(&spool_dir(spool)).map_err(|err| out_of_space(err.into()))?;
+        let file = spool::temp_file(spool)?;
         let (mut file, size, sha256_hex) = seal_into(cave_root, key, file, limit)?;
         file.rewind()?;
         Ok(Self {
@@ -97,37 +89,6 @@ impl SealedArchive {
     }
 }
 
-/// The folder the temporary file goes in: `spool`, created if missing, or
-/// the system temp folder when there is none or it cannot be created.
-fn spool_dir(spool: Option<&Path>) -> PathBuf {
-    match spool {
-        Some(dir) => match std::fs::create_dir_all(dir) {
-            Ok(()) => dir.to_path_buf(),
-            Err(err) => {
-                log::warn!(
-                    "Cannot create the backup spool folder {}, using the temp folder: {err}",
-                    dir.display()
-                );
-                std::env::temp_dir()
-            }
-        },
-        None => std::env::temp_dir(),
-    }
-}
-
-/// An unnamed file in `dir`, on Unix readable by its owner only before
-/// anything is written to it. Linux creates it with the usual mode
-/// (`O_TMPFILE`), hence the explicit change.
-fn private_temp_file(dir: &Path) -> io::Result<File> {
-    let file = tempfile::tempfile_in(dir)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-    }
-    Ok(file)
-}
-
 /// Pack and encrypt the cave into `out`, which gets the archive's first
 /// `limit` bytes; hand `out` back with the archive's size and SHA-256.
 /// Fails as [`BackupError::TooLarge`] past `limit`, and as
@@ -152,23 +113,6 @@ fn seal_into<W: Write>(
         return Err(BackupError::TooLarge { size: sink.size });
     }
     Ok((sink.inner, sink.size, hex::encode(sink.hasher.finalize())))
-}
-
-/// A full disk or quota, while the temporary file is written, as the error
-/// that says so; every other error as it is. A free function: it maps the
-/// result of the whole sealing step, which no type owns.
-fn out_of_space(err: BackupError) -> BackupError {
-    match &err {
-        BackupError::Io(io)
-            if matches!(
-                io.kind(),
-                io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
-            ) =>
-        {
-            BackupError::NoTempSpace
-        }
-        _ => err,
-    }
 }
 
 /// Where the ciphertext goes: counted and hashed on its way into `inner`,
@@ -260,24 +204,6 @@ mod tests {
     }
 
     #[test]
-    fn a_spool_folder_that_cannot_be_created_falls_back_to_the_temp_folder() {
-        let cave = cave_with_noise(1024);
-        let parent = tempfile::tempdir().unwrap();
-        let blocker = parent.path().join("not-a-folder");
-        std::fs::write(&blocker, "a file").unwrap();
-        let spool = blocker.join("backup");
-        assert_eq!(spool_dir(Some(&spool)), std::env::temp_dir());
-        let archive =
-            SealedArchive::create(cave.path(), &fast_key(PASSPHRASE), Some(&spool)).unwrap();
-        assert!(archive.size() > 0);
-    }
-
-    #[test]
-    fn without_a_spool_folder_the_temp_folder_is_used() {
-        assert_eq!(spool_dir(None), std::env::temp_dir());
-    }
-
-    #[test]
     fn the_archive_reaches_its_file_while_the_cave_is_still_being_read() {
         let cave = cave_with_noise(4 * 1024 * 1024);
         let last = cave.path().join("z.md");
@@ -321,17 +247,6 @@ mod tests {
             archive_paths(&bytes),
             BTreeSet::from([PathBuf::from("a.bin"), PathBuf::from("z.md")])
         );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_temporary_file_is_private_and_has_no_name() {
-        use std::os::unix::fs::MetadataExt;
-        let cave = cave_with_noise(1024);
-        let file = sealed(cave.path()).into_file();
-        let meta = file.metadata().unwrap();
-        assert_eq!(meta.mode() & 0o777, 0o600);
-        assert_eq!(meta.nlink(), 0, "no folder holds it: closing it removes it");
     }
 
     #[test]
