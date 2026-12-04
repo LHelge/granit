@@ -20,6 +20,10 @@ stop_timeout = "15s"
 [services.server.env]
 PUBLIC_ORIGIN = "https://backup.granit.lhelge.se"
 GITHUB_ALLOWED_USERS = "LHelge"
+# Keep the newest 12 complete snapshots of each cave, about three months of weekly backups;
+# older ones are deleted when the cave's next backup completes. Bounds the volume at 12 times
+# the size of each cave. Lowering it takes effect at each cave's next backup.
+RETENTION_KEEP = "12"
 
 [services.server.secrets]
 GITHUB_CLIENT_ID = "granit-backup/github-client-id"

@@ -81,7 +81,14 @@ The web UI's **Backups** page (`/backups`) lists the signed-in user's
 snapshots, grouped by cave (the cave with the newest snapshot first, each
 cave's snapshots newest first), with date (UTC), size, the name of the key
 that created each one and whether it is complete or still pending, and above
-them the number of snapshots and their total size. A snapshot can be deleted
+them the number of snapshots and their total size, followed by the retention
+policy in one sentence ("The newest N backups of each cave are kept." with
+`RETENTION_KEEP`, "Only the newest backup of each cave is kept." when it is
+1, "Backups are kept until you delete them." without). With a policy set,
+each cave's heading counts its complete snapshots against it, e.g. "2 of 12
+kept"; a cave over a lowered limit shows its real count, e.g. "15 of 12
+kept", until its next backup prunes it, and after the server's clock was set
+back a cave can show one over (see [Retention](#retention)). A snapshot can be deleted
 there, after a confirmation, pending ones included: this removes its record
 and its archive exactly as `DELETE /api/v1/backups/{id}` does, so it frees
 the space on the server. There is no download or restore in the browser;
@@ -214,7 +221,8 @@ The project's own server, `https://backup.granit.lhelge.se`, runs on the
 [hoster](https://docs.hoster.lhelge.se) instance at `https://hoster.lhelge.se`
 as the stack `granit-backup`, described by
 [`backup.stack.toml`](backup.stack.toml): one service on the image, one
-volume at `/data`, a route to port 8080, `update = "stop-first"`, since
+volume at `/data`, a route to port 8080, `RETENTION_KEEP = "12"` (about
+three months of weekly backups per cave), `update = "stop-first"`, since
 the SQLite catalog takes one writer, and a `stop_timeout` above the
 server's grace period ([Stopping the server](#stopping-the-server)), so a
 deploy is an outage of at most a few seconds when no transfer is running.

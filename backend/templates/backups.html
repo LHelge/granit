@@ -20,8 +20,9 @@
         with this server's address, in Granit under
         <strong>Settings → Backup</strong>.
     </p>
+    <p class="muted small summary">{{ policy }}</p>
     {%- else %}
-    <p class="muted small summary">{{ totals }}</p>
+    <p class="muted small summary">{{ totals }}. {{ policy }}</p>
     <div class="table-wrap">
         <table class="table">
             <thead>
@@ -37,7 +38,10 @@
             <tbody>
                 <tr class="cave">
                     <th scope="rowgroup" colspan="5">
-                        {{ cave.name }} <span class="muted">· {{ cave.totals }}</span>
+                        {{ cave.name }} <span class="muted">· {{ cave.totals }}
+                        {%- if let Some(kept) = cave.kept %} · <span title="Complete snapshots of this cave, out of the {{ kept.keep }} the server keeps; pending uploads do not count.">{{ kept }}</span>
+                        {%- endif -%}
+                        </span>
                     </th>
                 </tr>
                 {%- for snapshot in cave.snapshots %}
