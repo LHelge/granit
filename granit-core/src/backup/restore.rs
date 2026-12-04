@@ -119,7 +119,7 @@ mod tests {
         std::fs::create_dir_all(root.join("empty-folder")).unwrap();
         std::fs::write(root.join("note.md"), "# A note\n").unwrap();
         std::fs::write(root.join(".granit/config.yml"), "theme: default\n").unwrap();
-        let archive = pack_cave(root).unwrap();
+        let archive = pack_cave(root, Vec::new()).unwrap();
         (dir, archive)
     }
 

@@ -61,6 +61,9 @@ pub struct HostOptions {
     /// Whether presenting a note opens its slides in the system browser
     /// ([`crate::present_ops`]). `false` still presents and returns the URL.
     pub open_browser: bool,
+    /// The disk-backed folder a backup stages its encrypted archive in
+    /// (`CoreState::backup_now`). `None` uses the system temp folder.
+    pub backup_spool: Option<PathBuf>,
 }
 
 impl HostOptions {
@@ -75,8 +78,17 @@ impl HostOptions {
             check_for_updates: true,
             save_conversation: true,
             open_browser: true,
+            backup_spool: default_backup_spool(),
         }
     }
+}
+
+/// Backups stage their encrypted archive in `<cache dir>/se.lhelge.granit/
+/// backup`: on disk, where the system temp folder may be a RAM-backed
+/// tmpfs (as on many Linux systems), which would hold the whole archive in
+/// memory. `None` when the platform has no cache folder.
+fn default_backup_spool() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join(APP_ID).join("backup"))
 }
 
 /// The store `store` finds when the cave is to be remembered, else none, so
@@ -183,6 +195,12 @@ impl Host {
     /// ([`HostOptions::open_browser`]).
     pub fn opens_browser(cx: &App) -> bool {
         Self::get(cx).options.open_browser
+    }
+
+    /// Where a backup stages its encrypted archive
+    /// ([`HostOptions::backup_spool`]).
+    pub fn backup_spool(cx: &App) -> Option<PathBuf> {
+        Self::get(cx).options.backup_spool.clone()
     }
 
     /// The path of the open cave.

@@ -42,8 +42,7 @@ impl Running {
     /// The stage, for a progress line.
     pub fn label(self) -> &'static str {
         match self {
-            Running::Backup(BackupStage::Packing) => "Packing cave…",
-            Running::Backup(BackupStage::Encrypting) => "Encrypting…",
+            Running::Backup(BackupStage::Packing) => "Packing and encrypting cave…",
             Running::Backup(BackupStage::Uploading) => "Uploading…",
             Running::Restore(RestoreStage::Downloading) => "Downloading…",
             Running::Restore(RestoreStage::Decrypting) => "Decrypting…",
@@ -187,6 +186,7 @@ pub fn backup_now(cx: &mut App) {
         return;
     }
     let core = Host::core(cx);
+    let spool = Host::backup_spool(cx);
     let ticket = match core.backup_guard().start() {
         Ok(ticket) => ticket,
         Err(err) => {
@@ -198,7 +198,7 @@ pub fn backup_now(cx: &mut App) {
         Running::Backup(BackupStage::Packing),
         Running::Backup,
         move |progress| async move {
-            let result = core.backup_now(&ticket, progress).await;
+            let result = core.backup_now(&ticket, spool, progress).await;
             drop(ticket);
             result
         },

@@ -68,7 +68,7 @@ const CHUNK_LEN: usize = 64 * 1024;
 /// The Poly1305 tag that sealing adds to every chunk.
 const TAG_LEN: usize = 16;
 /// A full chunk as it is stored.
-const SEALED_CHUNK_LEN: usize = CHUNK_LEN + TAG_LEN;
+pub(crate) const SEALED_CHUNK_LEN: usize = CHUNK_LEN + TAG_LEN;
 
 type ChunkEncryptor = EncryptorBE32<XChaCha20Poly1305>;
 type ChunkDecryptor = DecryptorBE32<XChaCha20Poly1305>;
@@ -1090,7 +1090,7 @@ mod tests {
         std::fs::write(cave.path().join(".granit/config.yml"), "theme: default\n").unwrap();
 
         let cached = fast_key(PASSPHRASE);
-        let packed = super::super::archive::pack_cave(cave.path()).unwrap();
+        let packed = super::super::archive::pack_cave(cave.path(), Vec::new()).unwrap();
         let container = cached.encrypt(&packed).unwrap();
 
         // Fresh-machine path: passphrase only, restore into a new directory.
