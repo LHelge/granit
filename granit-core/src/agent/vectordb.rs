@@ -730,7 +730,7 @@ fn load_model_hf(
     models_dir: &Path,
 ) -> Result<fastembed::TextEmbedding, VectorIndexError> {
     let model_enum = parse_model_name(name)?;
-    let init_options = fastembed::InitOptions::new(model_enum)
+    let init_options = fastembed::TextInitOptions::new(model_enum)
         .with_cache_dir(models_dir.to_path_buf())
         .with_show_download_progress(false);
     Ok(fastembed::TextEmbedding::try_new(init_options)?)

@@ -18,9 +18,9 @@ name = "granit"
 path = "src/main.rs"
 
 [dependencies]
-# One gpui-pre for every GPUI crate: gpui-kit 0.10 pins =0.3.12.
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui-kit = { version = "0.10", features = [
+# One gpui-pre for every GPUI crate: gpui-kit 0.13 pins =0.3.16.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui-kit = { version = "0.13", features = [
     "tree-sitter-bash",
     "tree-sitter-javascript",
     "tree-sitter-python",
@@ -29,27 +29,28 @@ gpui-kit = { version = "0.10", features = [
     "tree-sitter-typescript",
     "tree-sitter-yaml",
 ] }
-# The live-preview note editor. 0.11.8 is the first release with the
-# stale-layout input fix and the cached line starts.
-zorite-editor = "0.11.8"
+# The live-preview note editor. 0.11.9 is the first release with the
+# diagnostic and link-hover styles, inline markup in headings and aliased
+# wiki-link labels; 0.11.10 the first on gpui-pre 0.3.16.
+zorite-editor = "0.11.12"
 # Only for the type of the editor's hovered link (`LinkHit`); the version
 # zorite-editor uses, without its view.
-zorite-markdown = { version = "0.10.2", default-features = false }
+zorite-markdown = { version = "0.10.3", default-features = false }
 granit-core = { path = "../granit-core" }
 granit-types = { path = "../granit-types" }
 icondata_core = "0.1.0"
 icondata_lu = "0.1.0"
-tokio = { version = "1.53.1", features = ["rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "sync", "time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "2.0.20"
-dirs = "6"
+thiserror = "2.0.21"
+dirs = "7"
 log = "0.4"
 env_logger = "0.11"
 # HTML on the clipboard ("Copy note"), which GPUI's clipboard cannot hold,
 # with Wayland support, and the fallback for a pasted image GPUI's
 # clipboard did not read (`image-data`).
-arboard = { version = "3.6", default-features = false, features = [
+arboard = { version = "3.7", default-features = false, features = [
     "image-data",
     "wayland-data-control",
 ] }
@@ -59,12 +60,12 @@ arboard = { version = "3.6", default-features = false, features = [
 image = { version = "0.25", default-features = false, features = ["bmp", "ico", "png", "pnm", "tiff"] }
 
 [dev-dependencies]
-gpui = { package = "gpui-pre", version = "=0.3.12", features = ["test-support"] }
-gpui-kit = { version = "0.10", features = ["test-support"] }
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
+gpui-kit = { version = "0.13", features = ["test-support"] }
 tempfile = "3.27.0"
 # rig's scripted completion model, for chat replies whose tools really run
 # (the delete approval) without a provider.
-rig-agent = { version = "0.47.1", features = ["test-utils"] }
+rig-agent = { version = "0.47.2", features = ["test-utils"] }
 
 # Embeds the icon in the Windows executable (`build.rs`).
 [target.'cfg(windows)'.build-dependencies]

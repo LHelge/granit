@@ -26,9 +26,9 @@ use std::time::Duration;
 
 use axum::body::Body;
 use chrono::{DateTime, SubsecRound, Utc};
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use http_body_util::BodyExt;
-use rand::RngCore;
+use rand::Rng;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;

@@ -335,6 +335,11 @@ impl Cave {
     /// existing folder of that name in another case (`same_folder`) is
     /// used as it is spelled on disk; created when missing; never outside
     /// the cave) or the note's own directory.
+    ///
+    /// The spelling comes from listing the cave's folders, not from asking
+    /// the disk whether the path exists: a case-insensitive disk (macOS,
+    /// Windows) finds `Pictures` under `pictures` too, and a link written
+    /// with that spelling breaks once the cave is on a case-sensitive one.
     fn image_dir(
         &self,
         slug: &str,
@@ -343,14 +348,16 @@ impl Cave {
         match images_folder {
             Some(folder) => {
                 validate_folder_path(Path::new(folder))?;
-                let folder = if self.path.join(folder).is_dir() {
-                    folder.to_string()
-                } else {
-                    self.list_folders()?
-                        .into_iter()
-                        .find(|existing| super::same_folder(existing, folder))
-                        .unwrap_or_else(|| folder.to_string())
-                };
+                let folders = self.list_folders()?;
+                let folder = folders
+                    .iter()
+                    .find(|existing| *existing == folder)
+                    .or_else(|| {
+                        folders
+                            .iter()
+                            .find(|existing| super::same_folder(existing, folder))
+                    })
+                    .map_or_else(|| folder.to_string(), String::clone);
                 let folder = folder.as_str();
                 let dir = self.path.join(folder);
                 self.check_containment(&dir)?;

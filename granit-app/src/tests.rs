@@ -40,12 +40,13 @@ impl App {
     /// Start the app with `options`, open the main window for `startup` and
     /// let everything settle.
     pub fn start(options: HostOptions, startup: StartupCave, cx: &mut TestAppContext) -> Self {
-        let (window, workspace) = cx.update(|cx| {
+        let opening = cx.update(|cx| {
             gpui_kit::init(cx);
             Host::init(options, cx);
             crate::workspace::bind_keys(cx);
-            open_main_window(startup, cx).unwrap()
+            open_main_window(startup, cx)
         });
+        let (window, workspace) = cx.foreground_executor().block_test(opening).unwrap();
         cx.run_until_parked();
         Self { window, workspace }
     }
@@ -299,7 +300,8 @@ fn first_run_asks_for_a_cave_and_opens_the_picked_folder(cx: &mut TestAppContext
     });
     assert_eq!(startup, StartupCave::Pick, "nothing is remembered yet");
 
-    let (_, workspace) = cx.update(|cx| open_main_window(startup, cx).unwrap());
+    let opening = cx.update(|cx| open_main_window(startup, cx));
+    let (_, workspace) = cx.foreground_executor().block_test(opening).unwrap();
     cx.run_until_parked();
     assert!(cx.did_prompt_for_paths(), "the folder picker is shown");
     let picked = dir.path().to_path_buf();

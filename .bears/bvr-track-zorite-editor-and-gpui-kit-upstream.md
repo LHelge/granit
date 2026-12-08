@@ -1,10 +1,10 @@
 ---
 id: bvr
 title: Track zorite-editor and GPUI Kit upstream
-status: open
+status: done
 priority: P3
 created: "2026-11-26T21:10:43.332797Z"
-updated: "2026-11-28T21:10:58.941803721Z"
+updated: "2026-12-08T18:46:07.322401Z"
 tags:
   - gpui
   - port

@@ -17,7 +17,7 @@ use axum::http::request::Parts;
 use axum::http::HeaderMap;
 use base64::Engine;
 use chrono::{DateTime, SubsecRound, Utc};
-use rand::RngCore;
+use rand::Rng;
 use sqlx::SqlitePool;
 
 use super::cookie;

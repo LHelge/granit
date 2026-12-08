@@ -155,7 +155,7 @@ mod tests {
     /// A cave of `random` bytes of noise in `a.bin`, which zstd cannot
     /// shrink, and a note after it, `z.md`.
     fn cave_with_noise(random: usize) -> tempfile::TempDir {
-        use rand::RngCore;
+        use rand::Rng;
         let dir = tempfile::tempdir().unwrap();
         let mut bytes = vec![0u8; random];
         rand::rng().fill_bytes(&mut bytes);
