@@ -39,17 +39,78 @@ jobs:
   # Publish the backup server as a container image and deploy it to hoster
   # (stack file: backend/backup.stack.toml). Runs alongside the desktop
   # builds (both gate on the same CI check) but is independent of them:
-  # nothing needs this job, so a failed image push or deploy does not hold
+  # nothing needs these jobs, so a failed image push or deploy does not hold
   # back the desktop release, and vice versa. The Dockerfile expects the
   # repository root as build context because granit-server depends on the
   # granit-api path crate. Only on a tag push, and the stack's [deploy] rule
   # allows only this repository's v* tags from the `production` environment,
   # so a manual run from a branch neither pushes nor deploys.
-  backend-image:
+  #
+  # The image is multi-arch: hoster runs on arm64 and self-hosters on either.
+  # Each architecture is built natively on a runner of its own (emulating a
+  # Rust build under QEMU is far too slow, and aws-lc-sys makes
+  # cross-compiling in the Dockerfile fragile) and pushed by digest only;
+  # backend-image then joins the two into one tagged manifest list.
+  backend-build:
     needs: check
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write   # push to ghcr with GITHUB_TOKEN
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # No tag: backend-image tags the manifest list that joins both.
+      - name: Build and push by digest
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: backend/Dockerfile
+          platforms: ${{ matrix.platform }}
+          outputs: type=image,name=ghcr.io/lhelge/granit-server,push-by-digest=true,name-canonical=true,push=true
+          # No attestation manifest: it shows up as a confusing extra
+          # "unknown/unknown" entry on the GHCR package page.
+          provenance: false
+
+      - name: Save the digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: server-digest-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  backend-image:
+    needs: backend-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment:
       name: production
       url: https://backup.granit.lhelge.se
@@ -57,9 +118,20 @@ jobs:
       contents: read
       packages: write   # push to ghcr with GITHUB_TOKEN
       id-token: write   # request an OIDC token for hoster
+    env:
+      SERVER_IMAGE: ghcr.io/lhelge/granit-server
 
     steps:
       - uses: actions/checkout@v6
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: server-digest-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
@@ -75,26 +147,28 @@ jobs:
         id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/lhelge/granit-server
+          images: ${{ env.SERVER_IMAGE }}
           flavor: latest=false
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
 
-      - name: Build and push
+      # The manifest list's own digest is what hoster pulls; the host's
+      # container runtime picks its architecture's image from it.
+      - name: Create and push the manifest list
         id: push
-        uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: backend/Dockerfile
-          push: true
-          platforms: linux/amd64   # the VPS's architecture
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          # No attestation manifest: it shows up as a confusing extra
-          # "unknown/unknown" entry on the GHCR package page.
-          provenance: false
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$SERVER_IMAGE@sha256:%s " *)
+          docker buildx imagetools inspect "$SERVER_IMAGE:$VERSION"
+          digest=$(docker buildx imagetools inspect "$SERVER_IMAGE:$VERSION" --format '{{json .Manifest}}' | jq -r .digest)
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
 
       # A pre-release is pushed but not deployed, as its desktop release
       # stays a draft and the docs stay as they are. 202: deployment
@@ -534,6 +608,10 @@ jobs:
           config: docs/aphid.toml
           output: docs/dist
 
+      # The default docker driver cannot build more than one platform.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v3
         with:
@@ -558,7 +636,10 @@ jobs:
         with:
           context: docs
           push: true
-          platforms: linux/amd64   # the VPS's architecture
+          # hoster runs on arm64; amd64 too, for anyone running the image
+          # elsewhere. The Dockerfile only copies files, so building the
+          # arm64 image on this amd64 runner needs no emulation.
+          platforms: linux/amd64,linux/arm64
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false

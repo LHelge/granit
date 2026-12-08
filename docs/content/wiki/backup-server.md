@@ -26,13 +26,13 @@ The app uploads and downloads archives through links the server hands out: each 
 for 15 minutes, for one snapshot, and for either uploading or downloading.
 
 The image is published to the GitHub Container Registry with every Granit release,
-tagged with the release version and `latest`. The `backend/` directory of the
-[Granit repository](https://github.com/LHelge/granit) has the `Dockerfile` if you prefer
-to build it from source.
+tagged with the release version and `latest`, for both x86_64 and arm64 hosts. The
+`backend/` directory of the [Granit repository](https://github.com/LHelge/granit) has the
+`Dockerfile` if you prefer to build it from source.
 
 # Prerequisites
 
-- A host with Docker or Podman.
+- A host with Docker or Podman, x86_64 or arm64.
 - For anything beyond a local trial, a DNS name pointing at the host and a reverse proxy
   that serves HTTPS (Caddy, Traefik, nginx and the like). The server itself speaks plain
   HTTP.
