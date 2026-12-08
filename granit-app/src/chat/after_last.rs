@@ -73,14 +73,6 @@ impl AfterLast {
     }
 }
 
-impl IntoElement for AfterLast {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl Element for AfterLast {
     type RequestLayoutState = ();
     type PrepaintState = ();

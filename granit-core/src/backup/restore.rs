@@ -272,7 +272,7 @@ mod tests {
     /// A container of a cave of incompressible noise spanning many chunks,
     /// whose last file is a note.
     fn large_container() -> Vec<u8> {
-        use rand::RngCore;
+        use rand::Rng;
         let cave = tempfile::tempdir().unwrap();
         let mut noise = vec![0u8; 8 * SEALED_CHUNK_LEN];
         rand::rng().fill_bytes(&mut noise);

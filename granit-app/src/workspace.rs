@@ -1861,11 +1861,13 @@ pub fn quit(cx: &mut App) {
 
 /// Open the main window with the Catppuccin theme installed and a
 /// [`Workspace`] as its content (inside GPUI Kit's root, which hosts menus
-/// and popovers). Call after [`Host::init`].
+/// and popovers). Call after [`Host::init`]. The window opens
+/// asynchronously: the task resolves once it is open, and dropping it
+/// cancels the request.
 pub fn open_main_window(
     startup: StartupCave,
     cx: &mut App,
-) -> gpui::Result<(gpui::AnyWindowHandle, Entity<Workspace>)> {
+) -> gpui::Task<gpui::Result<(gpui::AnyWindowHandle, Entity<Workspace>)>> {
     let options = gpui::WindowOptions {
         window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::centered(
             None,

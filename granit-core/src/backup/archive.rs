@@ -274,7 +274,7 @@ mod tests {
     /// A cave of one large file of random bytes, `a.bin`, which zstd
     /// cannot shrink, and a note after it, `z.md`.
     fn cave_with_a_large_file() -> tempfile::TempDir {
-        use rand::RngCore;
+        use rand::Rng;
         let dir = tempfile::tempdir().unwrap();
         let mut bytes = vec![0u8; 4 * 1024 * 1024];
         rand::rng().fill_bytes(&mut bytes);

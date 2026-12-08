@@ -634,7 +634,7 @@ mod tests {
 
     /// `len` random bytes, which zstd cannot shrink.
     fn noise(len: usize) -> Vec<u8> {
-        use rand::RngCore;
+        use rand::Rng;
         let mut bytes = vec![0u8; len];
         rand::rng().fill_bytes(&mut bytes);
         bytes
@@ -729,7 +729,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_cave_of_many_chunks_restores_byte_for_byte() {
-        use rand::RngCore;
+        use rand::Rng;
         let parent = tempfile::tempdir().unwrap();
         let (root, state) = open_cave(parent.path(), "large", "# Large\n");
         // Noise does not compress, so the archive spans dozens of chunks.

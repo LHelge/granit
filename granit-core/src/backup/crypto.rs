@@ -47,12 +47,12 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use aead_stream::{DecryptorBE32, EncryptorBE32};
 use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
-use chacha20poly1305::aead::stream::{DecryptorBE32, EncryptorBE32};
 use chacha20poly1305::{KeyInit, XChaCha20Poly1305};
-use rand::RngCore;
+use rand::Rng;
 
 use super::BackupError;
 
@@ -1070,7 +1070,7 @@ mod tests {
         let nonce = header[17 + SALT_LEN..].to_vec();
         let ciphertext = XChaCha20Poly1305::new((&key.key).into())
             .encrypt(
-                XNonce::from_slice(&nonce),
+                &XNonce::try_from(nonce.as_slice()).unwrap(),
                 Payload {
                     msg: b"cave contents",
                     aad: &header,

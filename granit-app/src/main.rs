@@ -64,7 +64,7 @@ mod workspace;
 use std::path::PathBuf;
 
 use gpui::App;
-use log::warn;
+use log::{error, warn};
 
 use host::{Host, HostOptions};
 use workspace::StartupCave;
@@ -103,21 +103,31 @@ fn main() {
             .detach();
 
             let startup = startup_cave(cave_arg, cx);
-            #[expect(
-                clippy::expect_used,
-                reason = "without its main window the app has nothing to show: stop at start-up"
-            )]
-            let (window, _) =
-                workspace::open_main_window(startup, cx).expect("failed to open the main window");
-            cx.activate(true);
-            // The notes of the update this launch applied, then the
-            // background check for the next one.
-            if let Err(err) =
-                window.update(cx, |_, window, cx| updates::show_pending_notes(window, cx))
-            {
-                warn!("Could not show the release notes: {err}");
-            }
-            updates::check_on_start(cx);
+            let opening = workspace::open_main_window(startup, cx);
+            cx.spawn(async move |cx| {
+                let window = match opening.await {
+                    Ok((window, _)) => window,
+                    // Without its main window the app has nothing to show:
+                    // stop at start-up.
+                    Err(err) => {
+                        error!("Could not open the main window: {err}");
+                        cx.update(|cx| cx.quit());
+                        return;
+                    }
+                };
+                cx.update(|cx| {
+                    cx.activate(true);
+                    // The notes of the update this launch applied, then the
+                    // background check for the next one.
+                    if let Err(err) =
+                        window.update(cx, |_, window, cx| updates::show_pending_notes(window, cx))
+                    {
+                        warn!("Could not show the release notes: {err}");
+                    }
+                    updates::check_on_start(cx);
+                });
+            })
+            .detach();
         });
 }
 
