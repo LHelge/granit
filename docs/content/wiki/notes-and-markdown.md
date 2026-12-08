@@ -38,7 +38,7 @@ A header change saves the editor's pending edits first, then changes only its ow
 
 - **Structure** — `Enter` continues lists and task lists; on an empty item it ends the list. `Tab` and `Shift+Tab` indent and outdent list items, and move between cells in a table.
 - **Formatting** — `Cmd/Ctrl+B` bold, `Cmd/Ctrl+I` italic, `Cmd/Ctrl+U` underline, `Cmd/Ctrl+E` inline code, `Cmd/Ctrl+Shift+X` strikethrough, `Cmd/Ctrl+Shift+H` highlight, each toggled on the selection.
-- **Links and tasks** — `Cmd/Ctrl+K` wraps the selection as a wiki-link (a selected URL becomes a Markdown link instead) or inserts an empty `[[]]`. `Cmd/Ctrl+L` toggles the task checkbox on the current or selected lines, turning a plain list item into a task.
+- **Links and tasks** — `Cmd/Ctrl+K` wraps the selection as a wiki-link (a selected URL becomes a Markdown link instead) or inserts an empty `[[]]`. `Cmd/Ctrl+Shift+K` inserts a link to today's [[daily-notes|daily note]], `[[YYYY-MM-DD]]`, at the caret or in place of the selection. `Cmd/Ctrl+L` toggles the task checkbox on the current or selected lines, turning a plain list item into a task.
 - **Lines** — `Alt+Shift+Up` / `Alt+Shift+Down` move lines, `Cmd/Ctrl+Shift+D` duplicates them.
 - **Select next** — `Cmd/Ctrl+D` selects the word at the caret, then moves the selection to its next occurrence.
 - **Undo** — `Cmd/Ctrl+Z` undoes, `Cmd/Ctrl+Shift+Z` redoes.

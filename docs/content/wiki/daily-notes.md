@@ -14,6 +14,8 @@ Each cave has a configurable daily-note folder, `Daily` by default. New daily no
 
 The daily-note button at the top of the sidebar opens today's note if it already exists, or creates it if it does not. You never have to think about whether today's note exists yet — one action gets you to it either way.
 
+To mention today in another note, press `Cmd/Ctrl+Shift+K` in the editor: it inserts a link to today's note, `[[YYYY-MM-DD]]`, without creating the note (see [[wiki-links#writing-links]]).
+
 # Template seeding
 
 A new daily note can be seeded from a [[templates|template]]. Choose a daily-note template on the **Notes** page of the settings, and each freshly created daily note starts from that template's content — a heading layout, a task list, or whatever structure you want every day to begin with. The note takes the template's tags, icon and presentation as well; a daily note whose template sets no icon, or that has no template, gets the calendar icon. Existing daily notes are never overwritten; seeding applies only when the note is first created.

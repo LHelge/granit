@@ -34,6 +34,8 @@ Typing `[[` opens completion over everything linkable: note slugs, heading ancho
 
 `Cmd/Ctrl+K` wraps the current selection as a wiki-link directly, or inserts an empty `[[]]` when nothing is selected.
 
+`Cmd/Ctrl+Shift+K` inserts a link to today's [[daily-notes|daily note]] at the caret, or in place of the selection: `[[YYYY-MM-DD]]` with today's date. It only writes the link. If today's note does not exist yet, the link is a broken link (see below) until you click it or open today's note.
+
 # Following links {#following-links}
 
 A plain click on a link follows it: a wiki-link opens its note (with the heading at the top for an anchor target), and a web link (`http`, `https` or `mailto`) opens in your browser; a link with any other scheme, such as `file:`, does nothing. To edit a link instead, move the caret into it with the arrow keys; its Markdown shows while the caret is inside.

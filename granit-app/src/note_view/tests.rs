@@ -931,6 +931,53 @@ fn the_link_and_task_keys_edit_like_the_web_editor(cx: &mut TestAppContext) {
     assert_eq!(read(dir.path(), "sub/b.md"), "# B\n- [x] [[]]");
 }
 
+#[gpui::test]
+fn the_today_link_key_inserts_a_link_to_todays_daily_note(cx: &mut TestAppContext) {
+    let dir = fixture_cave();
+    let app = App::with_cave(dir.path(), cx);
+    open(&app, "b", cx);
+    focus_at_end(&app, cx);
+    type_text(&app, "on old", cx);
+    let typed = "# B\non old";
+    assert_eq!(text(&app, cx), typed);
+
+    // Over a selection: the link replaces it, the caret lands after it.
+    let today = granit_core::calendar::today_slug();
+    let old = offset_in(typed, "old");
+    update_view(&app, cx, |view, window, cx| {
+        view.select_range(old..typed.len(), window, cx)
+    });
+    keys(&app, super::TODAY_LINK_KEY, cx);
+    let linked = format!("# B\non [[{today}]]");
+    assert_eq!(text(&app, cx), linked);
+    assert_eq!(cursor(&app, cx), linked.len());
+    assert!(
+        completion_labels(&app, cx).is_none(),
+        "link completion stays closed"
+    );
+
+    // One undo step brings the selected text back.
+    keys(&app, "ctrl-z", cx);
+    assert_eq!(text(&app, cx), typed);
+
+    // At a bare caret it is inserted there.
+    focus_at(&app, old, cx);
+    keys(&app, super::TODAY_LINK_KEY, cx);
+    assert_eq!(text(&app, cx), format!("# B\non [[{today}]]old"));
+    assert_eq!(cursor(&app, cx), old + today.len() + 4);
+
+    // Only text: the daily note is not created.
+    flush(&app, cx);
+    assert_eq!(
+        read(dir.path(), "sub/b.md"),
+        format!("# B\non [[{today}]]old")
+    );
+    for folder in ["", "Daily/", "sub/"] {
+        let note = dir.path().join(format!("{folder}{today}.md"));
+        assert!(!note.exists(), "{note:?} was created");
+    }
+}
+
 // ── Find ────────────────────────────────────────────────────────────────
 
 #[gpui::test]

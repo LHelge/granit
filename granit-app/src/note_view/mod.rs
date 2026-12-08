@@ -94,6 +94,11 @@ gpui_kit::actions!(
         FindInNote,
         /// Wrap the selection as a link, or insert `[[]]`.
         InsertLink,
+        /// Insert a link to today's daily note.
+        ///
+        /// Puts `[[YYYY-MM-DD]]` at the caret, in place of the selection. The
+        /// note is not created, and link completion stays closed.
+        InsertTodayLink,
         /// Toggle the task checkbox of the selected lines.
         ToggleTask,
         /// Find next.
@@ -155,6 +160,13 @@ pub const FIND_KEY: &str = "ctrl-f";
 pub const INSERT_LINK_KEY: &str = "cmd-k";
 #[cfg(not(target_os = "macos"))]
 pub const INSERT_LINK_KEY: &str = "ctrl-k";
+
+/// Insert a link to today's daily note: [`INSERT_LINK_KEY`] with Shift, the
+/// link key's "today" variant. Free in zorite-editor and the workspace.
+#[cfg(target_os = "macos")]
+pub const TODAY_LINK_KEY: &str = "cmd-shift-k";
+#[cfg(not(target_os = "macos"))]
+pub const TODAY_LINK_KEY: &str = "ctrl-shift-k";
 
 /// Toggle a task checkbox (the web editor's `Mod-l`).
 #[cfg(target_os = "macos")]
@@ -230,6 +242,7 @@ pub fn bind_keys(cx: &mut App) {
         gpui::KeyBinding::new(FIND_NEXT_KEY, FindNext, context),
         gpui::KeyBinding::new(FIND_PREVIOUS_KEY, FindPrevious, context),
         gpui::KeyBinding::new(INSERT_LINK_KEY, InsertLink, context),
+        gpui::KeyBinding::new(TODAY_LINK_KEY, InsertTodayLink, context),
         gpui::KeyBinding::new(TOGGLE_TASK_KEY, ToggleTask, context),
         gpui::KeyBinding::new(SELECT_NEXT_KEY, SelectNext, Some(EDITOR_KEY_CONTEXT)),
         // No context: the workspace's root handles it, whatever has focus.
@@ -1460,6 +1473,7 @@ impl Render for NoteView {
                     .on_action(cx.listener(Self::on_find_next))
                     .on_action(cx.listener(Self::on_find_previous))
                     .on_action(cx.listener(Self::on_insert_link))
+                    .on_action(cx.listener(Self::on_insert_today_link))
                     .on_action(cx.listener(Self::on_toggle_task))
                     .on_action(cx.listener(Self::on_select_next))
                     // The editor passes `Paste` on when the clipboard holds

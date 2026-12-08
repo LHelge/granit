@@ -1,6 +1,7 @@
 //! The web editor's own shortcuts on top of zorite-editor's formatting
 //! keys: insert a link (`Mod-k`), toggle a task checkbox (`Mod-l`) and
-//! select the next occurrence (`Mod-d`). Bold, italic and the rest come with
+//! select the next occurrence (`Mod-d`); and one the web editor did not
+//! have, a link to today's daily note (`Mod-Shift-k`). Bold, italic and the rest come with
 //! the editor. Also "Copy note" as rich text.
 
 use std::ops::Range;
@@ -10,7 +11,7 @@ use gpui::{Context, EntityInputHandler, Window};
 use granit_core::markdown::Markdown;
 
 use super::wiki_links::byte_offset_from_utf16;
-use super::{InsertLink, NoteView, SelectNext, ToggleTask};
+use super::{InsertLink, InsertTodayLink, NoteView, SelectNext, ToggleTask};
 use crate::external_links;
 
 /// How long the copy button shows its check mark.
@@ -55,6 +56,17 @@ fn insert_link(text: &str, selection: Range<usize>) -> (Edit, bool) {
         }
     };
     (edit, false)
+}
+
+/// Replace the selection with a wiki-link to the note `slug`, the caret
+/// after it.
+fn link_to(slug: &str, selection: Range<usize>) -> Edit {
+    let text = format!("[[{slug}]]");
+    Edit {
+        caret: selection.start + text.len(),
+        range: selection,
+        text,
+    }
 }
 
 /// Toggle the task checkbox on every line the selection touches, like the
@@ -267,6 +279,22 @@ impl NoteView {
         }
     }
 
+    /// Insert `[[YYYY-MM-DD]]` for today in place of the selection. Only
+    /// text: the note is created by a click on the link, like any broken
+    /// link's, and completion is not opened (the link is already closed).
+    pub(super) fn on_insert_today_link(
+        &mut self,
+        _: &InsertTodayLink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((selection, _)) = self.selection(window, cx) else {
+            return;
+        };
+        let edit = link_to(&granit_core::calendar::today_slug(), selection);
+        self.apply_edit(edit, window, cx);
+    }
+
     pub(super) fn on_toggle_task(
         &mut self,
         _: &ToggleTask,
@@ -310,6 +338,17 @@ mod tests {
         assert_eq!(apply("ab", &edit), "a[[]]b");
         assert_eq!(edit.caret, 3);
         assert!(complete);
+    }
+
+    #[test]
+    fn link_to_replaces_the_selection_and_puts_the_caret_after() {
+        let edit = link_to("2024-02-29", 4..9);
+        assert_eq!(apply("see Volvo now", &edit), "see [[2024-02-29]] now");
+        assert_eq!(edit.caret, 18);
+
+        let edit = link_to("2024-02-29", 1..1);
+        assert_eq!(apply("ab", &edit), "a[[2024-02-29]]b");
+        assert_eq!(edit.caret, 15);
     }
 
     #[test]
