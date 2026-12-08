@@ -4147,7 +4147,7 @@ dependencies = [
 
 [[package]]
 name = "granit-api"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "chrono",
  "serde",
@@ -4157,7 +4157,7 @@ dependencies = [
 
 [[package]]
 name = "granit-app"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "arboard",
  "dirs 7.0.0",
@@ -4183,7 +4183,7 @@ dependencies = [
 
 [[package]]
 name = "granit-core"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "aead-stream",
  "argon2",
@@ -4250,7 +4250,7 @@ dependencies = [
 
 [[package]]
 name = "granit-server"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "askama",
  "axum",
@@ -4280,7 +4280,7 @@ dependencies = [
 
 [[package]]
 name = "granit-types"
-version = "0.16.0"
+version = "0.17.0"
 dependencies = [
  "chrono",
  "icondata_core",
