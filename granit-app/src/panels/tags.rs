@@ -98,7 +98,7 @@ impl ListDelegate for TagRows {
                     .child(
                         Icon::new(AppIcon::Tag)
                             .with_size(ui::row_icon_size())
-                            .text_color(muted),
+                            .text_color(ui::group_icon_color(theme)),
                     )
                     .child(
                         div()
@@ -118,7 +118,7 @@ impl ListDelegate for TagRows {
                         Icon::default()
                             .path(note_icon_path(icon.as_deref()))
                             .with_size(ui::row_icon_size())
-                            .text_color(muted),
+                            .text_color(ui::note_icon_color(theme, false)),
                     )
                     .child(div().flex_1().min_w_0().truncate().child(slug.clone())),
             ),

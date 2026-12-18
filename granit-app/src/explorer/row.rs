@@ -150,19 +150,15 @@ fn render_row(
             .debug_selector(move || selector)
             .child(
                 icon.with_size(ui::row_icon_size())
-                    .text_color(theme.muted_foreground),
+                    .text_color(ui::group_icon_color(theme)),
             )
             .into_any_element()
     } else {
         Icon::default()
             .path(decoration.icon)
             .with_size(ui::row_icon_size())
-            // The open note's icon takes the accent with its name.
-            .text_color(if selected {
-                theme.primary
-            } else {
-                theme.muted_foreground
-            })
+            // The open note's icon takes the full accent with its name.
+            .text_color(ui::note_icon_color(theme, selected))
             .into_any_element()
     };
     // Small, at the row's right end; the name truncates before it.

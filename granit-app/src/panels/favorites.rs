@@ -139,11 +139,7 @@ impl FavoritesPanel {
                 Icon::default()
                     .path(note_icon_path(meta.icon.as_deref()))
                     .with_size(ui::row_icon_size())
-                    .text_color(if active {
-                        theme.primary
-                    } else {
-                        theme.muted_foreground
-                    }),
+                    .text_color(ui::note_icon_color(theme, active)),
             )
             .child(
                 div()

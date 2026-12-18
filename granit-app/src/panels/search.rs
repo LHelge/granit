@@ -167,7 +167,7 @@ impl ListDelegate for SearchRows {
                     .child(
                         Icon::new(IconName::FileText)
                             .with_size(ui::row_icon_size())
-                            .text_color(muted),
+                            .text_color(ui::note_icon_color(theme, false)),
                     )
                     .child(
                         div()

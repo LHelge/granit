@@ -178,6 +178,26 @@ pub fn accent_tint(theme: &Theme) -> Hsla {
     theme.primary.opacity(TINT_ALPHA)
 }
 
+/// The opacity of a note icon's accent on a row that is not the open note.
+const NOTE_ICON_ALPHA: f32 = 0.55;
+
+/// The colour of a folder's or a tag's icon in a list or tree: the full
+/// accent, so what groups notes stands out from the notes in it.
+pub fn group_icon_color(theme: &Theme) -> Hsla {
+    theme.primary
+}
+
+/// The colour of a note's icon in a list or tree (and of the other files the
+/// panels list: templates, skills, tasks): a faded accent, quieter than a
+/// folder's, and the full accent when `open`.
+pub fn note_icon_color(theme: &Theme, open: bool) -> Hsla {
+    if open {
+        theme.primary
+    } else {
+        theme.primary.opacity(NOTE_ICON_ALPHA)
+    }
+}
+
 /// The colour of tags: the editor's inline `#tags` and the note header's
 /// tag pills (the theme's `info`).
 pub fn tag_color(theme: &Theme) -> Hsla {

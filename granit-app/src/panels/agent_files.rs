@@ -345,11 +345,7 @@ impl AgentFilesPanel {
             .map(|rename| rename.input().clone());
         let icon = Icon::new(section.icon)
             .with_size(ui::row_icon_size())
-            .text_color(if active {
-                theme.primary
-            } else {
-                theme.muted_foreground
-            });
+            .text_color(ui::note_icon_color(theme, active));
         // A row with a description is two lines, so it grows from the
         // row height instead of being fixed to it.
         let row_selector = format!("agent-{}-{name}", section.row_id);
