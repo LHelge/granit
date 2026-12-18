@@ -29,3 +29,11 @@ allow_attributes_without_reason = "warn"
 # GPUI app (86 MB to 65 MB on macOS).
 [profile.release]
 strip = true
+
+# zorite-editor and gpui-bidi on the official gpui 0.3 (which gpui-kit 1.0
+# builds on) are not yet released: packetThrower/zorite-editor#29 and
+# packetThrower/gpui-bidi#3, the fork branches pinned to their commits.
+# Drop this once releases have them.
+[patch.crates-io]
+zorite-editor = { git = "https://github.com/LHelge/zorite-editor", rev = "554998a4" }
+gpui-bidi = { git = "https://github.com/LHelge/gpui-bidi", rev = "46ff6a17" }

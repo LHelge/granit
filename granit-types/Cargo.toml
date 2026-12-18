@@ -8,7 +8,7 @@ edition = "2021"
 workspace = true
 
 [dependencies]
-chrono = { version = "0.4.45", features = ["serde"] }
+chrono = { version = "0.4.46", features = ["serde"] }
 icondata_core = "0.1.0"
 icondata_lu = "0.1.0"
 icondata_mdi = "0.1.0"

@@ -6,7 +6,7 @@ paths:
 
 # granit-core rules
 
-- **No UI dependency**: `cargo tree -p granit-core -i gpui-pre` must find nothing.
+- **No UI dependency**: `cargo tree -p granit-core -i gpui` must find nothing.
 - **Core code returns values.** Announcing a change is the app's job (`CaveEvent`s from `cave_ops`, `ConfigEvent`s from `config_ops`).
 - **Errors** use `thiserror`, one enum per module (`CaveError`, `AgentError`, `BackupError`, …). Never `anyhow`.
 - **Locks**: reach the cave through `CoreState::with_cave` / `with_shared_cave` (lock, ensure-scan, run a closure). Lock order is cave, then pending edits, never the reverse. Never hold a lock across an await.

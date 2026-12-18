@@ -19,8 +19,8 @@ serde_yml = "0.0.13"
 granit-types = { path = "../granit-types" }
 granit-api = { path = "../granit-api" }
 pulldown-cmark = "0.13.6"
-chrono = { version = "0.4.45", features = ["serde"] }
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util"] }
+chrono = { version = "0.4.46", features = ["serde"] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "fs", "io-util"] }
 # The presentation server (`present`): HTTP/1 on localhost, SSE for live
 # updates.
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
@@ -30,10 +30,10 @@ rig-core = { version = "0.47.2", features = ["reqwest"] }
 rig-agent = "0.47.2"
 futures = "0.3.34"
 reqwest = { version = "0.13.5", features = ["json", "query", "stream"] }
-html-to-markdown-rs = "4.0.0"
+html-to-markdown-rs = "4.1.0"
 tera = "2.4.0"
 log = "0.4"
-fastembed = "7"
+fastembed = "8"
 rkyv = { version = "0.8", features = ["alloc"] }
 atomic-write-file = { version = "0.3", features = ["unnamed-tmpfile"] }
 parking_lot = "0.13"
@@ -52,12 +52,12 @@ percent-encoding = "2"
 # The updater: release signatures (minisign, as Tauri and cargo-packager
 # sign), the macOS `.app.tar.gz`, version comparison, and staging files
 # beside the app for the swap.
-minisign-verify = "0.3.0"
+minisign-verify = "0.3.2"
 flate2 = "1.1"
 semver = "1"
 tempfile = "3.27.0"
 # The line and word diff of the agent's staged note edits.
-similar = "3.2"
+similar = "3.3"
 # Syntax highlighting of code on slides: the default syntaxes, scopes only
 # (no themes, no HTML writer), on the pure-Rust regex engine.
 syntect = { version = "5.3", default-features = false, features = ["default-syntaxes", "regex-fancy"] }
@@ -65,7 +65,7 @@ syntect = { version = "5.3", default-features = false, features = ["default-synt
 # Dagre lays out flowcharts and the other graph diagrams (its own feature
 # since 0.12), Cytoscape the mindmap. The common diagram types only: they
 # add 19.4 MB to the release binary, `all-diagrams` 26.7 MB.
-merman = { version = "0.12.2", default-features = false, features = [
+merman = { version = "0.12.5", default-features = false, features = [
     "svg",
     "layout-dagre",
     "layout-cytoscape",
@@ -86,11 +86,11 @@ merman = { version = "0.12.2", default-features = false, features = [
 
 [dev-dependencies]
 # Signs test releases with a key pair made in the test.
-minisign = "0.10.0"
+minisign = "0.11.0"
 # Property tests of the staged-edit review (keep / reject in any order).
 proptest = "1.12"
 # rig's scripted completion model, for agent runs that reach no provider.
 rig-agent = { version = "0.47.2", features = ["test-utils"] }
 # A paused clock, to show that waiting for the user's approval never times
 # out a reply.
-tokio = { version = "1.54.1", features = ["test-util", "io-util"] }
+tokio = { version = "1.54.2", features = ["test-util", "io-util"] }

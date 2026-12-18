@@ -80,8 +80,13 @@ impl Server {
 struct Keys(minisign::KeyPair);
 
 impl Keys {
+    // Ed25519, as the release key in `granit.key.pub` is (cargo-packager
+    // signs with it), rather than minisign's new SLH-DSA default.
     fn new() -> Self {
-        Self(minisign::KeyPair::generate_unencrypted_keypair().unwrap())
+        Self(
+            minisign::KeyPair::generate_unencrypted_keypair(minisign::KeyAlgorithm::Ed25519)
+                .unwrap(),
+        )
     }
 
     fn public_key(&self) -> String {
